@@ -11,3 +11,4 @@ itsdangerous==2.2.0
 pywebpush==2.5.0
 pypdf==7.4.2
 pdfplumber==0.11.9
+reportlab==4.2.2
