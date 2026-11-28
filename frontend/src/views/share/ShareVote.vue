@@ -116,8 +116,10 @@
             </el-button>
           </div>
           <p class="sv-hint">
-            已投 {{ poll.voted_count }} / {{ poll.target_count }} 人。
-            多选题每人可选的项数不止一个，所以一道题的票数之和会大于人数
+            已投 {{ poll.voted_count }} / {{ poll.target_count }} 人。<template
+              v-if="hasMultiQuestion"
+              >多选题每人可选的项数不止一个，所以一道题的票数之和会大于人数</template
+            >
           </p>
           <div v-for="(q, i) in poll.questions" :key="q.id" class="sv-rq">
             <div class="sv-q-title">
@@ -228,6 +230,11 @@ const tallySorted = ref(false)
  */
 const resultsOnPage = computed(() =>
   !!(poll.value?.in_scope && poll.value?.results_published)
+)
+
+/** 整卷有没有多选题：没有就别挂「票数之和会大于人数」那句，单选题看不出来 */
+const hasMultiQuestion = computed(() =>
+  (poll.value?.questions || []).some((q) => q.multiple)
 )
 
 /**
