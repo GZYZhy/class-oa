@@ -3351,6 +3351,29 @@ console.log('\n▶ 投票能暂停：暂停不是结束')
   check(/if \(locking\) stopPolling\(\)[\s\S]{0,80}?else startPolling\(\)/.test(voteSrc),
     '暂停时停掉轮询、恢复时开回来 —— startPolling 不在 refreshResult 里，'
     + '不自己管这一次，解锁之后票数就再也不会自动刷新了')
+  // 实时状态弹窗的自动刷新带倒计时：标题右边一个 22px 小圆圈，点一下就刷
+  check(/class="vt-timer"[\s\S]{0,900}?class="vt-timer-num">\{\{ pollLeft \}\}/.test(voteSrc) &&
+    /@click="refreshPollNow"/.test(voteSrc),
+  '弹窗标题挂倒计时圆环，点击立即刷新')
+  // 圆环是进度条式的：绿色描边按剩余秒数退，不是单纯一个数字
+  // 数到 1 时要退干净（分母 4 段），回满那一下不能走过渡动画
+  check(/vt-timer-bar/.test(voteSrc) && /:stroke-dashoffset="ringOffset"/.test(voteSrc) &&
+    /RING_C \* \(\(POLL_SECONDS - pollLeft\.value\) \/ \(POLL_SECONDS - 1\)\)/.test(voteSrc),
+  '圆环描边随秒数退回，数到 1 正好退干净')
+  check(/vt-timer-bar--jump/.test(voteSrc) && /transition: none/.test(voteSrc),
+  '刷新后环瞬间满上，不看着它慢慢长回去')
+  check(/const POLL_SECONDS = 5/.test(voteSrc) && /pollLeft\.value -= 1/.test(voteSrc),
+  '每秒减一，数到 1 刷一轮再回到 5')
+  check(/if \(!resultVisible\.value\)/.test(voteSrc) &&
+    /resultPoll\.value\.status !== 'closed'/.test(voteSrc),
+  '已结束的不刷新、弹窗关掉后异步回包不会把定时器又拉起来')
+  // 刷新不能把数据先清空再填：那样摘要行、票数表格会整块卸载重建，看着像弹窗重开
+  check(!/ballotResult\.value = null[\s\S]{0,120}?getBallotResult/.test(voteSrc) &&
+    /if \(!sameData\(ballotResult\.value, ballotRes\)\)/.test(voteSrc) &&
+    /if \(!sameData\(ballots\.value, roster\)\)/.test(voteSrc),
+  '轮询取齐数据后原子赋值，内容没变不重新渲染')
+  check(/if \(pollBusy\(\)\) return/.test(voteSrc) && /exportingBallot\.value \|\|/.test(voteSrc),
+  '导出 PDF、翻看选票、填报告期间跳过自动刷新，不打断手上的操作')
   const ballotSrc = src('/src/components/VoteBallot.vue')
   check(/voteBlockReason/.test(ballotSrc) && /import \{ POLL_LETTERS as letters, voteBlockReason \}/.test(ballotSrc),
     '「不能投的原因」用 utils/poll.js 的纯函数，答卷组件不重写一份判据')
