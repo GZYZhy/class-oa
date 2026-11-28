@@ -36,8 +36,12 @@ export const IMAGE_MAX_MB = 10
  * 附件题允许的后缀
  *
  * **和后端 utils/attachments.py 的白名单是同一份**（图片 / 视频 / 音频 /
- * 文档 / 压缩包）。前端这份只用来提前拦一下、并拼 accept，真正算数的是后端；
- * 改的时候两边一起改，否则会出现「文件选得进来、提交才报错」。
+ * 文档 / 压缩包）。前端这份只用来提前拦一下，真正算数的是后端；改的时候
+ * 两边一起改，否则会出现「文件选得进来、提交才报错」。
+ *
+ * 不要拿它拼 `<input accept>`：安卓微信（X5）上只要给了 accept（哪怕是这一串
+ * 后缀），选择器就退化成「相册 / 图片」，系统文件管理器不出来。选文件时
+ * 不该设 accept，类型限制由这里的白名单拦。
  */
 export const ATTACH_SUFFIXES = [
   '.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp', '.heic', '.heif',
@@ -47,7 +51,6 @@ export const ATTACH_SUFFIXES = [
   '.pdf', '.txt', '.md', '.wps', '.et', '.dps',
   '.zip', '.rar', '.7z'
 ]
-export const ATTACH_ACCEPT = ATTACH_SUFFIXES.join(',')
 export const FILE_MAX_FILES = 3
 export const FILE_MAX_MB = 50
 
