@@ -1330,6 +1330,8 @@ def student_report(
     hour_counts = [0] * 24
     off_hours_events = 0
     off_hours_minutes = 0
+    weekend_events = 0
+    weekend_minutes = 0
     work_ranges = ((8 * 60, 11 * 60 + 30), (13 * 60 + 30, 17 * 60))
 
     def type_name(raw: str) -> str:
@@ -1358,6 +1360,10 @@ def student_report(
             collective_map[raw]["minutes"] += duration
         weekday_counts[item["start_time"].weekday()] += 1
         hour_counts[item["start_time"].hour] += 1
+
+        if item["start_time"].weekday() >= 5:
+            weekend_events += 1
+            weekend_minutes += duration
 
         start_minute = item["start_time"].hour * 60 + item["start_time"].minute
         end_minute = item["end_time"].hour * 60 + item["end_time"].minute
@@ -1439,6 +1445,8 @@ def student_report(
         "peak_hour": peak_hour,
         "off_hours_events": off_hours_events,
         "off_hours_minutes": off_hours_minutes,
+        "weekend_events": weekend_events,
+        "weekend_minutes": weekend_minutes,
         "top_location": top_location,
         "top_location_count": top_location_count,
         "collective": collective,

@@ -2479,16 +2479,20 @@ def test_my_report_and_view_as_report(b):
         title="晚自习", event_type="学习", location="教学楼",
         start="2026-10-13T19:00:00", end="2026-10-13T20:00:00",
     )).status_code == 200
+    assert b.client.post("/api/schedules", json=_make_schedule(
+        title="周末自习", event_type="学习", location="自习室",
+        start="2026-10-17T09:00:00", end="2026-10-17T10:00:00",
+    )).status_code == 200
 
     r = b.client.get("/api/schedules/report", params={
         "start_date": "2026-10-12", "end_date": "2026-10-18",
     })
     assert r.status_code == 200, r.text
     data = r.json()
-    assert data["total_events"] == 4
-    assert data["total_minutes"] == 270
-    assert data["timed_events"] == 4
-    assert data["active_days"] == 2
+    assert data["total_events"] == 5
+    assert data["total_minutes"] == 330
+    assert data["timed_events"] == 5
+    assert data["active_days"] == 3
     type_names = {row["name"] for row in data["types"]}
     assert {"工作", "会议", "学习"} <= type_names
     assert data["collective"]["count"] == 2
@@ -2501,6 +2505,8 @@ def test_my_report_and_view_as_report(b):
     assert data["latest_time"] == "20:00:00"
     assert data["off_hours_events"] == 1
     assert data["off_hours_minutes"] == 60
+    assert data["weekend_events"] == 1
+    assert data["weekend_minutes"] == 60
     assert data["class_size"] == 3
     assert data["busy_top_percent"] is not None
 
