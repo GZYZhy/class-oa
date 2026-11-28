@@ -1,0 +1,165 @@
+"""选票模式：创建、填写、有效性、记名/不记名查看与 PDF 导出"""
+from datetime import datetime, timedelta
+import io
+import zipfile
+
+import httpx
+import pytest
+
+from test_polls import ADMIN, ADMIN_PW, PEOPLE, _world
+
+PW = "initpass123"
+
+
+@pytest.fixture
+def b(backend):
+    return _world(backend, "poll_ballot.db")
+
+
+def _client(b, no):
+    c = httpx.Client(base_url=str(b.client.base_url), timeout=10)
+    password = ADMIN_PW if no == ADMIN else f"0100{no[-2:]}"
+    r = c.post("/api/auth/login", json={"student_no": no, "password": password})
+    assert r.status_code == 200, r.text
+    return c
+
+
+def _create(b, anonymous=False):
+    now = datetime.now()
+    targets = [ADMIN] + [no for no, _ps in PEOPLE]
+    r = b.client.post("/api/polls", json={
+        "title": "支部委员选举",
+        "anonymous": anonymous,
+        "mode": "ballot",
+        "start_at": (now - timedelta(hours=1)).strftime("%Y-%m-%d %H:%M"),
+        "end_at": (now + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M"),
+        "targets": targets,
+        "ballot": {
+            "org_name": "测试单位机关委员会",
+            "ballot_title": "测试党支部委员会委员选票",
+            "subtitle": "候选人按姓氏笔画为序排列",
+            "instructions": "1.应选 2 名。\\n2.同意的画○。",
+            "max_winners": 2,
+            "writein_slots": 1,
+            "columns_per_row": 8,
+            "candidates": [
+                {"name": "候选人甲"},
+                {"name": "候选人乙"},
+                {"name": "候选人丙"},
+            ],
+        },
+    })
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _submit(client, pid, marks, date="2026年11月28日"):
+    return client.post(f"/api/polls/{pid}/ballot", json={
+        "ballot_date": date,
+        "marks": marks,
+    })
+
+
+def test_ballot_create_and_valid_invalid_submission(b):
+    poll = _create(b)
+    assert poll["mode"] == "ballot"
+    assert poll["candidate_count"] == 3
+    assert poll["question_count"] == 0
+    assert [c["name"] for c in poll["ballot"]["candidates"]] == [
+        "候选人甲", "候选人乙", "候选人丙",
+    ]
+
+    candidates = {c["name"]: c["id"] for c in poll["ballot"]["candidates"]}
+    c2 = _client(b, PEOPLE[0][0])
+    r = _submit(c2, poll["id"], [
+        {"candidate_id": candidates["候选人甲"], "mark": "agree"},
+        {"candidate_id": candidates["候选人乙"], "mark": "agree"},
+        {"candidate_id": candidates["候选人丙"], "mark": "disagree"},
+    ])
+    assert r.status_code == 200, r.text
+    assert r.json()["my_ballot"]["is_valid"] is True
+    assert r.json()["my_ballot"]["agree_count"] == 2
+    c2.close()
+
+    c4 = _client(b, PEOPLE[2][0])
+    r = _submit(c4, poll["id"], [
+        {"candidate_id": candidates["候选人甲"], "mark": "agree"},
+        {"candidate_id": candidates["候选人乙"], "mark": "agree"},
+        {"candidate_id": candidates["候选人丙"], "mark": "agree"},
+        {"candidate_id": None, "candidate_name": "另选人", "mark": "agree", "writein_order": 1},
+    ])
+    assert r.status_code == 200, r.text
+    assert r.json()["my_ballot"]["is_valid"] is False
+    assert "超过应选人数" in r.json()["my_ballot"]["invalid_reason"]
+    c4.close()
+
+    assert b.client.post(f"/api/polls/{poll['id']}/close").status_code == 200
+    stats = b.client.get(f"/api/polls/{poll['id']}/ballot-result").json()
+    assert stats["total_submissions"] == 2
+    assert stats["valid_count"] == 1
+    assert stats["invalid_count"] == 1
+    assert stats["writeins"] == [{"name": "另选人", "count": 1}]
+    by_name = {row["name"]: row for row in stats["candidates"]}
+    assert by_name["候选人甲"]["agree"] == 2
+    assert by_name["候选人丙"]["agree"] == 1
+
+
+def test_named_ballot_can_be_viewed_but_anonymous_cannot(b):
+    named = _create(b, anonymous=False)
+    candidates = {c["name"]: c["id"] for c in named["ballot"]["candidates"]}
+    voter = _client(b, PEOPLE[0][0])
+    assert _submit(voter, named["id"], [
+        {"candidate_id": candidates["候选人甲"], "mark": "agree"},
+    ]).status_code == 200
+    detail = voter.get(f"/api/polls/{named['id']}").json()
+    assert detail["my_ballot"]["marks"][0]["candidate_name"] == "候选人甲"
+    rows = b.client.get(f"/api/polls/{named['id']}/ballots").json()["rows"]
+    voted = next(row for row in rows if row["voted"])
+    assert voted["ballot"]["student_no"] == PEOPLE[0][0]
+    voter.close()
+
+    anonymous = _create(b, anonymous=True)
+    ac = {c["name"]: c["id"] for c in anonymous["ballot"]["candidates"]}
+    voter = _client(b, PEOPLE[1][0])
+    assert _submit(voter, anonymous["id"], [
+        {"candidate_id": ac["候选人甲"], "mark": "agree"},
+    ]).status_code == 200
+    detail = voter.get(f"/api/polls/{anonymous['id']}").json()
+    assert detail["my_ballot"] is None
+    rows = b.client.get(f"/api/polls/{anonymous['id']}/ballots").json()["rows"]
+    voted = next(row for row in rows if row["voted"])
+    assert voted["ballot"] is None
+    voter.close()
+
+
+def test_ballot_pdf_zip_named_and_anonymous(b):
+    poll = _create(b, anonymous=False)
+    candidates = {c["name"]: c["id"] for c in poll["ballot"]["candidates"]}
+    voter = _client(b, PEOPLE[0][0])
+    assert _submit(voter, poll["id"], [
+        {"candidate_id": candidates["候选人甲"], "mark": "agree"},
+    ]).status_code == 200
+    voter.close()
+    r = b.client.get(f"/api/polls/{poll['id']}/ballots/pdf")
+    assert r.status_code == 200, r.text
+    with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
+        names = zf.namelist()
+        assert names == [f"{PEOPLE[0][0]}_学生02_选票.pdf"]
+        pdf = zf.read(names[0])
+        assert pdf.startswith(b"%PDF")
+        import pymupdf
+        text = pymupdf.open(stream=pdf, filetype="pdf")[0].get_text()
+        assert "测试党支部委员会委员选票" in text
+        assert "候选人甲" in text
+        assert "○" in text
+
+    anonymous = _create(b, anonymous=True)
+    ac = {c["name"]: c["id"] for c in anonymous["ballot"]["candidates"]}
+    voter = _client(b, PEOPLE[1][0])
+    assert _submit(voter, anonymous["id"], [
+        {"candidate_id": ac["候选人甲"], "mark": "agree"},
+    ]).status_code == 200
+    voter.close()
+    r = b.client.get(f"/api/polls/{anonymous['id']}/ballots/pdf")
+    with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
+        assert zf.namelist() == ["选票_0001.pdf"]

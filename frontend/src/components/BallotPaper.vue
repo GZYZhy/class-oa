@@ -1,0 +1,305 @@
+<template>
+  <div class="bp-paper">
+    <div class="bp-head">
+      <div v-if="ballot.org_name" class="bp-org">{{ ballot.org_name }}</div>
+      <h3 class="bp-title">{{ ballot.ballot_title || poll?.title }}</h3>
+      <div v-if="ballot.subtitle" class="bp-subtitle">{{ ballot.subtitle }}</div>
+    </div>
+
+    <div class="bp-scroll">
+      <table class="bp-table">
+        <thead>
+          <tr>
+            <th class="bp-label">候选人</th>
+            <th v-for="candidate in candidates" :key="candidate.id">
+              {{ candidate.name }}
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="bp-symbol-row">
+            <th class="bp-label">符号</th>
+            <td v-for="candidate in candidates" :key="candidate.id">
+              <el-radio-group
+                v-if="!readonly"
+                v-model="marks[String(candidate.id)]"
+                size="small"
+                class="bp-symbols"
+                @change="validateOvervote"
+              >
+                <el-radio-button value="agree" title="同意">○</el-radio-button>
+                <el-radio-button value="disagree" title="不同意">×</el-radio-button>
+                <el-radio-button value="abstain" title="弃权">空</el-radio-button>
+              </el-radio-group>
+              <strong v-else class="bp-mark">{{ symbol(marks[String(candidate.id)]) }}</strong>
+            </td>
+          </tr>
+          <tr v-if="writeinSlots.length" class="bp-writein-label">
+            <th class="bp-label">另选他人</th>
+            <td :colspan="candidates.length" class="bp-writein-cell">
+              <div class="bp-writeins">
+                <div v-for="slot in writeinSlots" :key="slot.order" class="bp-writein">
+                  <span class="bp-writein-no">{{ slot.order }}</span>
+                  <el-input
+                    v-model="slot.name"
+                    :disabled="readonly"
+                    maxlength="50"
+                    placeholder="姓名"
+                  />
+                  <el-select v-if="!readonly" v-model="slot.mark" style="width: 92px;">
+                    <el-option label="不选" value="abstain" />
+                    <el-option label="○ 同意" value="agree" />
+                    <el-option label="× 不同意" value="disagree" />
+                  </el-select>
+                  <strong v-else>{{ symbol(slot.mark) }}</strong>
+                </div>
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div v-if="ballot.instructions" class="bp-instructions">
+      <div class="bp-instructions-title">选票填写说明：</div>
+      <p v-for="(line, index) in instructions" :key="index">{{ line }}</p>
+    </div>
+
+    <div class="bp-date">
+      <el-input
+        v-if="!readonly"
+        v-model="ballotDate"
+        maxlength="50"
+        placeholder="填票日期"
+        class="bp-date-input"
+      />
+      <span v-else>{{ submission?.ballot_date || '　　年　　月　　日' }}</span>
+    </div>
+
+    <div v-if="!readonly && showFooter" class="bp-footer">
+      <el-button @click="$emit('close')">取消</el-button>
+      <el-button type="primary" :loading="submitting" @click="handleSubmit">提交选票</el-button>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { computed, reactive, ref, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+
+const props = defineProps({
+  poll: { type: Object, default: null },
+  submission: { type: Object, default: null },
+  readonly: { type: Boolean, default: false },
+  showFooter: { type: Boolean, default: true },
+  submitting: { type: Boolean, default: false }
+})
+const emit = defineEmits(['submit', 'close'])
+
+const ballot = computed(() => props.poll?.ballot || {})
+const candidates = computed(() => ballot.value.candidates || [])
+const instructions = computed(() =>
+  String(ballot.value.instructions || '').split('\n').map((line) => line.trim()).filter(Boolean)
+)
+const writeinSlots = reactive([])
+const marks = reactive({})
+const ballotDate = ref('')
+
+function todayText() {
+  const now = new Date()
+  return `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日`
+}
+
+function reset() {
+  Object.keys(marks).forEach((key) => delete marks[key])
+  candidates.value.forEach((candidate) => {
+    marks[String(candidate.id)] = 'abstain'
+  })
+  writeinSlots.splice(0, writeinSlots.length)
+  for (let order = 1; order <= (ballot.value.writein_slots || 0); order += 1) {
+    writeinSlots.push({ order, name: '', mark: 'abstain' })
+  }
+  ballotDate.value = todayText()
+
+  const submitted = props.submission
+  if (submitted) {
+    ballotDate.value = submitted.ballot_date || todayText()
+    ;(submitted.marks || []).forEach((mark) => {
+      if (mark.candidate_id) {
+        marks[String(mark.candidate_id)] = mark.mark
+      } else if (mark.writein_order) {
+        const slot = writeinSlots.find((row) => row.order === mark.writein_order)
+        if (slot) {
+          slot.name = mark.candidate_name || ''
+          slot.mark = mark.mark || 'abstain'
+        }
+      }
+    })
+  }
+}
+
+watch(() => [props.poll, props.submission], reset, { immediate: true })
+
+function symbol(mark) {
+  return { agree: '○', disagree: '×', abstain: '' }[mark] || ''
+}
+
+function agreeCount() {
+  return candidates.value.filter((c) => marks[String(c.id)] === 'agree').length +
+    writeinSlots.filter((slot) => slot.mark === 'agree' && slot.name.trim()).length
+}
+
+async function validateOvervote() {
+  const limit = ballot.value.max_winners || 1
+  if (agreeCount() > limit && !props.readonly) {
+    ElMessage.warning(`同意人数已超过应选人数 ${limit}，提交后会记为无效票`)
+  }
+}
+
+async function handleSubmit() {
+  const invalidWritein = writeinSlots.find(
+    (slot) => slot.mark === 'agree' && !slot.name.trim()
+  )
+  if (invalidWritein) {
+    return ElMessage.warning(`第 ${invalidWritein.order} 个另选他人还没填姓名`)
+  }
+  const count = agreeCount()
+  const limit = ballot.value.max_winners || 1
+  if (!count) {
+    try {
+      await ElMessageBox.confirm('这张选票没有同意任何人，确定提交吗？', '提交确认', {
+        type: 'warning', confirmButtonText: '仍然提交', cancelButtonText: '再想想'
+      })
+    } catch {
+      return
+    }
+  } else if (count > limit) {
+    try {
+      await ElMessageBox.confirm(
+        `同意 ${count} 人，超过应选 ${limit} 人，提交后会记为无效票。确定提交吗？`,
+        '选票无效提示',
+        { type: 'warning', confirmButtonText: '仍然提交', cancelButtonText: '返回修改' }
+      )
+    } catch {
+      return
+    }
+  }
+
+  emit('submit', {
+    ballot_date: ballotDate.value.trim(),
+    marks: [
+      ...candidates.value.map((candidate) => ({
+        candidate_id: candidate.id,
+        mark: marks[String(candidate.id)] || 'abstain'
+      })),
+      ...writeinSlots
+        .filter((slot) => slot.name.trim() || slot.mark !== 'abstain')
+        .map((slot) => ({
+          candidate_id: null,
+          candidate_name: slot.name.trim(),
+          mark: slot.mark,
+          writein_order: slot.order
+        }))
+    ]
+  })
+}
+</script>
+
+<style scoped>
+.bp-paper {
+  color: var(--el-text-color-primary);
+}
+.bp-head {
+  text-align: center;
+  margin-bottom: 14px;
+}
+.bp-org {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.7;
+}
+.bp-title {
+  margin: 2px 0;
+  font-size: 22px;
+  line-height: 1.6;
+}
+.bp-subtitle {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.bp-scroll {
+  overflow-x: auto;
+}
+.bp-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  min-width: 560px;
+}
+.bp-table th,
+.bp-table td {
+  border: 1px solid var(--el-border-color);
+  padding: 6px 4px;
+  text-align: center;
+  font-size: 13px;
+  word-break: break-all;
+}
+.bp-label {
+  width: 72px;
+  background: var(--el-fill-color-light);
+  font-weight: 500;
+}
+.bp-symbol-row td {
+  height: 58px;
+}
+.bp-symbols {
+  display: inline-flex;
+}
+.bp-mark {
+  font-size: 22px;
+  font-weight: 500;
+}
+.bp-writein-cell {
+  text-align: left;
+}
+.bp-writeins {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.bp-writein {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 210px;
+}
+.bp-writein-no {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+.bp-instructions {
+  margin-top: 14px;
+  font-size: 12px;
+  line-height: 1.8;
+}
+.bp-instructions-title {
+  font-weight: 600;
+}
+.bp-instructions p {
+  margin: 2px 0;
+  text-indent: 2em;
+}
+.bp-date {
+  margin-top: 20px;
+  text-align: right;
+}
+.bp-date-input {
+  width: 180px;
+}
+.bp-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+</style>

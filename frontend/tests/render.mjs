@@ -3119,7 +3119,7 @@ console.log('\n▶ 投票能编辑：标题描述随时改，题目只在没开�
     '已开始：描述照样能改')
 
   // ---------- 提交那一下 ----------
-  check(/if \(!startedLocked\.value\) payload\.questions = buildQuestions\(\)/.test(pollSrc),
+  check(/if \(!startedLocked\.value && form\.mode === 'questionnaire'\)[\s\S]{0,80}payload\.questions = buildQuestions\(\)/.test(pollSrc),
     '题目锁着时**一个字都不传 questions** —— 后端只在收到它时才替换，已开始带了会被 400')
   check(/await updatePoll\(editingId\.value, payload\)/.test(pollSrc), '编辑走 updatePoll')
   check(/defineExpose\(\{ open, openForEdit \}\)/.test(pollSrc), 'openForEdit 暴露给父组件')
@@ -6743,4 +6743,30 @@ console.log('\n▶ 审核审批：各 tab 默认停在「全部」')
     check(new RegExp(`const ${name} = ref\\(''\\)`).test(src),
       `${name} 默认全部，而不是待审核/未读`)
   }
+}
+
+console.log('\n▶ 选票模式：创建、填写、统计与导出')
+{
+  const createSrc = readFileSync(`${ROOT}src/components/PollCreateDialog.vue`, 'utf8')
+  const paperSrc = readFileSync(`${ROOT}src/components/BallotPaper.vue`, 'utf8')
+  const shareSrc = readFileSync(`${ROOT}src/views/share/ShareVote.vue`, 'utf8')
+  const voteSrc = readFileSync(`${ROOT}src/views/Vote.vue`, 'utf8')
+  const apiSrc = readFileSync(`${ROOT}src/api/vote.js`, 'utf8')
+  check(createSrc.includes('value="ballot"') && createSrc.includes('form.ballot.candidates') &&
+    createSrc.includes('buildBallot()'),
+  '创建投票可以在问卷和选票之间切换，并编辑候选人')
+  check(paperSrc.includes('name="max_winners"') === false &&
+    paperSrc.includes('candidate_id: candidate.id') &&
+    paperSrc.includes('ballot_date'),
+  '电子选票填写候选人符号、另选他人和填票日期')
+  check(shareSrc.includes('<BallotPaper') && shareSrc.includes('handleBallotSubmit') &&
+    shareSrc.includes('ballotResult.candidates'),
+  '分享页可选票填写并展示统计')
+  check(voteSrc.includes('handleExportBallots') && voteSrc.includes('ballotViewer') &&
+    voteSrc.includes('resultPoll.mode === \'ballot\''),
+  '管理端可选票统计、查看单张选票和导出 PDF')
+  check(apiSrc.includes("`/polls/${id}/ballot`") &&
+    apiSrc.includes("`/polls/${id}/ballot-result`") &&
+    apiSrc.includes("`/polls/${id}/ballots/pdf`"),
+  '选票提交、统计和 PDF 接口已接入')
 }

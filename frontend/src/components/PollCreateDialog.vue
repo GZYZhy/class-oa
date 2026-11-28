@@ -14,6 +14,17 @@
       <!-- ---------- 一、基本信息 ---------- -->
       <h4 class="pc-h">一、基本信息</h4>
       <el-form label-width="88px">
+        <el-form-item label="模式">
+          <el-radio-group v-model="form.mode" :disabled="isEdit">
+            <el-radio value="questionnaire">问卷</el-radio>
+            <el-radio value="ballot">选票</el-radio>
+          </el-radio-group>
+          <div class="pc-tip">
+            {{ form.mode === 'ballot'
+              ? '选票：固定候选人，填写同意、不同意、弃权，适合正式选举'
+              : '问卷：多道题、选项作答，适合意见征集和表决' }}
+          </div>
+        </el-form-item>
         <el-form-item label="标题" required>
           <el-input
             v-model="form.title"
@@ -122,6 +133,7 @@
         </div>
       </template>
 
+      <template v-if="form.mode === 'questionnaire'">
       <!-- ---------- 三、题目 ---------- -->
       <h4 class="pc-h">
         三、题目
@@ -245,6 +257,100 @@
       >
         添加题目（最多 30 题）
       </el-button>
+      </template>
+
+      <template v-else>
+        <h4 class="pc-h">三、选票配置</h4>
+        <el-form label-width="110px">
+          <el-form-item label="单位 / 组织">
+            <el-input
+              v-model="form.ballot.org_name"
+              maxlength="200"
+              :disabled="startedLocked"
+              placeholder="例如：中共XX大学机关委员会"
+            />
+          </el-form-item>
+          <el-form-item label="选票抬头">
+            <el-input
+              v-model="form.ballot.ballot_title"
+              maxlength="200"
+              :disabled="startedLocked"
+              placeholder="例如：X党支部委员会委员选票"
+            />
+          </el-form-item>
+          <el-form-item label="排序说明">
+            <el-input
+              v-model="form.ballot.subtitle"
+              maxlength="200"
+              :disabled="startedLocked"
+              placeholder="例如：候选人按姓氏笔画为序排列"
+            />
+          </el-form-item>
+          <el-form-item label="应选人数">
+            <el-input-number
+              v-model="form.ballot.max_winners"
+              :min="1"
+              :max="Math.max(1, form.ballot.candidates.length)"
+              :disabled="startedLocked"
+            />
+          </el-form-item>
+          <el-form-item label="另选他人栏数">
+            <el-input-number
+              v-model="form.ballot.writein_slots"
+              :min="0"
+              :max="20"
+              :disabled="startedLocked"
+            />
+          </el-form-item>
+          <el-form-item label="每行候选人数">
+            <el-input-number
+              v-model="form.ballot.columns_per_row"
+              :min="1"
+              :max="20"
+              :disabled="startedLocked"
+            />
+          </el-form-item>
+          <el-form-item label="填票说明">
+            <el-input
+              v-model="form.ballot.instructions"
+              type="textarea"
+              :rows="4"
+              maxlength="5000"
+              :disabled="startedLocked"
+              placeholder="每行一条，例如：1.本选票应选 X 名。&#10;2.同意的画○，不同意的画×。"
+            />
+            <div class="pc-tip">选票上的日期由填票人自己填写。</div>
+          </el-form-item>
+          <el-form-item label="候选人">
+            <div class="pc-ballot-candidates">
+              <div
+                v-for="(candidate, index) in form.ballot.candidates"
+                :key="index"
+                class="pc-ballot-candidate"
+              >
+                <span class="pc-ballot-index">{{ index + 1 }}</span>
+                <el-input
+                  v-model="candidate.name"
+                  maxlength="50"
+                  :disabled="startedLocked"
+                  :placeholder="`候选人 ${index + 1}`"
+                />
+                <el-button
+                  link
+                  type="danger"
+                  :disabled="startedLocked || form.ballot.candidates.length <= 1"
+                  @click="form.ballot.candidates.splice(index, 1)"
+                >删除</el-button>
+              </div>
+              <el-button
+                size="small"
+                :disabled="startedLocked || form.ballot.candidates.length >= 100"
+                @click="form.ballot.candidates.push({ name: '' })"
+              >添加候选人</el-button>
+            </div>
+          </el-form-item>
+        </el-form>
+      </template>
     </div>
 
     <template #footer>
@@ -545,7 +651,28 @@ function firstError() {
 
   // 题目锁着（已经开始的投票）就原样提交，没什么可校验的 —— 能锁住就说明当初校验过
   if (startedLocked.value) return ''
+  if (form.mode === 'ballot') return ballotError()
   return questionsError()
+}
+
+function ballotError() {
+  const names = form.ballot.candidates.map((c) => (c.name || '').trim())
+  if (!names.length) return '选票至少要有一名候选人'
+  if (names.some((name) => !name)) return '候选人姓名不能为空'
+  if (new Set(names).size !== names.length) return '候选人姓名不能重复'
+  if (form.ballot.max_winners > names.length) return '应选人数不能大于候选人数'
+  return ''
+}
+
+function buildBallot() {
+  return {
+    ...form.ballot,
+    org_name: form.ballot.org_name.trim(),
+    ballot_title: form.ballot.ballot_title.trim(),
+    subtitle: form.ballot.subtitle.trim(),
+    instructions: form.ballot.instructions.trim(),
+    candidates: form.ballot.candidates.map((c) => ({ name: c.name.trim() }))
+  }
 }
 
 /** 题目那一段单独拎出来：编辑已经开始的投票时，这一整段要跳过 */
@@ -587,7 +714,12 @@ async function handleSubmit() {
       const payload = { title: form.title.trim(), description: form.description.trim() }
       // **题目锁着就一个字都不传**：后端只在收到 questions 时才替换题目，
       // 已经开始的那场带了会被 400（见 api/vote.js 的 updatePoll）
-      if (!startedLocked.value) payload.questions = buildQuestions()
+      if (!startedLocked.value && form.mode === 'questionnaire') {
+        payload.questions = buildQuestions()
+      }
+      if (!startedLocked.value && form.mode === 'ballot') {
+        payload.ballot = buildBallot()
+      }
       // 时间同理：不能改的那个字段一个字都别带。原样回传也不会写坏什么（后端比对过
       // 值才落库），但灰着的框还往上传，读代码的人会以为它真的能改
       if (timeEdit.value.start_at) payload.start_at = form.start_at
@@ -605,9 +737,12 @@ async function handleSubmit() {
         anonymous: form.anonymous,
         start_at: form.start_at,
         end_at: form.end_at,
+        mode: form.mode,
         notify_on_start: form.notify_on_start,
         targets: [...form.targets],
-        questions: buildQuestions()
+        ...(form.mode === 'ballot'
+          ? { questions: [], ballot: buildBallot() }
+          : { questions: buildQuestions() })
       })
       ElMessage.success(
         form.notify_on_start ? '已发起，开始时将提醒范围内的同学' : '已发起'
@@ -744,5 +879,23 @@ defineExpose({ open, openForEdit })
   font-size: 13px;
   color: var(--el-text-color-secondary);
   flex: none;
+}
+</style>
+
+<style scoped>
+.pc-ballot-candidates {
+  width: 100%;
+}
+.pc-ballot-candidate {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.pc-ballot-index {
+  width: 22px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  text-align: right;
 }
 </style>

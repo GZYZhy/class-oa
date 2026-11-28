@@ -145,16 +145,31 @@ export function blankQuestion(multiple = false) {
 }
 
 /** 出卷时的空表单 */
+export function blankBallot() {
+  return {
+    org_name: '',
+    ballot_title: '',
+    subtitle: '',
+    instructions: '',
+    max_winners: 1,
+    writein_slots: 1,
+    columns_per_row: 8,
+    candidates: [{ name: '' }]
+  }
+}
+
 export function blankForm() {
   return {
     title: '',
     description: '',
     anonymous: false,
+    mode: 'questionnaire',
     start_at: '',
     end_at: '',
     notify_on_start: true,
     targets: [],
-    questions: [blankQuestion()]
+    questions: [blankQuestion()],
+    ballot: blankBallot()
   }
 }
 
@@ -222,10 +237,18 @@ export function formFromPoll(poll) {
     title: poll.title || '',
     description: poll.description || '',
     anonymous: !!poll.anonymous,
+    mode: poll.mode || 'questionnaire',
     start_at: toPicker(poll.start_at),
     end_at: toPicker(poll.end_at),
     notify_on_start: poll.notify_on_start !== false,
     targets: [],
-    questions: questionsFromPoll(poll)
+    questions: questionsFromPoll(poll),
+    ballot: poll.ballot
+      ? {
+          ...blankBallot(),
+          ...poll.ballot,
+          candidates: (poll.ballot.candidates || []).map((c) => ({ name: c.name || '' }))
+        }
+      : blankBallot()
   }
 }

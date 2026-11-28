@@ -144,3 +144,22 @@ export function updatePollManagers(id, managerNos) {
 export function publishPollResults(id) {
   return request({ url: `/polls/${id}/publish-results`, method: 'post' })
 }
+
+/** 选票模式：提交整张电子选票 */
+export function submitBallot(id, data) {
+  return request({ url: `/polls/${id}/ballot`, method: 'post', data })
+}
+
+/** 选票模式：候选人统计 */
+export function getBallotResult(id) {
+  return request({ url: `/polls/${id}/ballot-result`, method: 'get' })
+}
+
+/** 选票模式：导出全部选票 PDF（发起人/共同管理人/管理员） */
+export function downloadBallotPdf(id) {
+  return request({
+    url: `/polls/${id}/ballots/pdf`,
+    method: 'get',
+    responseType: 'blob'
+  })
+}

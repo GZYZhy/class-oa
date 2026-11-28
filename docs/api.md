@@ -1,6 +1,6 @@
 # API 参考
 
-> 版本 2.17.0，共 333 个接口。
+> 版本 2.17.0，共 336 个接口。
 > 本文由 `scripts/gen_api_docs.py` 从 FastAPI 的 OpenAPI 描述自动生成，接口变动后重新运行该脚本即可。
 
 ## 通用约定
@@ -3191,11 +3191,13 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 | `title` | string | 是 | 标题 |
 | `description` | string | 否 | 描述（支持 Markdown） |
 | `anonymous` | boolean | 否 | 不记名投票：接口层不再返回谁投了什么 |
+| `mode` | string | 否 | `questionnaire` 问卷（默认）/ `ballot` 选票 |
 | `start_at` | string（日期时间） | 是 | 开始时间 |
 | `end_at` | string（日期时间） | 是 | 截止时间 |
 | `notify_on_start` | boolean | 否 | 到开始时间是否提醒范围内的人；创建时立即发的是旧行为，已取消 |
 | `targets` | string[] | 是 | 有权表决的学号（接口会核对是否真存在） |
-| `questions` | PollQuestionIn[] | 是 | 一张卷子上的题 |
+| `questions` | PollQuestionIn[] | 否 | 问卷模式的题目；选票模式传空数组 |
+| `ballot` | PollBallotIn，可空 | 否 | 选票模式的配置；选票模式必填 |
 
 `questions` 的字段：
 
@@ -3206,10 +3208,21 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
   - `max_choices`：integer（≥1，默认 1）
   - `options`：string[]；确认题为空数组
 
+`ballot` 的字段：
+
+  - `org_name`：string，单位 / 组织名称
+  - `ballot_title`：string，选票抬头
+  - `subtitle`：string，排序说明
+  - `instructions`：string，填票说明
+  - `max_winners`：integer，应选人数（≥1）
+  - `writein_slots`：integer，另选他人栏数
+  - `columns_per_row`：integer，每行候选人数量
+  - `candidates`：`{ name }[]`，候选人按展示顺序
+
 **响应**
 
 - `200` `PollDetailResponse` — 成功
-  - 字段：`id`、`share_token`、`title`、`description`、`anonymous`、`status`、`start_at`、`end_at`、`closed_at`、`creator_no`、`creator_name`、`created_at`、`notify_on_start`、`start_notified_at`、`question_count`、`scope_label`、`target_count`、`voted_count`、`is_target`、`has_voted`、`results_visible`、`can_manage`、`can_vote`、`manager_nos`、`can_edit_managers`、`results_published_at`、`results_pending`、`questions`
+  - 字段：`id`、`share_token`、`title`、`description`、`anonymous`、`mode`、`candidate_count`、`status`、`start_at`、`end_at`、`closed_at`、`creator_no`、`creator_name`、`created_at`、`notify_on_start`、`start_notified_at`、`question_count`、`scope_label`、`target_count`、`voted_count`、`is_target`、`has_voted`、`results_visible`、`can_manage`、`can_vote`、`manager_nos`、`can_edit_managers`、`results_published_at`、`results_pending`、`questions`、`ballot`、`my_ballot`
 
 ### 出卷可选的学生名单（班委及以上）
 
@@ -3300,6 +3313,46 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 **响应**
 
 - `200` — 成功
+
+### 提交电子选票（选票模式）
+
+`POST /api/polls/{poll_id}/ballot`
+
+一人一张，提交后不能改。超过应选人数仍保存，但标记为无效票；不记名选票提交后不再返回本人选票。
+
+**请求体**
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `ballot_date` | string | 否 | 填票日期，由填票人填写 |
+| `marks` | object[] | 是 | 候选人/另选他人的符号 |
+
+`marks` 每项：`candidate_id`（候选人 ID，另选他人为空）、`candidate_name`（另选他人姓名）、`mark`（agree / disagree / abstain）、`writein_order`（另选他人顺序）。
+
+**响应**
+
+- `200` `PollDetailResponse` — 成功，含 `my_ballot`（记名且本人提交时）
+
+### 选票统计（结果可见时）
+
+`GET /api/polls/{poll_id}/ballot-result`
+
+返回有效/无效票数、候选人同意/不同意/弃权、同意率和另选他人汇总。结果未发布时普通参与者不可见。
+
+**响应**
+
+- `200` `PollBallotResultResponse` — 成功
+  - 字段：`total_submissions`、`valid_count`、`invalid_count`、`candidates[]`、`writeins[]`、`results_pending`
+
+### 导出全部选票 PDF（发起人/管理员）
+
+`GET /api/polls/{poll_id}/ballots/pdf`
+
+打包全部已提交选票。记名文件名 `学号_姓名_选票.pdf`；不记名文件名 `选票_序号.pdf`，不带姓名。
+
+**响应**
+
+- `200` — zip 二进制
 
 ### 投票（整卷一次提交）
 

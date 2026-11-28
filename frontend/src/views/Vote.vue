@@ -68,6 +68,7 @@
               <span>{{ row.title }}</span>
               <!-- 记名不标注、不记名要标出来（用户口径） -->
               <el-tag v-if="row.anonymous" type="warning" size="small" effect="plain">不记名</el-tag>
+              <el-tag v-if="row.mode === 'ballot'" type="success" size="small" effect="plain">选票</el-tag>
             </div>
             <div v-if="row.description" class="vt-sub">{{ markdownPreview(row.description) }}</div>
           </template>
@@ -78,8 +79,10 @@
             <div v-if="row.results_pending" class="vt-sub">结果待发布</div>
           </template>
         </el-table-column>
-        <el-table-column label="题数" width="70" align="center">
-          <template #default="{ row }">{{ row.question_count }}</template>
+        <el-table-column label="题数 / 候选人" width="104" align="center">
+          <template #default="{ row }">
+            {{ row.mode === 'ballot' ? row.candidate_count : row.question_count }}
+          </template>
         </el-table-column>
         <el-table-column label="截止时间" width="160">
           <template #default="{ row }">
@@ -189,6 +192,38 @@
         <el-tabs v-model="resultTab">
           <el-tab-pane label="票数" name="tally">
             <template v-if="resultPoll.results_visible">
+              <template v-if="resultPoll.mode === 'ballot'">
+                <template v-if="ballotResult">
+                  <p class="vt-hint">
+                    已投 {{ resultPoll.voted_count }} / {{ resultPoll.target_count }} 人，
+                    有效 {{ ballotResult.valid_count }} 张，无效 {{ ballotResult.invalid_count }} 张。
+                  </p>
+                  <el-table :data="ballotResult.candidates" size="small" border>
+                    <el-table-column prop="name" label="候选人" min-width="130" />
+                    <el-table-column prop="agree" label="同意" width="76" align="center" />
+                    <el-table-column prop="disagree" label="不同意" width="86" align="center" />
+                    <el-table-column prop="abstain" label="弃权" width="76" align="center" />
+                    <el-table-column label="同意率" width="86" align="center">
+                      <template #default="{ row }">{{ row.percent }}%</template>
+                    </el-table-column>
+                  </el-table>
+                  <p v-if="ballotResult.writeins.length" class="vt-hint">
+                    另选他人：
+                    {{ ballotResult.writeins.map((row) => `${row.name} ${row.count} 票`).join('、') }}
+                  </p>
+                  <el-button
+                    v-if="resultPoll.can_manage"
+                    size="small"
+                    type="primary"
+                    :loading="exportingBallot"
+                    @click="handleExportBallots"
+                  >
+                    导出选票 PDF
+                  </el-button>
+                </template>
+                <el-empty v-else description="还没有选票统计" :image-size="80" />
+              </template>
+              <template v-else>
               <div class="vt-tally-head">
                 <p class="vt-hint">
                   已投 {{ resultPoll.voted_count }} / {{ resultPoll.target_count }} 人。
@@ -225,6 +260,7 @@
                   <span class="vt-opt-num">{{ q.tallies?.[j] ?? 0 }} 票</span>
                 </div>
               </div>
+              </template>
             </template>
             <el-empty
               v-else
@@ -268,7 +304,29 @@
                 </template>
               </el-table-column>
               <!-- 不记名的连这一列都不出现（后端返回的 choices 本来就是 null） -->
-              <el-table-column v-if="!resultPoll.anonymous" label="选择" min-width="150">
+              <el-table-column
+                v-if="!resultPoll.anonymous && resultPoll.mode === 'ballot'"
+                label="选票"
+                width="90"
+                align="center"
+              >
+                <template #default="{ row }">
+                  <el-button
+                    v-if="row.ballot"
+                    link
+                    type="primary"
+                    @click="ballotViewer = { visible: true, row }"
+                  >
+                    查看
+                  </el-button>
+                  <span v-else class="vt-sub">—</span>
+                </template>
+              </el-table-column>
+              <el-table-column
+                v-else-if="!resultPoll.anonymous"
+                label="选择"
+                min-width="150"
+              >
                 <template #default="{ row }">{{ choicesText(row) }}</template>
               </el-table-column>
             </el-table>
@@ -286,6 +344,21 @@
           发布结果
         </el-button>
       </template>
+    </el-dialog>
+
+    <el-dialog
+      v-model="ballotViewer.visible"
+      :title="`${ballotViewer.row?.name || ''} 的选票`"
+      width="760px"
+      append-to-body
+    >
+      <BallotPaper
+        v-if="ballotViewer.row?.ballot"
+        :poll="resultPoll"
+        :submission="ballotViewer.row.ballot"
+        readonly
+        :show-footer="false"
+      />
     </el-dialog>
 
     <ManagerGrantDialog
@@ -311,6 +384,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import PollCreateDialog from '@/components/PollCreateDialog.vue'
 import ManagerGrantDialog from '@/components/ManagerGrantDialog.vue'
+import BallotPaper from '@/components/BallotPaper.vue'
 import VoteShareDialog from '@/components/VoteShareDialog.vue'
 import Watermark from '@/components/Watermark.vue'
 import CollectPanel from '@/views/CollectPanel.vue'
@@ -318,11 +392,13 @@ import {
   closePoll,
   deletePoll,
   extendPoll,
+  getBallotResult,
   getBallots,
   getPoll,
   getPolls,
   lockPoll,
   publishPollResults,
+  downloadBallotPdf,
   remindPoll,
   unlockPoll
 } from '@/api/vote'
@@ -330,6 +406,7 @@ import { useWatermark } from '@/composables/useWatermark'
 import { SITE } from '@/utils/site'
 import { errText } from '@/utils/request'
 import { formatDateTime } from '@/utils/format'
+import { saveBlob } from '@/utils/download'
 import {
   POLL_LETTERS as letters,
   actionText,
@@ -383,6 +460,9 @@ const resultVisible = ref(false)
 const resultLoading = ref(false)
 const resultPoll = ref({})
 const resultTab = ref('tally')
+const ballotResult = ref(null)
+const exportingBallot = ref(false)
+const ballotViewer = ref({ visible: false, row: null })
 const publishing = ref(false)
 const managerDialog = ref({ open: false, row: null })
 /** 票数页是不是按得票从多到少排。只是个看的习惯，换一场投票不用重设 */
@@ -487,6 +567,14 @@ async function refreshResult(silent = false) {
     const detail = await getPoll(id)
     resultPoll.value = detail
     applyPollShareMeta(detail)
+    ballotResult.value = null
+    if (detail.mode === 'ballot' && detail.results_visible) {
+      try {
+        ballotResult.value = await getBallotResult(id)
+      } catch {
+        // 统计接口失败不影响名单
+      }
+    }
     ballots.value = detail.can_manage
       ? await getBallots(id)
       : { total: 0, voted_count: 0, rows: [] }
@@ -727,6 +815,19 @@ async function handlePublishResults() {
     ElMessage.error(errText(e, '发布失败'))
   } finally {
     publishing.value = false
+  }
+}
+
+async function handleExportBallots() {
+  exportingBallot.value = true
+  try {
+    const blob = await downloadBallotPdf(resultPoll.value.id)
+    saveBlob(blob, `${resultPoll.value.title || '选票'}_选票.zip`)
+    ElMessage.success('已导出选票')
+  } catch (e) {
+    ElMessage.error(errText(e, '导出失败'))
+  } finally {
+    exportingBallot.value = false
   }
 }
 
