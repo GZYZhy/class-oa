@@ -79,7 +79,7 @@
             <div v-if="row.results_pending" class="vt-sub">结果待发布</div>
           </template>
         </el-table-column>
-        <el-table-column label="题数 / 候选人" width="104" align="center">
+        <el-table-column label="题数/候选" width="84" align="center">
           <template #default="{ row }">
             {{ row.mode === 'ballot' ? row.candidate_count : row.question_count }}
           </template>
