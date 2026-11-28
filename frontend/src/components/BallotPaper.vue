@@ -7,19 +7,17 @@
     </div>
 
     <div class="bp-scroll">
-      <table class="bp-table">
-        <thead>
+      <table v-for="(block, blockIndex) in candidateBlocks" :key="blockIndex" class="bp-table">
+        <tbody>
           <tr>
             <th class="bp-label">候选人</th>
-            <th v-for="candidate in candidates" :key="candidate.id">
+            <th v-for="candidate in block.candidates" :key="candidate.id">
               {{ candidate.name }}
             </th>
           </tr>
-        </thead>
-        <tbody>
           <tr class="bp-symbol-row">
             <th class="bp-label">符号</th>
-            <td v-for="candidate in candidates" :key="candidate.id">
+            <td v-for="candidate in block.candidates" :key="candidate.id">
               <el-radio-group
                 v-if="!readonly"
                 v-model="marks[String(candidate.id)]"
@@ -34,9 +32,9 @@
               <strong v-else class="bp-mark">{{ symbol(marks[String(candidate.id)]) }}</strong>
             </td>
           </tr>
-          <tr v-if="writeinSlots.length" class="bp-writein-label">
+          <tr v-if="block.slots.length" class="bp-writein-label">
             <th class="bp-label">另选他人</th>
-            <td v-for="slot in writeinSlots" :key="`name-${slot.order}`">
+            <td v-for="slot in block.slots" :key="`name-${slot.order}`">
               <div class="bp-writein">
                 <span class="bp-writein-no">{{ slot.order }}</span>
                 <el-input
@@ -48,9 +46,9 @@
               </div>
             </td>
           </tr>
-          <tr v-if="writeinSlots.length">
+          <tr v-if="block.slots.length">
             <th class="bp-label">符号</th>
-            <td v-for="slot in writeinSlots" :key="`mark-${slot.order}`">
+            <td v-for="slot in block.slots" :key="`mark-${slot.order}`">
               <el-select v-if="!readonly" v-model="slot.mark" style="width: 86px;">
                 <el-option label="不选" value="abstain" />
                 <el-option label="○ 同意" value="agree" />
@@ -97,6 +95,32 @@ const instructions = computed(() =>
 )
 const writeinSlots = reactive([])
 const marks = reactive({})
+const columnsPerBlock = computed(() =>
+  Math.max(1, Math.min(20, ballot.value.columns_per_row || 12))
+)
+
+/** 候选人多时按配置列数均衡分块，每块重复四行（候选人/符号/另选/符号） */
+const candidateBlocks = computed(() => {
+  const total = candidates.value.length
+  if (!total) return []
+  const maxCols = columnsPerBlock.value
+  const blockCount = Math.ceil(total / maxCols)
+  const base = Math.floor(total / blockCount)
+  const extra = total % blockCount
+  const sizes = [
+    ...Array.from({ length: extra }, () => base + 1),
+    ...Array.from({ length: blockCount - extra }, () => base)
+  ]
+  let start = 0
+  return sizes.map((size) => {
+    const block = {
+      candidates: candidates.value.slice(start, start + size),
+      slots: writeinSlots.slice(start, start + size)
+    }
+    start += size
+    return block
+  })
+})
 
 const endDateText = computed(() => {
   const value = props.poll?.end_at
@@ -228,6 +252,9 @@ async function handleSubmit() {
   border-collapse: collapse;
   table-layout: fixed;
   min-width: 560px;
+}
+.bp-table + .bp-table {
+  margin-top: 8px;
 }
 .bp-table th,
 .bp-table td {
