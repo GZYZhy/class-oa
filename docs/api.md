@@ -2602,7 +2602,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 **响应**
 
 - `200` `ExportRequestDetailResponse` — 成功
-  - 字段：`request`、`students[]`（`student_no`、`name`）、`fields[]`（`prop`、`label`）、`field_summary`、`total`
+  - 字段：`request`、`students[]`（`student_no`、`name`）、`fields[]`（`prop`、`label`）、`field_summary`、`sensitive_fields[]`（申请人平时无权查看的字段）、`sensitive_notice`、`total`
 
 ### 下载已通过的导出文件
 

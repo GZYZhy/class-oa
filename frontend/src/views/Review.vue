@@ -959,6 +959,16 @@
             <span>人数：{{ exportDetail.total }}</span>
             <span>字段：{{ exportDetail.field_summary }}</span>
           </div>
+          <el-alert
+            v-if="exportDetail.sensitive_fields?.length"
+            type="warning"
+            :closable="false"
+            show-icon
+            title="敏感提示"
+            class="export-detail-sensitive"
+          >
+            {{ exportDetail.sensitive_notice }}
+          </el-alert>
           <el-table :data="exportDetail.students" size="small" border max-height="320">
             <el-table-column prop="student_no" label="学号" width="150" />
             <el-table-column prop="name" label="姓名" />
@@ -2372,6 +2382,9 @@ onMounted(handleTabChange)
   margin-bottom: 12px;
   color: var(--el-text-color-regular);
   font-size: 13px;
+}
+.export-detail-sensitive {
+  margin-bottom: 12px;
 }
 
 @media (max-width: 768px) {

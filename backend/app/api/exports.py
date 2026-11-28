@@ -42,6 +42,7 @@ from ..services import (
     scope_label,
     settle_topic,
 )
+from ..schemas.student import COMMITTEE_VISIBLE_FIELDS
 from ..services.list_filters import created_between, keyword_like
 from ..services.export_service import (
     DEFAULT_FIELDS,
@@ -314,9 +315,9 @@ def my_requests(
 def request_detail(
     req_id: int,
     db: Session = Depends(get_db),
-    _: User = Depends(committee_required),
+    user: User = Depends(committee_required),
 ):
-    """审批前看清这次导出到底包含谁、导出哪些字段"""
+    """审批前看清这次导出到底包含谁、导出哪些字段，以及是否越权"""
     req = db.query(ExportRequest).filter(ExportRequest.id == req_id).first()
     if not req:
         raise HTTPException(status_code=404, detail="申请不存在")
@@ -332,8 +333,32 @@ def request_detail(
         ]
         field_summary = "、".join(field.label for field in fields)
     else:
+        raw_fields = list(FIELD_MAP)
         fields = []
         field_summary = "全部字段"
+
+    # 只有班委导出别人时才会出现越权字段；管理员和只导自己的班委不提示。
+    # 判断的是**申请人**的角色，不是当前查看审批页的管理员。
+    applicant = (
+        db.query(User).filter(User.student_no == req.student_no).first()
+    )
+    applicant_is_admin = bool(applicant and applicant.role == "admin")
+    sensitive_fields = []
+    if not applicant_is_admin and any(
+        student.student_no != req.student_no for student in students
+    ):
+        sensitive_fields = [
+            ExportDetailField(prop=f, label=FIELD_MAP[f]["label"])
+            for f in raw_fields
+            if f not in COMMITTEE_VISIBLE_FIELDS
+        ]
+    sensitive_notice = ""
+    if sensitive_fields:
+        sensitive_notice = (
+            "申请人平时无权查看以下字段，导出文件生成后其将获得："
+            + "、".join(field.label for field in sensitive_fields)
+            + "。请确认是否有必要授权。"
+        )
 
     return {
         "request": _to_response(req),
@@ -343,6 +368,8 @@ def request_detail(
         ],
         "fields": fields,
         "field_summary": field_summary,
+        "sensitive_fields": sensitive_fields,
+        "sensitive_notice": sensitive_notice,
         "total": len(students),
     }
 
