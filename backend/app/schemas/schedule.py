@@ -177,6 +177,8 @@ class ScheduleReportResponse(BaseModel):
     peak_hour: Optional[int] = None
     off_hours_events: int = 0
     off_hours_minutes: int = 0
+    weekend_events: int = 0
+    weekend_minutes: int = 0
     top_location: str = ""
     top_location_count: int = 0
     collective: Optional[ScheduleReportCollective] = None

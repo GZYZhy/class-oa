@@ -127,6 +127,17 @@
             </div>
             <span class="sr-offhours-note">8:00–11:30、13:30–17:00 之外</span>
           </div>
+          <div class="sr-weekend">
+            <div>
+              <p class="sr-label">六日加班日程</p>
+              <strong>{{ report.weekend_events }} 个</strong>
+            </div>
+            <div>
+              <p class="sr-label">六日加班时长</p>
+              <strong>{{ weekendText }}</strong>
+            </div>
+            <span class="sr-offhours-note">周六、周日</span>
+          </div>
         </section>
 
         <p class="sr-note">{{ evaluation }}</p>
@@ -197,6 +208,10 @@ const topLocationText = computed(() => {
 })
 const offHoursText = computed(() => {
   const value = report.value?.off_hours_minutes || 0
+  return `${Math.round(value / 60 * 10) / 10} 小时`
+})
+const weekendText = computed(() => {
+  const value = report.value?.weekend_minutes || 0
   return `${Math.round(value / 60 * 10) / 10} 小时`
 })
 const weekBars = computed(() => {
@@ -406,7 +421,8 @@ watch(range, () => {
 .sr-extremes span {
   white-space: nowrap;
 }
-.sr-offhours {
+.sr-offhours,
+.sr-weekend {
   display: flex;
   align-items: flex-end;
   gap: 24px;
@@ -416,7 +432,11 @@ watch(range, () => {
   border-radius: 8px;
   background: var(--el-fill-color-lighter);
 }
-.sr-offhours strong {
+.sr-weekend {
+  margin-top: 8px;
+}
+.sr-offhours strong,
+.sr-weekend strong {
   font-size: 15px;
 }
 .sr-offhours-note {

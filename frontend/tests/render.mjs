@@ -1039,6 +1039,9 @@ console.log('\n▶ 域外账号：我的信息与共享日程（只读 / 分配�
     reportSrc.includes('offHoursText') &&
     reportSrc.includes('8:00–11:30、13:30–17:00 之外'),
   '报告显示非工作时间日程数与时长')
+  check(reportSrc.includes('report.weekend_events') &&
+    reportSrc.includes('weekendText') && reportSrc.includes('六日加班日程'),
+  '报告显示周六周日的日程数与时长')
   check(reportSrc.includes('最常去的地方') && reportSrc.includes('report.collective') &&
     reportSrc.includes('集体生活') && reportSrc.includes('collective.breakdown'),
   '报告显示最常去地点，并把集体生活按工作/会议/活动展开')
