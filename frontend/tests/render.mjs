@@ -6753,8 +6753,12 @@ console.log('\n▶ 选票模式：创建、填写、统计与导出')
   const voteSrc = readFileSync(`${ROOT}src/views/Vote.vue`, 'utf8')
   const apiSrc = readFileSync(`${ROOT}src/api/vote.js`, 'utf8')
   check(createSrc.includes('value="ballot"') && createSrc.includes('form.ballot.candidates') &&
-    createSrc.includes('buildBallot()') && createSrc.includes('ballotPreviewVisible'),
+    createSrc.includes('buildBallot()') && createSrc.includes('ballotPreviewVisible') &&
+    createSrc.includes('defaultBallotInstructions'),
   '创建投票可以在问卷和选票之间切换、编辑候选人并预览')
+  check(readFileSync(`${ROOT}src/utils/poll.js`, 'utf8').includes('本选票应选') &&
+    readFileSync(`${ROOT}src/utils/poll.js`, 'utf8').includes('无效票'),
+  '选票表单预填默认填票说明')
   check(paperSrc.includes('name="max_winners"') === false &&
     paperSrc.includes('candidate_id: candidate.id') &&
     paperSrc.includes('endDateText'),
