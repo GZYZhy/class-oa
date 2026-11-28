@@ -93,10 +93,13 @@
           </span>
         </template>
       </el-table-column>
-      <el-table-column label="截止时间" width="160">
+      <el-table-column label="截止时间" width="190">
         <template #default="{ row }">
-          <div>{{ formatDateTime(row.end_at) }}</div>
-          <div v-if="row.closed_at" class="cp-sub">已于 {{ formatDateTime(row.closed_at) }} 结束</div>
+          <div class="cp-time">{{ formatDateTime(row.end_at) }}</div>
+          <!-- 副行省掉年份只留月日：完整时间在 190 的列里会断在空格上（「11:2 / 6」） -->
+          <div v-if="row.closed_at" class="cp-sub cp-time">
+            已于 {{ formatDateTime(row.closed_at).slice(5) }} 结束
+          </div>
         </template>
       </el-table-column>
       <el-table-column label="操作" width="150" fixed="right">
@@ -487,6 +490,10 @@ onMounted(fetchList)
   font-size: 12px;
   color: var(--el-text-color-secondary);
   line-height: 1.6;
+}
+
+.cp-time {
+  white-space: nowrap;
 }
 
 .cp-warn {

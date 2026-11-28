@@ -4068,7 +4068,7 @@ console.log('\n▶ 选项字母单占一格：名字的起点才对得齐')
       candidates: [{ name: '张三', agree: 1, disagree: 0, abstain: 1, percent: 50, is_writein: false }]
     })})`]
   ])).html)
-  check(publishedBallot.includes('选票结果') &&
+  check(publishedBallot.includes('计票结果') &&
     !publishedBallot.includes('bp-mark') && !publishedBallot.includes('bp-table') &&
     !publishedBallot.includes('以下是你当时提交的选票'),
   '结果发布后选票页只摆统计，本人那张选票不再回显')
@@ -7151,6 +7151,16 @@ console.log('\n▶ 选票模式：创建、填写、统计与导出')
   check(voteSrc.indexOf('当前收到选票') > 0 &&
     voteSrc.indexOf('当前收到选票') < voteSrc.indexOf('<el-tabs v-model="resultTab">'),
   '收到/有效/无效摘要放在实时预览顶部，不局限在票数标签页')
+  check(!voteSrc.includes('人，当前收到选票') && !shareSrc.includes('人，当前收到选票'),
+  '摘要行删掉「已投 x 人」半句，只留收到/有效/无效')
+  check(readFileSync(`${ROOT}src/views/CollectPanel.vue`, 'utf8').includes('class="cp-time"') &&
+    voteSrc.includes('class="vt-time"'),
+  '两个列表的截止时间整串不折行（时间不再被拆成 11:2 / 6）')
+  // 起止时间写成一段并省掉重复年份，否则整段被 flex 挤到第二行
+  check(/function timeRange/.test(readFileSync(`${ROOT}src/views/share/ShareCollect.vue`, 'utf8')) &&
+    readFileSync(`${ROOT}src/views/share/ShareCollect.vue`, 'utf8')
+      .includes('timeRange(info.start_at, info.end_at)'),
+  '收集页起止时间合成一段，同一行显示')
   check(shareSrc.includes("resultsOnPage && poll.mode === 'ballot' && ballotResult") &&
     shareSrc.includes('当前收到选票'),
   '学生分享页的选票摘要只在结果发布后出现')
