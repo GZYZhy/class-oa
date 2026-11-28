@@ -105,9 +105,11 @@
         <el-table-column label="操作" width="150" fixed="right">
           <template #default="{ row }">
             <div class="vt-actions">
-              <!-- 普通参与者进统一的外链整页；发起人/管理员看实时票数仍用旧的结果弹窗 -->
+              <!-- 主按钮不分管理权：和普通参与者一样进统一的投票页（那里按
+                   in_scope / 能否投 / 投没投 / 结果发布没发布决定显示什么）；
+                   发起人看实时票数、名单走右边「管理」下拉 -->
               <el-button link type="primary" @click="openMainAction(row)">
-                {{ row.can_manage ? '实时预览' : actionText(row) }}
+                {{ actionText(row) }}
               </el-button>
               <!-- 管理动作收进下拉：行内五个按钮太挤，也容易误点「立即结束」 -->
               <el-dropdown
@@ -121,6 +123,8 @@
                 <template #dropdown>
                   <el-dropdown-menu>
                     <el-dropdown-item command="edit">编辑</el-dropdown-item>
+                    <!-- 主按钮已经改成进投票页，实时票数挪到这里给发起人 -->
+                    <el-dropdown-item command="tally">实时票数</el-dropdown-item>
                     <el-dropdown-item command="roster">投票名单</el-dropdown-item>
                     <el-dropdown-item v-if="row.can_edit_managers" command="managers">
                       管理授权
@@ -527,13 +531,14 @@ function canExtendPoll(row) {
 // ---------- 站内外统一入口 ----------
 
 /**
- * 列表主按钮：普通参与者在新标签页打开整页分享页；发起人/管理员仍看旧的实时结果弹窗
+ * 列表主按钮：不分管理权，一律在新标签页打开整页投票页
  *
- * 站内站外是同一张页面（/share/vote/{token}）。后端每一场都会现算 token，
- * 所以正常情况下一定有；真遇到老数据没有 token，就退回原来的查看方式。
+ * 站内站外是同一张页面（/share/vote/{token}），那一页自己会按 in_scope / 能不能投 /
+ * 投没投 / 结果发布没发布决定显示什么，管理者跟普通参与者看到的必须一样。
+ * 后端每一场都会现算 token，所以正常情况下一定有；真遇到老数据没有 token，
+ * 就退回原来的查看方式。
  */
 function openMainAction(row) {
-  if (row.can_manage) return openDetail(row, 'tally')
   openSharePage(row)
 }
 
@@ -719,6 +724,7 @@ function handleCommand(command, row) {
     managerDialog.value = { open: true, row }
     return
   }
+  if (command === 'tally') return openDetail(row, 'tally')
   if (command === 'roster') return openDetail(row, 'roster')
   if (command === 'toggleLock') return handleToggleLock(row)
   if (command === 'extend') return handleExtend(row)

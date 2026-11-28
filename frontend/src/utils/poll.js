@@ -87,7 +87,16 @@ export function voteBlockReason(p = {}) {
 /** 列表里那个主按钮该叫什么：能投就叫「投票」，否则按看不看得到结果区分 */
 export function actionText(row) {
   if (row.can_vote) return '投票'
-  return row.results_visible ? '查看结果' : '查看'
+  return resultsPublished(row) ? '查看结果' : '查看'
+}
+
+/**
+ * 结果对外发布了没：已结束 + 发起人点过发布。
+ * 用这个而不是 results_visible —— 后者对发起人/管理员恒为 true，会把「还没发布」
+ * 的场次写成「查看结果」，点进去却是一份答卷。
+ */
+export function resultsPublished(row) {
+  return row?.status === 'closed' && !!row?.results_published_at
 }
 
 /** 一道题的票数之和。多选题每人选多项，所以它会大于人数 */
