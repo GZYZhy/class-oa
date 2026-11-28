@@ -341,8 +341,6 @@ def tally_report_path(poll_id: int) -> Path:
 # 签字图的框：宽 120pt 够写三四个字，高 34pt 不至于把两行落款撑得太开。
 # 框是「最大」不是「固定」——图按等比缩放，宽扁的签字不会变形
 SIGN_BOX = (120, 34)
-# 姓名那一列多宽：姓名 + 手写横线要放得下，长短不同也不会顶到页面外
-SIGN_NAME_W = 116
 # SimpleDocTemplate 给正文框默认留的内边距（左右各一份，共占 12pt 可用宽度）
 FRAME_PAD = 6
 # 没有可印的签字时，落款处印这条横线给人手写
@@ -417,6 +415,18 @@ def _vote_table(rows: list[dict], styles: dict, usable: float) -> Table:
     return table
 
 
+def _pct(part: int, whole: int) -> str:
+    """百分比：整数不带小数点，除不尽留一位
+
+    应到会 / 实到会是手填的，schema 只挡负数，0 也可能传进来 —— 除不了就写 0，
+    别在纸上印出「None%」。整数时写「100%」而不是「100.0%」，公文里不这么写。
+    """
+    if whole <= 0:
+        return "0"
+    value = round(part * 100 / whole, 1)
+    return f"{value:.0f}" if value.is_integer() else f"{value:.1f}"
+
+
 def _sign_flowable(sign: Path | None) -> Image | None:
     """签字图缩到 SIGN_BOX 以内；读不出图就当没签（宁可留空也不能让报告生不出来）"""
     if sign is None:
@@ -438,51 +448,52 @@ def _signature_blocks(
     counter_sign: Path | None,
     styles: dict,
 ) -> Table:
-    """落款两行：签字图与姓名**同一行**，整块靠右
+    """落款两行：打印姓名在左、签字在右，整块贴着页面右边距
 
-    一行里三格：标签 | 签字图 | 姓名。图直接塞进「监票人：张三」这一行会把姓名
-    盖住（行内图的基线和行距是两套坐标），交给表格就没有这问题 —— 图在自己的
-    单元格里垂直居中，行高由它撑，姓名同时跟着居中。
+    一行里三格：标签 | 姓名 | 签字位。原来姓名放在最后一格、列宽又固定 116pt，
+    短名字后面就拖出一大段空白，签字图反而挤在姓名左边、和它对调了位置。
 
-    没有图就把中间那格留空：选了人印姓名 + 横线现场补签，没选人只印横线。
+    现在签字那格的宽度按图的实际宽度算（没图时按手写横线算），整块右对齐 ——
+    签字贴着右边距，姓名紧跟标签，中间不再夹着无意义的空白。
+
+    图直接塞进「监票人：张三」这一行会把姓名盖住（行内图的基线和行距是两套坐标），
+    交给表格就没有这问题：图在自己的单元格里垂直居中，行高由它撑。
     """
     font, size = styles["sign"].fontName, styles["sign"].fontSize
     label_w = max(
         pdfmetrics.stringWidth(text, font, size) for text in ("监票人：", "计票人：")
     ) + 6
+    name_w = max(
+        pdfmetrics.stringWidth(name or "", font, size)
+        for name in (supervisor_name, counter_name)
+    )
+    # 一两个字的姓名也别挤成一条，至少留三个字的宽度
+    name_w = max(name_w + 10, 3 * size)
+    images = [_sign_flowable(supervisor_sign), _sign_flowable(counter_sign)]
+    sign_w = max(
+        [image.drawWidth for image in images if image is not None]
+        + [pdfmetrics.stringWidth(SIGN_UNDERLINE, font, size)]
+    ) + 8
+
     rows = []
-    for label, name, sign in (
-        ("监票人：", supervisor_name, supervisor_sign),
-        ("计票人：", counter_name, counter_sign),
+    for label, name, image in (
+        ("监票人：", supervisor_name, images[0]),
+        ("计票人：", counter_name, images[1]),
     ):
-        image = _sign_flowable(sign)
-        if image is not None:
-            rows.append([
-                Paragraph(label, styles["sign"]),
-                image,
-                Paragraph(name, styles["sign"]),
-            ])
-        elif name:
-            rows.append([
-                Paragraph(label, styles["sign"]),
-                "",
-                Paragraph(name + "　" + SIGN_UNDERLINE, styles["sign"]),
-            ])
-        else:
-            rows.append([
-                Paragraph(label, styles["sign"]),
-                "",
-                Paragraph(SIGN_UNDERLINE, styles["sign"]),
-            ])
+        rows.append([
+            Paragraph(label, styles["sign"]),
+            Paragraph(name, styles["sign"]) if name else "",
+            image if image is not None else Paragraph(SIGN_UNDERLINE, styles["sign"]),
+        ])
     table = Table(
         rows,
-        colWidths=[label_w, SIGN_BOX[0] + 8, SIGN_NAME_W],
+        colWidths=[label_w, name_w, sign_w],
         hAlign="RIGHT",
     )
     table.setStyle(TableStyle([
-        ("ALIGN", (0, 0), (0, -1), "RIGHT"),   # 标签贴着签字块
-        ("ALIGN", (1, 0), (1, -1), "CENTER"),  # 图在自己那格里居中
-        ("ALIGN", (2, 0), (2, -1), "LEFT"),    # 姓名紧跟图
+        ("ALIGN", (0, 0), (0, -1), "RIGHT"),   # 标签贴着姓名
+        ("ALIGN", (1, 0), (1, -1), "LEFT"),    # 姓名紧跟标签
+        ("ALIGN", (2, 0), (2, -1), "LEFT"),    # 签字位紧接姓名，右缘贴页面边距
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("LEFTPADDING", (0, 0), (-1, -1), 2),
         ("RIGHTPADDING", (0, 0), (-1, -1), 2),
@@ -542,9 +553,9 @@ def generate_tally_report_pdf(
     valid = int(result.get("valid_count", 0))
     invalid = int(result.get("invalid_count", 0))
     if returned < issued:
-        compare_text = "收回选票数少于发出选票数，本次投票符合规定，投票有效。"
+        compare_text = "收回选票数少于发出选票数，本次投票有效。"
     elif returned == issued:
-        compare_text = "收回选票数与发出选票数一致，本次投票符合规定，投票有效。"
+        compare_text = "收回选票数与发出选票数一致，本次投票有效。"
     else:
         # 正常走不到（接口拦过），手改库时至少别印出一句自相矛盾的「少于」
         compare_text = "收回选票数多于发出选票数，请核对发放与收回记录。"
@@ -567,17 +578,26 @@ def generate_tally_report_pdf(
         _title_paragraph((title or "计票报告").strip(), styles, usable),
         Paragraph("各位同志：", styles["greet"]),
         Paragraph(
-            "根据本次表决办法规定，监票人、计票人在会议主持人的组织下，"
+            "受大会委托，我作为监票人，现在向各位报告计票情况。",
+            styles["body"],
+        ),
+        Paragraph(
+            "根据相关规定，监票人、计票人在会议主持人的组织下，"
             "对本次投票进行了监票、计票工作。",
             styles["body"],
         ),
+        # 数字两侧一律不留空格：留了空格就等于给 reportlab 一个断点，
+        # 行尾放不下时整个「23 张」会被挤到下一行，出现「收回选票」一行、
+        # 「23 张」一行的孤行（CJK 无空格时才逐字折行）
         Paragraph(
-            f"本次应到会 {attendees_expected}\u00a0人，实到会 {attendees_present}\u00a0人；"
-            f"本次共发出选票 {issued}\u00a0张，收回选票 {returned}\u00a0张。{compare_text}",
+            f"本次应到会{attendees_expected}人，实到会{attendees_present}人，"
+            f"到会率{_pct(attendees_present, attendees_expected)}%；"
+            f"共发出选票{issued}张，收回选票{returned}张，"
+            f"收回选票数占发出总数的{_pct(returned, issued)}%。{compare_text}",
             styles["body"],
         ),
         Paragraph(
-            f"经清点核对：有效票 {valid}\u00a0张，无效票 {invalid}\u00a0张。",
+            f"经清点核对：有效票{valid}张，无效票{invalid}张。",
             styles["body"],
         ),
         Paragraph("得票情况如下：", styles["body"]),
