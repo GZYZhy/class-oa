@@ -311,7 +311,7 @@
               :disabled="startedLocked"
               placeholder="每行一条，例如：1.本选票应选 X 名。&#10;2.同意的画○，不同意的画×。"
             />
-            <div class="pc-tip">选票上的日期由填票人自己填写。</div>
+            <div class="pc-tip">选票日期固定使用本次投票的截止日期。</div>
           </el-form-item>
           <el-form-item label="候选人">
             <div class="pc-ballot-candidates">
@@ -364,7 +364,7 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { createPoll, getBallots, getPoll, getPolls, getRoster, updatePoll } from '@/api/vote'
 import { errText } from '@/utils/request'
@@ -374,6 +374,7 @@ import {
   blankQuestion,
   canEditBeforeStart,
   canEditTimes,
+  defaultBallotInstructions,
   formFromPoll,
   hasQuestionContent,
   questionsFromPoll,
@@ -427,6 +428,17 @@ const letters = POLL_LETTERS
 // value，表单填回来没有只能靠真跑那段映射来验，所以它得是可单独 import 的纯函数
 const form = reactive(blankForm())
 const ballotPreviewVisible = ref(false)
+
+// 应选人数改了，默认说明里的数字跟着改；用户改过说明就不动
+watch(
+  () => form.ballot.max_winners,
+  (next, prev) => {
+    const current = (form.ballot.instructions || '').trim()
+    if (!current || current === defaultBallotInstructions(prev)) {
+      form.ballot.instructions = defaultBallotInstructions(next)
+    }
+  }
+)
 const ballotPreviewPoll = computed(() => ({
   title: form.title || '选票',
   ballot: {

@@ -144,13 +144,24 @@ export function blankQuestion(multiple = false) {
   }
 }
 
+/** 选票默认填票说明；应选人数变化时由表单自动替换 */
+export function defaultBallotInstructions(maxWinners = 1) {
+  const count = Number(maxWinners) || 1
+  return [
+    `1.本选票应选 ${count} 名。对候选人，同意的在候选人姓名下方符号栏画“○”，不同意的画“×”，弃权的不画任何符号。`,
+    '2.另选他人的，在“另选他人”栏填写姓名，同意的在符号栏画“○”，不同意的画“×”。',
+    '3.每张选票所选人数等于或少于应选人数的为有效票，多于应选人数的为无效票。',
+    '4.请用黑色或蓝色钢笔、签字笔填写，符号要清晰。'
+  ].join('\n')
+}
+
 /** 出卷时的空表单 */
 export function blankBallot() {
   return {
     org_name: '',
     ballot_title: '',
     subtitle: '',
-    instructions: '',
+    instructions: defaultBallotInstructions(1),
     max_winners: 1,
     writein_slots: 1,
     columns_per_row: 12,
