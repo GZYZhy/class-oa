@@ -89,6 +89,24 @@
         </div>
       </div>
 
+      <!-- Word：只抽文字示意，不还原排版 -->
+      <div v-else-if="fileType === 'word'" class="word-wrap">
+        <div class="word-tip">
+          只抽取了文字内容示意，排版、字号、图片不在预览范围内；要看原样请点下载
+        </div>
+        <div
+          v-loading="loadingWord"
+          :element-loading-text="loadingText"
+          class="word-body"
+        >
+          <template v-if="wordParagraphs.length">
+            <p v-for="(line, i) in wordParagraphs" :key="i" class="word-line">{{ line }}</p>
+            <p v-if="wordTruncated" class="word-more">…… 内容较长，后面还有，请下载后查看</p>
+          </template>
+          <p v-else-if="wordError" class="word-error">{{ wordError }}</p>
+        </div>
+      </div>
+
       <!-- 不支持的类型 -->
       <div v-else class="unsupported-wrap">
         <el-icon class="unsupported-icon"><Warning /></el-icon>
@@ -116,6 +134,7 @@ import { ElMessage } from 'element-plus'
 import * as pdfjsLib from 'pdfjs-dist'
 import PdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { fetchBlob, downloadFile, blobErrorDetail } from '@/utils/download'
+import { extractWordText } from '@/utils/docText'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = PdfWorker
 
@@ -140,6 +159,8 @@ const fileType = computed(() => {
   const name = (props.fileName || '').toLowerCase()
   if (/\.(png|jpe?g|gif|bmp|webp|heic|heif)$/.test(name)) return 'image'
   if (/\.pdf$/.test(name)) return 'pdf'
+  // Word 只认这两种：docx 是 zip+XML，doc 是老的 CFB 复合文档，两种抽法完全不同
+  if (/\.docx?$/.test(name)) return 'word'
   return 'unknown'
 })
 
@@ -164,6 +185,12 @@ function abortInFlight() {
 function isCanceled(e) {
   return e?.code === 'ERR_CANCELED' || e?.name === 'CanceledError'
 }
+
+// ---- Word 预览（只抽文字）----
+const loadingWord = ref(false)
+const wordParagraphs = ref([])
+const wordError = ref('')
+const wordTruncated = ref(false)
 
 // ---- PDF 预览 ----
 const pdfContainerRef = ref(null)
@@ -208,6 +235,9 @@ watch(() => props.modelValue, async (val) => {
   totalPages.value = 0
   pdfDoc = null
   imageUrl.value = ''
+  wordParagraphs.value = []
+  wordError.value = ''
+  wordTruncated.value = false
 
   await nextTick()
 
@@ -215,6 +245,8 @@ watch(() => props.modelValue, async (val) => {
     loadImage()
   } else if (fileType.value === 'pdf') {
     loadPdf()
+  } else if (fileType.value === 'word') {
+    loadWord()
   }
 })
 
@@ -272,6 +304,53 @@ async function loadPdf() {
     }
   } finally {
     loadingPdf.value = false
+    inFlight = null
+  }
+}
+
+// ---- 加载 Word ----
+// 一份几十页的材料能有上万段落、上百万字，整份塞进 DOM 会让滚动和内存都难受，
+// 所以只留前面一段，剩下提示下载
+const WORD_MAX_PARAS = 4000
+const WORD_MAX_CHARS = 200000
+
+async function loadWord() {
+  abortInFlight()
+  inFlight = new AbortController()
+  loadingWord.value = true
+  progress.value = null
+  wordParagraphs.value = []
+  wordError.value = ''
+  wordTruncated.value = false
+  try {
+    const blob = await fetchBlob(
+      props.fileUrl,
+      (loaded, total) => {
+        progress.value = { loaded, total }
+      },
+      inFlight.signal
+    )
+    const paragraphs = await extractWordText(
+      new Uint8Array(await blob.arrayBuffer()),
+      props.fileName
+    )
+    const kept = []
+    let chars = 0
+    for (const line of paragraphs) {
+      if (kept.length >= WORD_MAX_PARAS || chars >= WORD_MAX_CHARS) {
+        wordTruncated.value = true
+        break
+      }
+      kept.push(line)
+      chars += line.length
+    }
+    wordParagraphs.value = kept
+    if (!kept.length) wordError.value = '这个文档里没有文字内容'
+  } catch (e) {
+    // 关窗掐掉的那次不算失败
+    if (!isCanceled(e)) wordError.value = e?.message || '文档解析失败，请下载后查看'
+  } finally {
+    loadingWord.value = false
     inFlight = null
   }
 }
@@ -382,6 +461,10 @@ function handleClosed() {
   pdfScale.value = 1.2
   currentPage.value = 1
   totalPages.value = 0
+  loadingWord.value = false
+  wordParagraphs.value = []
+  wordError.value = ''
+  wordTruncated.value = false
 }
 
 onBeforeUnmount(() => {
@@ -485,6 +568,51 @@ onBeforeUnmount(() => {
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.15);
   -webkit-user-drag: none;
   user-select: none;
+}
+
+/* Word 预览：只抽文字，白纸黑字跟着主题走 */
+.word-wrap {
+  display: flex;
+  flex-direction: column;
+  height: calc(90vh - 200px);
+}
+
+.word-tip {
+  padding: 8px 16px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  background: var(--el-bg-color);
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.word-body {
+  flex: 1;
+  overflow: auto;
+  padding: 24px 32px;
+  background: var(--el-bg-color);
+  box-sizing: border-box;
+}
+
+.word-line {
+  margin: 0 0 8px;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--el-text-color-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.word-more,
+.word-error {
+  margin: 16px 0 0;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+  text-align: center;
+}
+
+.word-error {
+  margin-top: 48px;
+  color: var(--el-text-color-regular);
 }
 
 /* 不支持预览 */
