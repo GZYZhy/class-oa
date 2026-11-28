@@ -133,6 +133,30 @@
         </div>
       </template>
 
+      <!-- 复用旧投票：只搬题目 / 选票配置。编辑时不出现 —— 那时内容本来就在表单里 -->
+      <div v-if="!isEdit" class="pc-reuse">
+        <el-select
+          v-model="reuseId"
+          filterable
+          clearable
+          :loading="reuseLoading"
+          :placeholder="form.mode === 'ballot'
+            ? '从之前的选票复制（可选）'
+            : '从之前的投票复制题目（可选）'"
+          no-data-text="没有可复用的投票"
+          style="width: 100%;"
+          @change="reuseQuestions"
+        >
+          <el-option
+            v-for="p in reuseOptions"
+            :key="p.id"
+            :value="p.id"
+            :label="reuseLabel(p)"
+          />
+        </el-select>
+        <div class="pc-tip">{{ reuseTip }}</div>
+      </div>
+
       <template v-if="form.mode === 'questionnaire'">
       <!-- ---------- 三、题目 ---------- -->
       <h4 class="pc-h">
@@ -140,30 +164,6 @@
         <span class="pc-count">共 {{ form.questions.length }} 题</span>
         <span v-if="startedLocked" class="pc-count">已开始，题目不能改了</span>
       </h4>
-      <!-- 复用旧卷子：只搬题目。编辑时不出现 —— 那时题目本来就在表单里 -->
-      <div v-if="!isEdit" class="pc-reuse">
-        <el-select
-          v-model="reuseId"
-          filterable
-          clearable
-          :loading="reuseLoading"
-          placeholder="从之前的投票复制题目（可选）"
-          no-data-text="没有可复用的投票"
-          style="width: 100%;"
-          @change="reuseQuestions"
-        >
-          <el-option
-            v-for="p in reusePolls"
-            :key="p.id"
-            :value="p.id"
-            :label="`${p.title}（${p.question_count} 题 · ${p.scope_label || '—'}）`"
-          />
-        </el-select>
-        <div class="pc-tip">
-          复制题目；如果选的是你能管理的投票，表决范围也会一起复制。
-          标题、时间和记名方式仍按本次填写，复制后照常修改
-        </div>
-      </div>
       <div v-if="startedLocked" class="pc-tip">
         投票已经开始，题目就锁住了：作答存的是选项的序号，这时候删掉一个选项，
         已经投过的人那张票就对不上了。标题和描述还能改
@@ -362,12 +362,14 @@ import { createPoll, getBallots, getPoll, getPolls, getRoster, updatePoll } from
 import { errText } from '@/utils/request'
 import {
   POLL_LETTERS,
+  ballotFromPoll,
   blankForm,
   blankQuestion,
   canEditBeforeStart,
   canEditTimes,
   defaultBallotInstructions,
   formFromPoll,
+  hasBallotContent,
   hasQuestionContent,
   questionsFromPoll,
 } from '@/utils/poll'
@@ -386,11 +388,35 @@ const submitting = ref(false)
 const rosterLoading = ref(false)
 const roster = ref([])
 
-/** 可复用的旧投票（只留题目数 > 0 的），每次打开出卷弹窗时重拉 */
+/** 可复用的旧投票（有题目或候选人），每次打开出卷弹窗时重拉 */
 const reusePolls = ref([])
 const reuseLoading = ref(false)
 /** 选中的旧卷子 ID。复制完留着，让人看得见这一卷是从哪份抄来的 */
 const reuseId = ref(null)
+
+/** 按当前模式挑可复用的那一类：问卷抄题目，选票抄候选人 */
+const reuseOptions = computed(() =>
+  reusePolls.value.filter((p) =>
+    form.mode === 'ballot'
+      ? p.mode === 'ballot' && p.candidate_count > 0
+      : p.mode !== 'ballot' && p.question_count > 0
+  )
+)
+
+function reuseLabel(p) {
+  const count = form.mode === 'ballot'
+    ? `${p.candidate_count} 名候选人`
+    : `${p.question_count} 题`
+  return `${p.title}（${count} · ${p.scope_label || '—'}）`
+}
+
+const reuseTip = computed(() =>
+  form.mode === 'ballot'
+    ? '复制候选人、应选人数和填票说明；如果选的是你能管理的投票，表决范围也会一起复制。标题、时间和记名方式仍按本次填写，复制后照常修改'
+    : '复制题目；如果选的是你能管理的投票，表决范围也会一起复制。标题、时间和记名方式仍按本次填写，复制后照常修改'
+)
+
+
 
 /** 正在编辑的投票 ID；null = 出卷（新建）。标题、按钮文案、只读与否都看它 */
 const editingId = ref(null)
@@ -420,6 +446,14 @@ const letters = POLL_LETTERS
 // value，表单填回来没有只能靠真跑那段映射来验，所以它得是可单独 import 的纯函数
 const form = reactive(blankForm())
 const ballotPreviewVisible = ref(false)
+
+// 换模式后旧选项可能属于另一种模式，选中的那份就作废，别拿着 ID 去复制错东西
+watch(
+  () => form.mode,
+  () => {
+    reuseId.value = null
+  }
+)
 
 // 应选人数改了，默认说明里的数字跟着改；用户改过说明就不动
 watch(
@@ -513,7 +547,9 @@ async function fetchReusePolls() {
   reuseLoading.value = true
   try {
     const { items } = await getPolls({ page: 1, page_size: 100 })
-    reusePolls.value = (items || []).filter((p) => p.question_count > 0)
+    reusePolls.value = (items || []).filter(
+      (p) => p.question_count > 0 || p.candidate_count > 0
+    )
   } catch {
     reusePolls.value = []
   } finally {
@@ -522,23 +558,28 @@ async function fetchReusePolls() {
 }
 
 /**
- * 选中一份旧卷子 → 复制题目；能管理这场投票时，表决范围也一起带过来
+ * 选中一份旧投票 → 复制题目 / 选票配置；能管理这场投票时，表决范围也一起带过来
  *
- * 标题、时间、记名方式仍是这一场的新决定。列表行里没有题目，所以选中后要再拉详情；
- * 范围要走管理端的名单接口，拉不到就只复制题目并说明原因。
+ * 标题、时间、记名方式仍是这一场的新决定。列表行里没有题目和候选人，所以选中后要再拉详情；
+ * 范围要走管理端的名单接口，拉不到就只复制内容并说明原因。
  */
 async function reuseQuestions(id) {
   if (!id) return
   const selected = reusePolls.value.find((p) => p.id === id)
   const willReuseScope = !!selected?.can_manage
+  const isBallotCopy = form.mode === 'ballot'
+  const what = isBallotCopy ? '选票配置' : '题目'
 
-  // 覆盖掉就找不回了；刚打开时的空题不算「填过」。
+  // 覆盖掉就找不回了；刚打开时的空题 / 空选票不算「填过」。
   // 范围只有手动改过（不再是默认全选）才值得为它再确认一次
   const scopeTouched = form.targets.length !== roster.value.length
-  if (hasQuestionContent(form.questions) || (willReuseScope && scopeTouched)) {
+  const contentFilled = isBallotCopy
+    ? hasBallotContent(form.ballot)
+    : hasQuestionContent(form.questions)
+  if (contentFilled || (willReuseScope && scopeTouched)) {
     try {
       await ElMessageBox.confirm(
-        `复制会覆盖当前题目${willReuseScope ? '，并用这场投票的表决范围替换当前勾选' : ''}。继续吗？`,
+        `复制会覆盖当前${what}${willReuseScope ? '，并用这场投票的表决范围替换当前勾选' : ''}。继续吗？`,
         '覆盖现有内容？',
         { type: 'warning', confirmButtonText: '覆盖', cancelButtonText: '取消' }
       )
@@ -551,7 +592,11 @@ async function reuseQuestions(id) {
   reuseLoading.value = true
   try {
     const detail = await getPoll(id)
-    form.questions = questionsFromPoll(detail)
+    if (isBallotCopy) {
+      form.ballot = ballotFromPoll(detail.ballot)
+    } else {
+      form.questions = questionsFromPoll(detail)
+    }
 
     let scopeCopied = false
     if (willReuseScope) {
@@ -564,27 +609,29 @@ async function reuseQuestions(id) {
           scopeCopied = true
         }
       } catch {
-        // 范围复制失败不影响题目；下面统一说明
+        // 范围复制失败不影响内容；下面统一说明
       }
     }
 
-    const count = form.questions.length
+    const count = isBallotCopy
+      ? `${form.ballot.candidates.length} 名候选人`
+      : `${form.questions.length} 道题`
     if (scopeCopied) {
       ElMessage.success(
-        `已复制「${detail.title || '这场投票'}」的 ${count} 道题和 ${form.targets.length} 人的表决范围`
+        `已复制「${detail.title || '这场投票'}」的 ${count} 和 ${form.targets.length} 人的表决范围`
       )
     } else if (willReuseScope) {
       ElMessage.success(
-        `已复制 ${count} 道题；旧范围里没有当前仍在名单的同学，请手动选择`
+        `已复制 ${count}；旧范围里没有当前仍在名单的同学，请手动选择`
       )
     } else {
       ElMessage.success(
-        `已复制 ${count} 道题；你不在管理者名单里，表决范围没有复制`
+        `已复制 ${count}；你不在管理者名单里，表决范围没有复制`
       )
     }
   } catch (e) {
     reuseId.value = null
-    ElMessage.error(errText(e, '读取这场投票的题目失败'))
+    ElMessage.error(errText(e, `读取这场投票的${what}失败`))
   } finally {
     reuseLoading.value = false
   }

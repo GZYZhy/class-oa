@@ -56,6 +56,25 @@ def _submit(client, pid, marks):
     return client.post(f"/api/polls/{pid}/ballot", json={"marks": marks})
 
 
+def test_ballot_poll_can_grant_managers(b):
+    """选票模式也能指定他人共同管理：被授权的人能看、能管这场投票"""
+    poll = _create(b)
+    no = PEOPLE[0][0]
+    assert b.client.put(f"/api/admin/users/{no}/role", json={"role": "committee"}).status_code == 200
+
+    r = b.client.put(f"/api/polls/{poll['id']}/managers", json={"manager_nos": [no]})
+    assert r.status_code == 200, r.text
+    assert r.json()["manager_nos"] == [no]
+
+    manager = _client(b, no)
+    detail = manager.get(f"/api/polls/{poll['id']}")
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["can_manage"] is True
+    # 被授权的人可以按管理动作收尾这场选票
+    assert manager.post(f"/api/polls/{poll['id']}/close").status_code == 200
+    manager.close()
+
+
 def test_ballot_create_and_valid_invalid_submission(b):
     poll = _create(b)
     assert poll["mode"] == "ballot"
