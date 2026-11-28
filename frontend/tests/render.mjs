@@ -3971,6 +3971,54 @@ console.log('\n▶ 选项字母单占一格：名字的起点才对得齐')
     voteHtml.includes('应投 3 人'),
   '公开信息（标题、范围、人数）在页面上直接可见')
   check(voteHtml.includes('提交投票'), '能投时整页给出提交按钮')
+
+  // ---------- 已结束：整页退成只读，按记名与否决定看得到什么 ----------
+  const renderShare = (over) => renderPatchedMany('/src/views/share/ShareVote.vue', [
+    ['const loading = ref(true)', 'const loading = ref(false)'],
+    ['const poll = ref(null)', `const poll = ref(${JSON.stringify({ ...VOTE_SHARE, ...over })})`]
+  ])
+  const closedVoted = stripComments((await renderShare({
+    status: 'closed', can_vote: false, has_voted: true,
+    questions: VOTE_SHARE.questions.map((q) => ({ ...q, my_choices: [0] }))
+  })).html)
+  check(closedVoted.includes('投票已结束，以下是你当时的选择') &&
+    closedVoted.includes('vb-picked') && !closedVoted.includes('提交投票'),
+  '问卷已结束：投过的看到「你当时的选择」只读回显，没有提交按钮')
+  const closedMissed = stripComments((await renderShare({
+    status: 'closed', can_vote: false, has_voted: false
+  })).html)
+  check(closedMissed.includes('投票已结束，你没有参与本次投票') &&
+    !closedMissed.includes('vb-picked'),
+  '问卷已结束：没投过的说清楚「你没有参与」，不装作空白回显')
+
+  const BALLOT_SHARE = {
+    ...VOTE_SHARE, mode: 'ballot', status: 'closed', can_vote: false, question_count: 0,
+    candidate_count: 2, questions: [],
+    ballot: {
+      ballot_title: '选票', max_winners: 1, instructions: '',
+      candidates: [{ id: 11, name: '张三' }, { id: 12, name: '李四' }]
+    }
+  }
+  const votedBallot = await renderShare({
+    ...BALLOT_SHARE, has_voted: true, my_ballot: { marks: [{ candidate_id: 11, mark: 'agree' }] }
+  })
+  check(stripComments(votedBallot.html).includes('投票已结束，以下是你当时提交的选票') &&
+    stripComments(votedBallot.html).includes('bp-mark') &&
+    stripComments(votedBallot.html).includes('○') &&
+    !stripComments(votedBallot.html).includes('提交选票'),
+  '记名选票已结束：只读回显本人选票，符号还在，没有提交按钮')
+  const anonymousVoted = stripComments((await renderShare({
+    ...BALLOT_SHARE, has_voted: true, anonymous: true, my_ballot: null
+  })).html)
+  check(anonymousVoted.includes('不记名选票提交后不再提供查看') &&
+    !anonymousVoted.includes('bp-mark') && !anonymousVoted.includes('bp-table'),
+  '不记名选票已结束：只留一句「不再提供查看」，连表都不铺')
+  const ballotMissed = stripComments((await renderShare({
+    ...BALLOT_SHARE, has_voted: false, my_ballot: null
+  })).html)
+  check(ballotMissed.includes('投票已结束，你没有提交选票') &&
+    !ballotMissed.includes('bp-footer'),
+  '选票已结束且没投：说明没提交，给的是只读空票而不是可点按钮')
 }
 
 console.log('\n▶ 审核页：受理环节 —— 没受理审批按钮是灰的，受理过才敢批')
@@ -6822,6 +6870,15 @@ console.log('\n▶ 选票模式：创建、填写、统计与导出')
   check(shareSrc.includes('<BallotPaper') && shareSrc.includes('handleBallotSubmit') &&
     shareSrc.includes('ballotResult.candidates'),
   '分享页可选票填写并展示统计')
+  check(shareSrc.includes('const ballotNotice = computed') &&
+    shareSrc.includes('不记名选票提交后不再提供查看') &&
+    shareSrc.includes('投票已结束，以下是你当时提交的选票') &&
+    shareSrc.includes('投票已结束，你没有提交选票'),
+  '分享页已结束走只读：不记名只留一句提示、记名回显本人选票、没投过说明没投')
+  check(ballotSrc.includes('投票已结束，以下是你当时的选择') &&
+    ballotSrc.includes('投票已结束，你没有参与本次投票') &&
+    /const closed = computed/.test(ballotSrc),
+  '问卷只读回显也说清是「你当时的选择」还是「你没参与」')
   check(voteSrc.includes('handleExportBallots') && voteSrc.includes('ballotViewer') &&
     voteSrc.includes('resultPoll.mode === \'ballot\''),
   '管理端可选票统计、查看单张选票和导出 PDF')
