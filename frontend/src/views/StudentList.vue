@@ -2631,8 +2631,10 @@ async function handleSubmitExport() {
     }
     await createExportRequest(body)
     ElMessageBox.alert(
-      '申请已提交，管理员正在审核中。\n审核通过后，请在本弹窗的「我的申请」页签下载文件。',
-      '提交成功',
+      userStore.isAdmin
+        ? '管理员导出已自动批准并生成文件，可以在「我的申请」页签直接下载。'
+        : '申请已提交，管理员正在审核中。\n审核通过后，请在本弹窗的「我的申请」页签下载文件。',
+      userStore.isAdmin ? '导出已生成' : '提交成功',
       {
         confirmButtonText: '查看我的申请',
         type: 'success'

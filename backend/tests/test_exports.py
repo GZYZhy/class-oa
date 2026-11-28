@@ -1,0 +1,80 @@
+"""学生信息导出：默认字段与管理员自动批准
+
+    cd backend && python -m pytest tests/test_exports.py -q
+"""
+
+import httpx
+import pytest
+
+PW = "initpass123"
+ADMIN = "2024000001"
+CM = "2024000002"
+ROSTER = [(ADMIN, "甲", "010001"), (CM, "乙", "010002")]
+TAILS = {no: tail for no, _name, tail in ROSTER}
+
+
+def as_student(b, no) -> httpx.Client:
+    c = httpx.Client(base_url=str(b.client.base_url), timeout=10)
+    r = c.post("/api/auth/login", json={"student_no": no, "password": TAILS[no]})
+    assert r.status_code == 200, r.text
+    return c
+
+
+@pytest.fixture
+def export_backend(backend):
+    b = backend(db="exports.db", BOOTSTRAP_PASSWORD=PW)
+    assert b.login(password=PW).status_code == 200
+    for no, name, tail in ROSTER:
+        r = b.client.post("/api/students", json={
+            "student_no": no, "name": name, "id_card": f"11010120000101{tail}",
+        })
+        assert r.status_code < 300, r.text
+    assert b.client.post(
+        "/api/setup/finish", json={"admin_student_no": ADMIN}
+    ).status_code == 200
+    b.logout()
+    assert b.login(student_no=ADMIN, password=TAILS[ADMIN]).status_code == 200
+    return b
+
+
+def test_default_export_fields_are_name_gender_and_student_no(export_backend):
+    r = export_backend.client.get("/api/export-requests/field-groups")
+    assert r.status_code == 200, r.text
+    assert r.json()["default_fields"] == ["name", "gender", "student_no"]
+
+
+def test_admin_export_is_auto_approved_and_generated(export_backend):
+    b = export_backend
+    r = b.client.post("/api/export-requests", json={
+        "export_type": "excel_list",
+        "scope_type": "all",
+        "scope_param": None,
+        "fields": ["name", "gender", "student_no"],
+    })
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data["status"] == "generated"
+    assert data["file_original_name"]
+
+    mine = b.client.get("/api/export-requests/mine").json()
+    assert mine["items"][0]["status"] == "generated"
+
+    download = b.client.get(f"/api/export-requests/{data['id']}/download")
+    assert download.status_code == 200
+    assert download.content[:2] == b"PK"
+
+
+def test_committee_export_still_waits_for_admin(export_backend):
+    b = export_backend
+    assert b.client.put(f"/api/admin/users/{CM}/role", json={"role": "committee"}).status_code == 200
+    client = as_student(b, CM)
+    try:
+        r = client.post("/api/export-requests", json={
+            "export_type": "excel_list",
+            "scope_type": "all",
+            "fields": ["name"],
+        })
+        assert r.status_code == 200, r.text
+        assert r.json()["status"] == "pending"
+    finally:
+        client.close()
