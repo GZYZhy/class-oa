@@ -89,6 +89,18 @@ def test_committee_export_still_waits_for_admin(export_backend):
         labels = [f["label"] for f in detail["sensitive_fields"]]
         assert labels == ["身份证号", "家庭通信地址"]
         assert "无权查看" in detail["sensitive_notice"]
+
+        pdf = client.post("/api/export-requests", json={
+            "export_type": "pdf_individual",
+            "scope_type": "all",
+        })
+        assert pdf.status_code == 200, pdf.text
+        pdf_detail = b.client.get(
+            f"/api/export-requests/{pdf.json()['id']}/detail"
+        ).json()
+        pdf_labels = [f["label"] for f in pdf_detail["sensitive_fields"]]
+        assert "实地照片" in pdf_labels
+        assert "身份证号" in pdf_labels
     finally:
         client.close()
 
