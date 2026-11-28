@@ -4019,6 +4019,32 @@ console.log('\n▶ 选项字母单占一格：名字的起点才对得齐')
   check(ballotMissed.includes('投票已结束，你没有提交选票') &&
     !ballotMissed.includes('bp-footer'),
   '选票已结束且没投：说明没提交，给的是只读空票而不是可点按钮')
+
+  // ---------- 结果发布之后：这一页换成统计，自己的答卷不再出现 ----------
+  const publishedVoted = stripComments((await renderShare({
+    status: 'closed', can_vote: false, has_voted: true, results_visible: true, voted_count: 3,
+    questions: VOTE_SHARE.questions.map((q) => ({ ...q, my_choices: [0], tallies: [2, 1] }))
+  })).html)
+  check(publishedVoted.includes('投票结果') && publishedVoted.includes('sv-opt-num') &&
+    !publishedVoted.includes('vb-picked') &&
+    !publishedVoted.includes('以下是你当时的选择'),
+  '结果发布后问卷页只摆统计，自己的答卷（打勾回显）不再出现')
+  const publishedBallot = stripComments((await renderPatchedMany('/src/views/share/ShareVote.vue', [
+    ['const loading = ref(true)', 'const loading = ref(false)'],
+    ['const poll = ref(null)',
+      `const poll = ref(${JSON.stringify({
+        ...BALLOT_SHARE, has_voted: true, results_visible: true, voted_count: 2,
+        my_ballot: { marks: [{ candidate_id: 11, mark: 'agree' }] }
+      })})`],
+    ['const ballotResult = ref(null)', `const ballotResult = ref(${JSON.stringify({
+      total_submissions: 2, valid_count: 2, invalid_count: 0, target_count: 2,
+      candidates: [{ name: '张三', agree: 1, disagree: 0, abstain: 1, percent: 50, is_writein: false }]
+    })})`]
+  ])).html)
+  check(publishedBallot.includes('选票结果') &&
+    !publishedBallot.includes('bp-mark') && !publishedBallot.includes('bp-table') &&
+    !publishedBallot.includes('以下是你当时提交的选票'),
+  '结果发布后选票页只摆统计，本人那张选票不再回显')
 }
 
 console.log('\n▶ 审核页：受理环节 —— 没受理审批按钮是灰的，受理过才敢批')
@@ -6888,10 +6914,12 @@ console.log('\n▶ 选票模式：创建、填写、统计与导出')
   check(voteSrc.indexOf('当前收到选票') > 0 &&
     voteSrc.indexOf('当前收到选票') < voteSrc.indexOf('<el-tabs v-model="resultTab">'),
   '收到/有效/无效摘要放在实时预览顶部，不局限在票数标签页')
-  check(shareSrc.includes('!poll.can_manage && ballotResult') &&
+  check(shareSrc.includes("resultsOnPage && poll.mode === 'ballot' && ballotResult") &&
     shareSrc.includes('当前收到选票'),
   '学生分享页的选票摘要只在结果发布后出现')
-  check(shareSrc.includes('!poll.can_manage && poll.questions?.length') &&
+  check(shareSrc.includes('resultsOnPage && poll.questions?.length') &&
+    shareSrc.includes('const resultsOnPage = computed') &&
+    shareSrc.includes('!poll.value?.can_manage') &&
     !shareSrc.includes('投票管理」里查看'),
   '有管理权的人在填写页同样看不到统计，也不额外挂指引')
   check(voteSrc.includes('同意率按有权表决人数') &&
