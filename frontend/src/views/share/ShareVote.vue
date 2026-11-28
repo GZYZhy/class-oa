@@ -149,7 +149,8 @@
             <h3 class="sv-results-title">选票结果</h3>
           </div>
           <p class="sv-hint">
-            已投 {{ poll.voted_count }} 人，有效 {{ ballotResult.valid_count }} 张，无效 {{ ballotResult.invalid_count }} 张。
+            已投 {{ poll.voted_count }} 人，当前收到选票 {{ ballotResult.total_submissions }} 张，
+            有效 {{ ballotResult.valid_count }} 张，无效 {{ ballotResult.invalid_count }} 张。
           </p>
           <el-table :data="ballotResult.candidates" size="small" border>
             <el-table-column label="候选人" min-width="120">
