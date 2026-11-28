@@ -432,7 +432,15 @@ def my_ballot(db: Session, poll: Poll, student_no: str) -> dict | None:
 
 
 def ballot_result(db: Session, poll: Poll) -> dict:
-    """选票汇总：候选人同意/不同意/弃权 + 另选他人"""
+    """选票汇总：候选人同意/不同意/弃权 + 另选他人
+
+    同意率 = 同意票数 / **有权表决人数**（表决范围人数），不是除以有效票数：
+    选票是「应选 N 名」的选举，得票要对全体有表决权的人成立才算数 ——
+    只按投出来的那几张算，投的人越少同意率越接近 100%，正好把「来投票的人少」
+    这件事藏起来了。无效票本来就不计票（见上），所以分子仍只数有效票。
+
+    分母为 0（名单为空）时给 0，避免除零。
+    """
     candidates = ballot_candidates(db, poll.id)
     submissions = (
         db.query(PollBallotSubmission)
@@ -440,6 +448,12 @@ def ballot_result(db: Session, poll: Poll) -> dict:
         .all()
     )
     valid = [s for s in submissions if s.is_valid]
+    in_scope = (
+        db.query(func.count(PollTarget.id))
+        .filter(PollTarget.poll_id == poll.id)
+        .scalar()
+        or 0
+    )
     candidate_counts = {
         c.id: {"agree": 0, "disagree": 0, "abstain": 0}
         for c in candidates
@@ -463,8 +477,8 @@ def ballot_result(db: Session, poll: Poll) -> dict:
             "name": c.name or "",
             **candidate_counts[c.id],
             "percent": (
-                round(candidate_counts[c.id]["agree"] * 100 / len(valid))
-                if valid else 0
+                round(candidate_counts[c.id]["agree"] * 100 / in_scope)
+                if in_scope else 0
             ),
             "is_writein": False,
         }
@@ -478,7 +492,7 @@ def ballot_result(db: Session, poll: Poll) -> dict:
             "agree": count,
             "disagree": 0,
             "abstain": 0,
-            "percent": round(count * 100 / len(valid)) if valid else 0,
+            "percent": round(count * 100 / in_scope) if in_scope else 0,
             "is_writein": True,
         })
 
@@ -486,6 +500,8 @@ def ballot_result(db: Session, poll: Poll) -> dict:
         "total_submissions": len(submissions),
         "valid_count": len(valid),
         "invalid_count": len(submissions) - len(valid),
+        # 同意率的分母（有权表决人数），前端用它把口径写清楚
+        "target_count": in_scope,
         "candidates": rows,
         "writeins": [
             {"name": name, "count": count}

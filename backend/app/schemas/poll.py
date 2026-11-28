@@ -223,6 +223,8 @@ class PollBallotResultResponse(BaseModel):
     total_submissions: int = 0
     valid_count: int = 0
     invalid_count: int = 0
+    # 同意率的分母：有权表决人数（表决范围人数）
+    target_count: int = 0
     candidates: list[PollBallotCandidateResult] = Field(default_factory=list)
     writeins: list[PollBallotWriteinResult] = Field(default_factory=list)
     results_visible: bool = False
