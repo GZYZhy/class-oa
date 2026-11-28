@@ -1,6 +1,6 @@
 # API 参考
 
-> 版本 2.17.0，共 336 个接口。
+> 版本 2.18.0，共 339 个接口。
 > 本文由 `scripts/gen_api_docs.py` 从 FastAPI 的 OpenAPI 描述自动生成，接口变动后重新运行该脚本即可。
 
 ## 通用约定
@@ -16,8 +16,8 @@
 
 ## 目录
 
-- 公开信息（1）
-- 认证（25）
+- 公开信息（2）
+- 认证（26）
 - 初始化（2）
 - 通知公告（11）
 - 学生信息（19）
@@ -25,22 +25,22 @@
 - 资料下载（5）
 - 关于班级（1）
 - 修改申请（6）
-- 请假申请（16）
-- 考勤记录（11）
-- 签到（14）
+- 请假申请（18）
+- 考勤记录（16）
+- 签到（15）
 - 意见反馈（8）
 - 未读红点（1）
 - 电动车通行证（17）
-- 学生信息导出（7）
+- 学生信息导出（8）
 - 证明开具（16）
 - 办件空间（3）
-- 站内信（4）
+- 站内信（5）
 - 生日关怀（4）
 - 天气（3）
-- 投票（14）
-- 投票收集（22）
+- 投票（22）
+- 投票收集（23）
 - 成绩（12）
-- 日程（14）
+- 日程（25）
 - 签字（9）
 - 档案查看（5）
 - 通行密钥（6）
@@ -50,6 +50,14 @@
 
 ## 公开信息
 
+### 首页一言
+
+`GET /api/public/quote`
+
+**响应**
+
+- `200` — 成功
+
 ### 首页公开摘要
 
 `GET /api/public/summary`
@@ -58,53 +66,37 @@
 
 - `200` — 成功
 
-### 首页一言
-
-`GET /api/public/quote`
-
-后端代理 hitokoto 并缓存 10 分钟，返回 `enabled / text / from / from_who`。管理员可在
-「系统管理 → 运维 → 首页模块」关闭，或调整分类；关闭时 `enabled=false`，前端不显示。
-
 ## 认证
 
 ### 获取人机验证码（按当前验证方式）
 
 `GET /api/auth/captcha`
 
-按 `CAPTCHA_MODE`（或后台「运维」里的设置）出题：
+按 `captcha_mode()` 发一种验证码 * captcha（默认）→ 字符图（PNG 字节）。另有 `/captcha/audio` 提供语音版； * slider → 拖动拼图（JSON：背景图 + 拼图块 + 尺寸）； * turnstile → 不需要后端出题，调这个接口说明前端用错了（404）。 答案一律只存在服务端会话（session["captcha_answer"]），响应里不带。 每次调用都换一张并刷新答案；未登录用户也有会话 Cookie，不需要额外 id。
 
-| 验证方式 | 返回 |
-| --- | --- |
-| `captcha`（默认） | `image/png` 字节流：4 位数字的字符图 |
-| `slider` | JSON：`background`、`puzzle`（`data:image/png;base64,…`）、`width`、`height`、`puzzle_size`、`y`、`tolerance`、`expires_in` |
-| `turnstile` | `404` —— 这个方式由前端控件直接问 Cloudflare，不需要后端出题 |
+**响应**
 
-答案（字符或缺口横坐标）只存在会话里，**响应里不含**；每次调用换一份并刷新答案，120 秒有效、校验后立刻清除。响应头 `Cache-Control: no-store`。
+- `200` — 成功
 
 ### 获取语音验证码（无障碍，仅字符图方式）
 
 `GET /api/auth/captcha/audio`
 
-把 4 位数字念出来（`audio/wav`），给看不清图片的人用。只有 `captcha` 方式提供；其他方式返回 `404`。**会换一组新数字**（与图片共用会话槽位），所以前端切到语音后以语音为准。
+把 4 位数字念出来，给看不清图片的人用 只有字符图方式提供语音（拼图和 Turnstile 没有）。每次请求换一组数字， 与图片共用 session 槽位 —— 前端切到语音后以语音这组为准，并把图片隐藏掉， 否则两张图上的数字对不上。
 
-- `200` — WAV 字节流
-- `404` — 当前验证方式没有语音版本
+**响应**
+
+- `200` — 成功
 
 ### 当前 IP 是否需要人机验证，以及用哪一种
 
 `GET /api/auth/captcha-required`
 
-登录页先问一下要不要显示验证码框。`required=false` 时也要带上 `mode` 等字段：前端要靠它知道「等会儿万一输错了，该渲染哪一种控件」。
+登录页先问一下要不要显示验证码框，免得每次都加载 SVG。 required 为 False 时也要带上 mode / site_key：前端要靠它知道 「等会儿万一输错了，该去加载 Turnstile 控件还是拉拖动拼图」。 site key 本来就是公开的（它要发给浏览器），secret key 永远不出后端。 顺带带上 banned / banned_until：让登录页能**直接**显示「本机 IP 已被封禁， X 解除」，而不是等用户填完表单吃了 403，还先看到一张永远用不上的验证码。
 
 **响应**
 
 - `200` — 成功
-  - `required`：当前 IP 是否需要人机验证（失败 1 次后为 `true`）
-  - `mode`：`captcha` / `slider` / `turnstile`
-  - `audio`：是否提供语音（只有 `mode=captcha` 为 `true`）
-  - `ready`：Turnstile 的两个 Key 是否齐全；`false` 时页面提示联系管理员，不切换方式
-  - `site_key`：仅 `mode=turnstile` 时有值（本来就公开）
-  - `banned`、`banned_until`、`ban_message`：本机 IP 的封禁状态
 
 ### 登录
 
@@ -117,7 +109,7 @@
 | `student_no` | string | 是 | 学号 |
 | `password` | string | 是 | 密码 |
 | `remember` | boolean | 否 | 是否保持登录 7 天 |
-| `captcha` | string，可空 | 否 | 字符图方式填 4 位数字；拼图方式填滑块位置（原图坐标）。失败 1 次后必填 |
+| `captcha` | string，可空 | 否 | 拼图验证：滑块停在的横向位置（原图坐标，失败 1 次后必填） |
 | `turnstile_token` | string，可空 | 否 | Turnstile 控件给的 token |
 
 **响应**
@@ -392,7 +384,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 `GET /api/auth/email-notify`
 
-default_email 是学生档案里**可用**的邮箱，给前端显示「留空就用 xxx」 只回可用的。 域外账号没有学生记录，也是空串 —— 前端据 is_external 换成「得自己填一个」 （它压根没有档案可以回退）。**这里只读，不写。**
+default_email 是学生档案里**可用**的邮箱，给前端显示「留空就用 xxx」，只回可用的。 域外账号没有学生记录，也是空串 —— 前端据 is_external 换成「得自己填一个」 （它压根没有档案可以回退）。**这里只读，不写。**
 
 **响应**
 
@@ -558,10 +550,6 @@ default_email 是学生档案里**可用**的邮箱，给前端显示「留空�
 
 展开通知时前端调它。重复调用无副作用（唯一约束兜底）
 
-会同步把对应站内信（topic=`notice:<id>`）标为已读；反过来，
-`POST /api/inbox/{message_id}/read` 和 `/api/inbox/read-all` 也会补上公告已读 ——
-两个入口的红点始终一致。
-
 **参数**
 
 | 名称 | 位置 | 必填 | 类型 | 说明 |
@@ -653,6 +641,8 @@ RSS 订阅端点（通过 URL 里的 token 鉴权，无效一律 404） 这里**
 
 `GET /api/students`
 
+学生列表。班委只能看到允许的字段，也不能用敏感条件反查 「近期生日」「贫困生」筛选和按出生日期 / 高考分数 / 报到时间排序，都会把被隐藏 的字段重新暴露出来（哪怕只暴露顺序或是否命中），所以只给管理员用。关键词搜索 同理：见 services/student_service.py 里的 PUBLIC_KEYWORD_SEARCH_COLUMNS。
+
 **参数**
 
 | 名称 | 位置 | 必填 | 类型 | 说明 |
@@ -732,6 +722,8 @@ RSS 订阅端点（通过 URL 里的 token 鉴权，无效一律 404） 这里**
 ### 统计数据
 
 `GET /api/students/statistics`
+
+班委只拿公开范围内的分布；敏感分布（贫困、分数、年龄、考生信息）只给管理员
 
 **响应**
 
@@ -1320,7 +1312,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 | `travel_detail` | string | 否 |  |
 | `destination` | string | 否 |  |
 | `destination_phone` | string | 否 |  |
-| `proof` | string | 否 | 请假辅助证明（图片或 PDF）；选填，之后可由管理员补录 |
+| `proof` | string，可空 | 否 | 请假辅助证明（图片或 PDF，选填；可后由管理员补录） |
 
 **响应**
 
@@ -1390,6 +1382,29 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 - `200` — 成功
 
+### 补录请假证明（仅管理员）
+
+`POST /api/leaves/{leave_id}/proof`
+
+给一条已有请假补上证明材料，已批准、已驳回、已撤销的单子也能补。 证明提交时是选填项；补录只换文件，不改变审核状态，也不发通知。 旧文件在新文件提交成功后才删，失败时档案仍指向原来那份。
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `leave_id` | path | 是 | integer |  |
+
+**请求体**（`multipart/form-data`，文件上传）
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `proof` | string | 是 | 请假辅助证明（图片或 PDF） |
+
+**响应**
+
+- `200` `LeaveRequestResponse` — 成功
+  - 字段：`id`、`student_id`、`student_no`、`student_name`、`leave_type`、`start_at`、`end_at`、`reason`、`travel_mode`、`travel_detail`、`destination`、`destination_phone`、`proof_original_name`、`status`、`reviewer_name`、`reject_reason`、`correction_reason`、`created_at`、`reviewed_at`、`advisor_opinion`、`advisor_sign_no`、`advisor_sign_name`、`has_advisor_sign`、`college_opinion`、`college_sign_no`、`college_sign_name`、`has_college_sign`
+
 ### 下载请假审批表 PDF（申请人本人或管理员）
 
 `GET /api/leaves/{leave_id}/pdf`
@@ -1405,24 +1420,6 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 **响应**
 
 - `200` — 成功
-
-### 补录请假证明（仅管理员）
-
-`POST /api/leaves/{leave_id}/proof`
-
-给已有请假补上证明材料，已批准 / 已驳回 / 已撤销的单子也可以补。只换文件，
-不改变审核状态，也不发通知；会替换原有证明并删除旧文件。
-
-**参数**
-
-| 名称 | 位置 | 必填 | 类型 | 说明 |
-| --- | --- | --- | --- | --- |
-| `leave_id` | path | 是 | integer |  |
-| `proof` | formData | 是 | string | 请假辅助证明（图片或 PDF，最大 50MB） |
-
-**响应**
-
-- `200` `LeaveRequestResponse` — 成功
 
 ### 下载请假证明文件（班委及以上）
 
@@ -1561,7 +1558,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 | --- | --- | --- | --- |
 | `advisor_opinion` | string | 否 | 班导师意见（选填） |
 | `advisor_sign_no` | string | 否 | 签字人的登录名，空串 = 暂不签字 |
-| `college_opinion` | string | 否 | 学院意见（选填；填写后 PDF 写日期） |
+| `college_opinion` | string | 否 | 学院意见（选填） |
 | `college_sign_no` | string | 否 | 辅导员签字人登录名，空串 = 暂不签字 |
 
 **响应**
@@ -1569,23 +1566,27 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 - `200` `LeaveRequestResponse` — 成功
   - 字段：`id`、`student_id`、`student_no`、`student_name`、`leave_type`、`start_at`、`end_at`、`reason`、`travel_mode`、`travel_detail`、`destination`、`destination_phone`、`proof_original_name`、`status`、`reviewer_name`、`reject_reason`、`correction_reason`、`created_at`、`reviewed_at`、`advisor_opinion`、`advisor_sign_no`、`advisor_sign_name`、`has_advisor_sign`、`college_opinion`、`college_sign_no`、`college_sign_name`、`has_college_sign`
 
-### 补学院意见 / 辅导员签字（管理员）
+### 补学院意见或辅导员签字
 
 `POST /api/leaves/{leave_id}/college-sign`
 
-已批准但学院意见或辅导员签字没填时补录。学院意见和辅导员签字至少填一项；
-已有辅导员签字时返回 400，签字图按批准时快照复制，不覆盖历史表。
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `leave_id` | path | 是 | integer |  |
 
 **请求体**（`application/json`，JSON）
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `college_opinion` | string | 否 | 学院意见（最多 200 字） |
-| `college_sign_no` | string | 否 | 辅导员签字人登录名；空串 = 不签字 |
+| `college_opinion` | string | 否 | 学院意见（选填） |
+| `college_sign_no` | string | 否 | 辅导员签字人登录名，空串 = 暂不签字 |
 
 **响应**
 
 - `200` `LeaveRequestResponse` — 成功
+  - 字段：`id`、`student_id`、`student_no`、`student_name`、`leave_type`、`start_at`、`end_at`、`reason`、`travel_mode`、`travel_detail`、`destination`、`destination_phone`、`proof_original_name`、`status`、`reviewer_name`、`reject_reason`、`correction_reason`、`created_at`、`reviewed_at`、`advisor_opinion`、`advisor_sign_no`、`advisor_sign_name`、`has_advisor_sign`、`college_opinion`、`college_sign_no`、`college_sign_name`、`has_college_sign`
 
 ### 驳回请假申请
 
@@ -1610,9 +1611,61 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 ## 考勤记录
 
-写操作按记录判权限：**只有管理员或本场点名 / 签到的发起者**可以删除、改某人状态、
-暂停 / 恢复、延长、提前结束。催促、改标题仍对所有班委开放；导出与只读明细不受影响。
-发起人分别看 `AttendanceRecord.operator_no` 与 `Checkin.created_by_no`。
+### 统计周期内全勤名单（班委及以上）
+
+`GET /api/attendance/full-attendance`
+
+按周期汇总全勤人员 只统计已经落在考勤明细里的记录；签到在结算后同样会生成考勤明细， 未结算的签到不参与。一个人只要在周期内被点到过，且每次状态都在 「到 / 迟到（可选）/ 请假（可选）」范围内，就算全勤。
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `start` | query | 否 | string，可空 | 起始日期，含当天 |
+| `end` | query | 否 | string，可空 | 结束日期，含当天 |
+| `late_counts` | query | 否 | boolean | 迟到是否算全勤 默认 `True` |
+| `leave_counts` | query | 否 | boolean | 请假是否算全勤 默认 `False` |
+
+**响应**
+
+- `200` `FullAttendanceResponse` — 成功
+  - 字段：`start_date`、`end_date`、`total_records`、`checked_students`、`items`
+
+### 解析考勤 Excel（班委及以上）
+
+`POST /api/attendance/import/preview`
+
+**请求体**（`multipart/form-data`，文件上传）
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `file` | string | 是 |  |
+
+**响应**
+
+- `200` `AttendanceImportPreviewResponse` — 成功
+  - 字段：`token`、`filename`、`sheet_name`、`sessions`、`rows`、`warnings`
+
+### 确认导入考勤（班委及以上）
+
+`POST /api/attendance/import/confirm`
+
+**请求体**（`application/json`，JSON）
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `token` | string | 是 |  |
+| `sessions` | AttendanceImportSessionTime[] | 是 |  |
+
+`sessions` 的字段：
+
+  - `key`：string（必填）
+  - `occurred_at`：string（日期时间）（必填）
+
+**响应**
+
+- `200` `AttendanceImportResult` — 成功
+  - 字段：`records_created`、`items_created`、`skipped_sessions`
 
 ### 导出考勤记录（班委及以上）
 
@@ -1629,6 +1682,38 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 | `keyword` | query | 否 | string，可空 | 按点名备注或签到标题模糊搜索 |
 | `record_ids` | query | 否 | integer[] | 只导出选中的点名记录 |
 | `checkin_ids` | query | 否 | integer[] | 只导出选中的签到 |
+
+**响应**
+
+- `200` — 成功
+
+### 导出单次点名明细（班委及以上）
+
+`GET /api/attendance/{record_id}/export`
+
+只导这一次点名：抬头说明这场是谁点的、应到多少、各状态几人，下面是逐人明细 列表页那个 `/export` 是「一次导出很多条、两个页签」；核对单场时用这个， 打开就是一张能直接发出去的表。
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `record_id` | path | 是 | integer |  |
+
+**响应**
+
+- `200` — 成功
+
+### 导出单次签到明细（班委及以上）
+
+`GET /api/attendance/checkin/{checkin_id}/export`
+
+只导这一次签到：谁签了、几点签的、离地点多远、最终算出什么出勤状态 有照片时返回 **zip**（`签到明细.xlsx` + `照片/学号_姓名.后缀`），和收集 「导出含文件」是同一套做法：表格单元格写包内相对路径，解开就对得上。 照片一张都没有时仍是裸 xlsx，照片列退回「有 / 空」，不逼人去解压。
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `checkin_id` | path | 是 | integer |  |
 
 **响应**
 
@@ -1704,6 +1789,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `scope` | string | 是 | 点名范围：全班 / 男生 / 女生 / 共青团员 |
+| `remark` | string | 否 | 本次点名标题，可空 |
 | `records` | AttendanceItemIn[] | 是 | 被点到的每个人 |
 
 `records` 的字段：
@@ -2011,11 +2097,17 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 `GET /api/checkins/{checkin_id}/photos/export`
 
-返回一个 zip，每张照片命名为 `学号_姓名.后缀`；盘上文件已丢失的跳过。一张都没有时返回 404（不给空压缩包）。
+把这次签到的照片打成一个 zip：学号_姓名.jpg 为什么要整包下：核对材料时一张张点开太慢，手机上更是十几秒一次。 盘上文件没了的跳过（签到照片会被清理，库里的 photo_file 可能指着旧名字）； 一个都没剩下就明说，别给一个空压缩包让人以为下载失败。
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `checkin_id` | path | 是 | integer |  |
 
 **响应**
 
-- `200` — 成功（`application/zip`）
+- `200` — 成功
 
 ### 查看签到照片（班委及以上）
 
@@ -2481,7 +2573,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 `GET /api/ev-passes/signers`
 
-列**班委及以上**、且签字图在盘上的账号，供批准时选「用谁的签字」。接口本身仍只给管理员（批准/补签字都是管理员操作），但候选项包含班委 —— 落款是「经办班委」，班委本人的签字也可以选。口径与请假的 GET /api/leaves/advisor-signers 共用（见 services/signer_service.py），请假那边仍只列管理员。
+列**班委及以上**、且签字图在盘上的账号，供批准时选「用谁的签字」 口径与请假的 GET /api/leaves/advisor-signers 共用（见 services/signer_service.py）， 只是这边把可选范围放到了班委：落款是「经办班委」，班委本人的签字也应当能选。 接口名不叫 advisor-signers：这边签字的是经办班委，不是班导师。
 
 **响应**
 
@@ -2565,7 +2657,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 | `scope_type` | string | 是 | 范围类型：all / filtered / selected / id_range |
 | `scope_param` | object，可空 | 否 | 范围参数（JSON） |
 | `fields` | string[]，可空 | 否 | 导出字段列表（Excel 用） |
-| `photo_types` | string[]，可空 | 否 | 照片类型（photo_zip 用）：gaokao_photo / on_site_photo / id_photo |
+| `photo_types` | string[]，可空 | 否 | 照片类型列表（photo_zip 用） |
 
 **响应**
 
@@ -2592,7 +2684,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 `GET /api/export-requests/{req_id}/detail`
 
-审批前查看这次导出包含的学生名单与字段。Excel 返回勾选字段及中文名，PDF 返回「全部字段」。
+审批前看清这次导出到底包含谁、导出哪些字段，以及是否越权
 
 **参数**
 
@@ -2603,7 +2695,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 **响应**
 
 - `200` `ExportRequestDetailResponse` — 成功
-  - 字段：`request`、`students[]`（`student_no`、`name`）、`fields[]`（`prop`、`label`）、`field_summary`、`sensitive_fields[]`（申请人平时无权查看的字段）、`sensitive_notice`、`total`
+  - 字段：`request`、`students`、`fields`、`field_summary`、`sensitive_fields`、`sensitive_notice`、`total`
 
 ### 下载已通过的导出文件
 
@@ -2617,7 +2709,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 **响应**
 
-- `200` — 成功。**批准后 24 小时内有效，超时返回 410**。
+- `200` — 成功
 
 ### 通过导出申请
 
@@ -2990,8 +3082,6 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 按时间倒序分页；unread 是全量未读数（见 schema 里的说明）
 
-未读不全是手动标记出来的：办件推进（批准 / 驳回 / 退回补正 / 撤销、申请人重交或撤回）会把关联该办件的未读消息自动标为已读，对应文件被本人下载也会。签到签完、投票投完、收集交完，对应的「开始 / 提醒」消息同样自动已读（只清本人，不影响还没完成的人）。刚发的通知不算 —— 先清旧的再写新的。
-
 **参数**
 
 | 名称 | 位置 | 必填 | 类型 | 说明 |
@@ -3003,6 +3093,22 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 - `200` `InboxListResponse` — 成功
   - 字段：`total`、`page`、`page_size`、`unread`、`items`
+
+### 邮件里一键标记已读
+
+`GET /api/inbox/read-email`
+
+邮件里的「标记为已读」按钮点进来这里，**不要求登录** 每条令牌由 inbox_service 用站点密钥签名，绑定了消息 id 和学号， 改一个字符就验不过，所以不需要账号也不会误标别人的消息。 一个邮箱被多人共用时链接里会带多个令牌，这里逐个处理。 返回一页极简结果，不跳转 SPA —— 用户点邮件里的按钮只是清红点， 不该被带进整个站点。
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `tokens` | query | 否 | string |  |
+
+**响应**
+
+- `200` — 成功
 
 ### 标记一条为已读
 
@@ -3089,13 +3195,9 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 ## 天气
 
-数据源由管理员在「系统管理 → 天气」里选：Open-Meteo（默认，免费无 Key，没有官方预警）或和风天气（需要 API Key，带官方气象预警）。
-
 ### 当前天气（首页卡片 + 广播横幅）
 
 `GET /api/weather`
-
-`state` 为 `unconfigured` / `invalid` / `ok` / `error`；`ok` 时带 `source` / `source_label`（实际用的数据源，和风故障回退时会是 Open-Meteo）、逐小时、明天和 `alerts`（官方预警，只有和风有数据）。
 
 **响应**
 
@@ -3110,8 +3212,6 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 - `200` `WeatherNotifySettingsResponse` — 成功
   - 字段：`enabled`、`conditions`、`rain_threshold`、`heat_threshold`、`cold_threshold`、`wind_threshold`、`window`、`quiet_start`、`quiet_end`、`source_label`、`available_conditions`、`windows`
 
-`quiet_start` / `quiet_end` 是**夜间免打扰**：这段时间不推送，落在这一时段里的降水 / 降雪 / 雷暴也不计入判断（原先独立的「忽略夜间天气」开关已并入这里）。`conditions` 里的 `alert` 是官方预警，只有和风数据源才有数据。
-
 ### 保存我的天气提醒设置
 
 `PUT /api/weather/notify`
@@ -3121,40 +3221,18 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `enabled` | boolean | 否 |  |
-| `conditions` | string[] | 否 | 取值 `rain` / `snow` / `storm` / `heat` / `cold` / `wind` / `alert` |
+| `conditions` | string[] | 否 |  |
 | `rain_threshold` | integer（默认 60） | 否 |  |
 | `heat_threshold` | integer（默认 35） | 否 |  |
 | `cold_threshold` | integer（默认 0） | 否 |  |
 | `wind_threshold` | integer（默认 39） | 否 |  |
 | `window` | string | 否 |  |
 | `quiet_start` | integer（默认 22） | 否 |  |
-| `quiet_end` | integer（默认 7） | 否 | 起止相等 = 关闭夜间免打扰 |
+| `quiet_end` | integer（默认 7） | 否 |  |
 
 **响应**
 
 - `200` — 成功
-
-### 导出单次点名明细（班委及以上）
-
-`GET /api/attendance/{record_id}/export`
-
-只导这一次点名：单页签「点名明细」，抬头有日期、范围、应到/实到（含迟到）/请假/无应答，下面是逐人状态。核对单场时用它，不必用列表页那个一次导一批的接口。
-
-**响应**
-
-- `200` — 成功（xlsx）
-
-### 导出单次签到明细（班委及以上）
-
-`GET /api/attendance/checkin/{checkin_id}/export`
-
-单页签「签到明细」：学号 / 姓名 / 签到状态 / 签到时间 / 距离(米) / 出勤状态 / 照片；抬头有截止时间、发起人、应到/已签/未签，结算后还带出勤汇总。
-
-**有照片时返回 zip**（`application/zip`）：里面是 `签到明细.xlsx` + `照片/学号_姓名.后缀`，表格「照片」列写的就是包内相对路径（和收集导出同一套做法）；没有照片时仍返回裸 xlsx，该列退回「有 / 空」。
-
-**响应**
-
-- `200` — 成功（`application/zip` 或 xlsx）
 
 ## 投票
 
@@ -3162,7 +3240,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 `GET /api/polls`
 
-只列我该看得见的：管理员、发起人和共同管理人看全部，其他人在表决名单里才看得见 status 传了别的值就当没传（前端只会传这三个或空）。
+只列我该看得见的：管理员和发起人看全部，其他人在表决名单里才看得见 status 传了别的值就当没传（前端只会传这三个或空）。
 
 **参数**
 
@@ -3191,38 +3269,27 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 | `title` | string | 是 | 标题 |
 | `description` | string | 否 | 描述（支持 Markdown） |
 | `anonymous` | boolean | 否 | 不记名投票：接口层不再返回谁投了什么 |
-| `mode` | string | 否 | `questionnaire` 问卷（默认）/ `ballot` 选票 |
+| `mode` | string | 否 | questionnaire / ballot |
 | `start_at` | string（日期时间） | 是 | 开始时间 |
 | `end_at` | string（日期时间） | 是 | 截止时间 |
 | `notify_on_start` | boolean | 否 | 到开始时间是否提醒范围内的人；创建时立即发的是旧行为，已取消 |
 | `targets` | string[] | 是 | 有权表决的学号（接口会核对是否真存在） |
-| `questions` | PollQuestionIn[] | 否 | 问卷模式的题目；选票模式传空数组 |
-| `ballot` | PollBallotIn，可空 | 否 | 选票模式的配置；选票模式必填 |
+| `questions` | PollQuestionIn[] | 否 | 问卷模式的一道道题 |
+| `ballot` | PollBallotIn，可空 | 否 | 选票模式的配置 |
 
 `questions` 的字段：
 
-  - `title`：string（必填，支持多行与 `[文字](链接)`、`![说明](图片)`）
-  - `qtype`：string，`single` / `multiple` / `confirm`
-  - `required`：boolean，仅确认题可设为选答
-  - `multiple`：boolean，兼容旧字段
+  - `title`：string（必填）
+  - `qtype`：string，可空
+  - `required`：boolean
+  - `multiple`：boolean
   - `max_choices`：integer（≥1，默认 1）
-  - `options`：string[]；确认题为空数组
-
-`ballot` 的字段：
-
-  - `org_name`：string，单位 / 组织名称
-  - `ballot_title`：string，选票抬头
-  - `subtitle`：string，排序说明
-  - `instructions`：string，填票说明
-  - `max_winners`：integer，应选人数（≥1）
-  - `writein_slots`：integer，后端按候选人数自动决定，传入会被忽略
-  - `columns_per_row`：integer，仅为兼容保留；版式已固定（电子选票每行最多 5 人、PDF 每行最多 6 人），传了也不影响排版
-  - `candidates`：`{ name }[]`，候选人按展示顺序
+  - `options`：string[]
 
 **响应**
 
 - `200` `PollDetailResponse` — 成功
-  - 字段：`id`、`share_token`、`title`、`description`、`anonymous`、`mode`、`candidate_count`、`status`、`start_at`、`end_at`、`closed_at`、`creator_no`、`creator_name`、`created_at`、`notify_on_start`、`start_notified_at`、`question_count`、`scope_label`、`target_count`、`voted_count`、`is_target`、`has_voted`、`results_visible`、`can_manage`、`can_vote`、`manager_nos`、`can_edit_managers`、`results_published_at`、`results_pending`、`questions`、`ballot`、`my_ballot`
+  - 字段：`id`、`share_token`、`title`、`description`、`anonymous`、`mode`、`candidate_count`、`status`、`start_at`、`end_at`、`closed_at`、`creator_no`、`creator_name`、`created_at`、`notify_on_start`、`start_notified_at`、`manager_nos`、`can_edit_managers`、`results_published_at`、`results_pending`、`question_count`、`scope_label`、`target_count`、`voted_count`、`is_target`、`has_voted`、`results_visible`、`can_manage`、`can_vote`、`questions`、`ballot`、`my_ballot`
 
 ### 出卷可选的学生名单（班委及以上）
 
@@ -3250,13 +3317,13 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 **响应**
 
 - `200` `PollShareResponse` — 成功
-  - 字段：`id`、`share_token`、`title`、`description`、`anonymous`、`status`、`start_at`、`end_at`、`closed_at`、`scope_label`、`question_count`、`target_count`、`voted_count`、`is_login`、`in_scope`、`is_target`、`has_voted`、`results_visible`、`can_manage`、`can_vote`、`questions`
+  - 字段：`id`、`share_token`、`title`、`description`、`anonymous`、`mode`、`candidate_count`、`status`、`start_at`、`end_at`、`closed_at`、`scope_label`、`question_count`、`target_count`、`voted_count`、`is_login`、`in_scope`、`is_target`、`has_voted`、`results_visible`、`results_published`、`can_manage`、`can_vote`、`questions`、`ballot`、`my_ballot`
 
 ### 投票详情
 
 `GET /api/polls/{poll_id}`
 
-题目 + 我的作答 + 结果（看不到结果时 tallies 是 None）+ can_vote。题目带 qtype / required；确认题带 confirmed_count（已确认人数，结果不可见时为 null）。 记名投票**不额外标注**，不记名才标出来（用户口径）：anonymous 字段就够了。
+题目 + 我的作答 + 结果（看不到结果时 tallies 是 None）+ can_vote 记名投票**不额外标注**，不记名才标出来（用户口径）：anonymous 字段就够了。
 
 **参数**
 
@@ -3267,7 +3334,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 **响应**
 
 - `200` `PollDetailResponse` — 成功
-  - 字段：`id`、`share_token`、`title`、`description`、`anonymous`、`status`、`start_at`、`end_at`、`closed_at`、`creator_no`、`creator_name`、`created_at`、`notify_on_start`、`start_notified_at`、`question_count`、`scope_label`、`target_count`、`voted_count`、`is_target`、`has_voted`、`results_visible`、`can_manage`、`can_vote`、`manager_nos`、`can_edit_managers`、`results_published_at`、`results_pending`、`questions`
+  - 字段：`id`、`share_token`、`title`、`description`、`anonymous`、`mode`、`candidate_count`、`status`、`start_at`、`end_at`、`closed_at`、`creator_no`、`creator_name`、`created_at`、`notify_on_start`、`start_notified_at`、`manager_nos`、`can_edit_managers`、`results_published_at`、`results_pending`、`question_count`、`scope_label`、`target_count`、`voted_count`、`is_target`、`has_voted`、`results_visible`、`can_manage`、`can_vote`、`questions`、`ballot`、`my_ballot`
 
 ### 编辑投票（发起人/管理员）
 
@@ -3292,11 +3359,12 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 | `anonymous` | boolean，可空 | 否 | 记名还是匿名，不传=不改。只有还没开始的投票能改 |
 | `notify_on_start` | boolean，可空 | 否 | 开始时间是否提醒，不传=不改。只有还没开始、还没发过提醒时能改 |
 | `questions` | PollQuestionIn[]，可空 | 否 | 传了就把题目整卷换掉，只对还没开始的投票有效 |
+| `ballot` | PollBallotIn，可空 | 否 | 选票模式配置；不传=不改，只有还没开始的选票能改 |
 
 **响应**
 
 - `200` `PollDetailResponse` — 成功
-  - 字段：`id`、`share_token`、`title`、`description`、`anonymous`、`status`、`start_at`、`end_at`、`closed_at`、`creator_no`、`creator_name`、`created_at`、`notify_on_start`、`start_notified_at`、`question_count`、`scope_label`、`target_count`、`voted_count`、`is_target`、`has_voted`、`results_visible`、`can_manage`、`can_vote`、`manager_nos`、`can_edit_managers`、`results_published_at`、`results_pending`、`questions`
+  - 字段：`id`、`share_token`、`title`、`description`、`anonymous`、`mode`、`candidate_count`、`status`、`start_at`、`end_at`、`closed_at`、`creator_no`、`creator_name`、`created_at`、`notify_on_start`、`start_notified_at`、`manager_nos`、`can_edit_managers`、`results_published_at`、`results_pending`、`question_count`、`scope_label`、`target_count`、`voted_count`、`is_target`、`has_voted`、`results_visible`、`can_manage`、`can_vote`、`questions`、`ballot`、`my_ballot`
 
 ### 删除投票（发起人/管理员）
 
@@ -3314,108 +3382,47 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 - `200` — 成功
 
-### 提交电子选票（选票模式）
+### 设置共同管理人
 
-`POST /api/polls/{poll_id}/ballot`
-
-一人一张，提交后不能改。超过应选人数仍保存，但标记为无效票；不记名选票提交后不再返回本人选票。
-
-**请求体**
-
-| 字段 | 类型 | 必填 | 说明 |
-| --- | --- | --- | --- |
-| `ballot_date` | string | 否 | 兼容旧客户端；选票日期统一取投票截止时间 |
-| `marks` | object[] | 是 | 候选人/另选他人的符号 |
-
-`marks` 每项：`candidate_id`（候选人 ID，另选他人为空）、`candidate_name`（另选他人姓名）、`mark`（agree / disagree / abstain）、`writein_order`（另选他人顺序）。
-
-**响应**
-
-- `200` `PollDetailResponse` — 成功，含 `my_ballot`（记名且本人提交时）
-
-### 选票统计（结果可见时）
-
-`GET /api/polls/{poll_id}/ballot-result`
-
-返回有效/无效票数、候选人同意/不同意/弃权、同意率和另选他人汇总。结果未发布时普通参与者不可见。
-
-同意率（`percent`）= 同意票数 ÷ **有权表决人数**（`target_count`，即表决范围人数）：选票是「应选 N 名」的选举，得票要对全体有表决权的人成立才算数，按有效票数算会把「来投票的人少」藏起来。无效票不进分子。
-
-**响应**
-
-- `200` `PollBallotResultResponse` — 成功
-  - 字段：`total_submissions`、`valid_count`、`invalid_count`、`target_count`、`candidates[]`、`writeins[]`、`results_pending`、`report_generated_at`、`report_generated_by`
-
-`report_generated_at` / `report_generated_by` 是计票报告的生成记录（空 = 还没生成）：管理端结果页靠它把按钮从「生成计票报告」切成「下载计票报告」。
-
-### 导出全部选票 PDF（发起人/管理员）
-
-`GET /api/polls/{poll_id}/ballots/pdf`
-
-打包全部已提交选票。PDF 为 A4 横版、仿宋字体，日期取投票截止日期。
-记名文件名 `学号_姓名_选票.pdf`；不记名文件名 `选票_序号.pdf`，不带姓名。
-一行最多 6 名候选人，人多时自动均衡分块（如 7 人拆成 4+3），最后一行不满也铺满页宽、等宽居中；内容过长时顺延到下一页。
-
-**响应**
-
-- `200` — zip 二进制
-
-### 生成计票报告 PDF（发起人/管理员，投票结束后，每场一次）
-
-`POST /api/polls/{poll_id}/ballot-report`
-
-排一张竖版 A4 的计票报告：标题、应到/实到、发出/收回/有效/无效票数、得票情况表、监票人/计票人落款、导出日期。
-
-数字口径：**票数全部由后端现算**（发出选票 = 实到会人数，收回 = 平台实际提交张数，收回 = 有效 + 无效），前端只传会议实况。校验 `应到 ≥ 实到 ≥ 收回`，不自洽直接 400。
-
-**每场只能生成一次**：生成时把 PDF 存档到 `data/tally_reports/{poll_id}.pdf`，`polls.tally_report_at/by` 记下时间与生成人；之后再调本接口 400。想重出只能等下一场。
+`PUT /api/polls/{poll_id}/managers`
 
 **参数**
 
 | 名称 | 位置 | 必填 | 类型 | 说明 |
 | --- | --- | --- | --- | --- |
 | `poll_id` | path | 是 | integer |  |
-| `title` | body | 否 | string | 报告标题，默认「计票报告」 |
-| `attendees_expected` | body | 是 | integer | 应到会人数（手填） |
-| `attendees_present` | body | 是 | integer | 实到会人数（手填），不能少于已收回票数 |
-| `supervisor_no` | body | 否 | string | 监票人学号，**本场有权表决的同学或域外账号的登录名**；留空则落款留白手签 |
-| `counter_no` | body | 否 | string | 计票人，同一口径 |
 
-监票人/计票人的签字图与姓名印在**同一行、落款整块靠右**；上传过签字图的印图，没上传就印姓名 + 横线，现场补签。域外账号（老师等协助人员）同样可以签，签字图取 `users.sign_photo`。
+**请求体**（`application/json`，JSON）
 
-**响应**
-
-- `200` — PDF 二进制
-- `400` — 投票未结束 / 报告已生成过 / 人数不自洽 / 监票人不在本场、也不是域外账号
-
-### 计票报告可选的域外签字人（发起人/管理员）
-
-`GET /api/polls/{poll_id}/ballot-report/signers`
-
-只列**域外账号**（在册学生已经从投票名单里取，两边合起来是后端认的完整范围），供生成对话框里选监票人/计票人。
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `manager_nos` | string[] | 否 |  |
 
 **响应**
 
-- `200` — 数组，每项 `{ student_no, name, is_external, has_sign_photo }`
-  - `has_sign_photo=false` 表示这个账号没有签字图，选了也只会印姓名 + 手写横线
-- `404` — 对这场投票没有管理权
+- `200` `PollDetailResponse` — 成功
+  - 字段：`id`、`share_token`、`title`、`description`、`anonymous`、`mode`、`candidate_count`、`status`、`start_at`、`end_at`、`closed_at`、`creator_no`、`creator_name`、`created_at`、`notify_on_start`、`start_notified_at`、`manager_nos`、`can_edit_managers`、`results_published_at`、`results_pending`、`question_count`、`scope_label`、`target_count`、`voted_count`、`is_target`、`has_voted`、`results_visible`、`can_manage`、`can_vote`、`questions`、`ballot`、`my_ballot`
 
-### 下载计票报告 PDF（发起人/管理员）
+### 发布投票结果
 
-`GET /api/polls/{poll_id}/ballot-report`
+`POST /api/polls/{poll_id}/publish-results`
 
-下载已生成的那一份（读存档文件，不重新排版 —— 纸面上签过字的那份必须和下载的一致）。没生成过、文件丢失均 400，**不会自动重生成**。生成与下载都写操作日志。
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `poll_id` | path | 是 | integer |  |
 
 **响应**
 
-- `200` — PDF 二进制
-- `400` — 还没生成过 / 文件已丢失
+- `200` `PollDetailResponse` — 成功
+  - 字段：`id`、`share_token`、`title`、`description`、`anonymous`、`mode`、`candidate_count`、`status`、`start_at`、`end_at`、`closed_at`、`creator_no`、`creator_name`、`created_at`、`notify_on_start`、`start_notified_at`、`manager_nos`、`can_edit_managers`、`results_published_at`、`results_pending`、`question_count`、`scope_label`、`target_count`、`voted_count`、`is_target`、`has_voted`、`results_visible`、`can_manage`、`can_vote`、`questions`、`ballot`、`my_ballot`
 
 ### 投票（整卷一次提交）
 
 `POST /api/polls/{poll_id}/vote`
 
-一人一卷、整卷一次提交，**投过就不能再投**（不许改票）。表决名单内所有人投完后，只给发起人发一次站内信和推送，不会自动结束。确认题未标记必答时允许不确认提交。 下面三个判断合起来就是 poll_service.can_vote，拆开写只是为了让每种情况都回一句 说得清楚的话（can_vote 那边是个布尔，够 detail 用）。
+一人一卷、整卷一次提交，**投过就不能再投**（不许改票） 下面三个判断合起来就是 poll_service.can_vote，拆开写只是为了让每种情况都回一句 说得清楚的话（can_vote 那边是个布尔，够 detail 用）。
 
 **参数**
 
@@ -3437,7 +3444,125 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 **响应**
 
 - `200` `PollDetailResponse` — 成功
-  - 字段：`id`、`share_token`、`title`、`description`、`anonymous`、`status`、`start_at`、`end_at`、`closed_at`、`creator_no`、`creator_name`、`created_at`、`notify_on_start`、`start_notified_at`、`question_count`、`scope_label`、`target_count`、`voted_count`、`is_target`、`has_voted`、`results_visible`、`can_manage`、`can_vote`、`manager_nos`、`can_edit_managers`、`results_published_at`、`results_pending`、`questions`
+  - 字段：`id`、`share_token`、`title`、`description`、`anonymous`、`mode`、`candidate_count`、`status`、`start_at`、`end_at`、`closed_at`、`creator_no`、`creator_name`、`created_at`、`notify_on_start`、`start_notified_at`、`manager_nos`、`can_edit_managers`、`results_published_at`、`results_pending`、`question_count`、`scope_label`、`target_count`、`voted_count`、`is_target`、`has_voted`、`results_visible`、`can_manage`、`can_vote`、`questions`、`ballot`、`my_ballot`
+
+### 提交电子选票（选票模式）
+
+`POST /api/polls/{poll_id}/ballot`
+
+一人一张，提交后不能改；超过应选人数仍保存，但标记为无效票
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `poll_id` | path | 是 | integer |  |
+
+**请求体**（`application/json`，JSON）
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `ballot_date` | string | 否 | 填票日期 |
+| `marks` | PollBallotMarkIn[] | 否 |  |
+
+`marks` 的字段：
+
+  - `candidate_id`：integer，可空
+  - `candidate_name`：string
+  - `mark`：string，可空
+  - `writein_order`：integer（≥1），可空
+
+**响应**
+
+- `200` `PollDetailResponse` — 成功
+  - 字段：`id`、`share_token`、`title`、`description`、`anonymous`、`mode`、`candidate_count`、`status`、`start_at`、`end_at`、`closed_at`、`creator_no`、`creator_name`、`created_at`、`notify_on_start`、`start_notified_at`、`manager_nos`、`can_edit_managers`、`results_published_at`、`results_pending`、`question_count`、`scope_label`、`target_count`、`voted_count`、`is_target`、`has_voted`、`results_visible`、`can_manage`、`can_vote`、`questions`、`ballot`、`my_ballot`
+
+### 选票统计（结果可见时）
+
+`GET /api/polls/{poll_id}/ballot-result`
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `poll_id` | path | 是 | integer |  |
+
+**响应**
+
+- `200` `PollBallotResultResponse` — 成功
+  - 字段：`total_submissions`、`valid_count`、`invalid_count`、`target_count`、`candidates`、`writeins`、`results_visible`、`results_pending`、`report_generated_at`、`report_generated_by`
+
+### 导出全部选票 PDF（发起人/管理员）
+
+`GET /api/polls/{poll_id}/ballots/pdf`
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `poll_id` | path | 是 | integer |  |
+
+**响应**
+
+- `200` — 成功
+
+### 能当监票人/计票人的域外账号（发起人/管理员）
+
+`GET /api/polls/{poll_id}/ballot-report/signers`
+
+可签这份报告的**域外账号**名单，本场表决人前端从投票名单里取 只列域外账号：在册学生已经在「投票名单」那个下拉里了，两边合起来才是完整的 可选范围（`_report_signer` 也只认这两类）。域外账号没有 Student 行，前端拿不到 他们，所以单开一个接口。 `has_sign_photo` 给前端标一句「没上传签字，落款会留手写横线」，不隐藏 —— 监票人本人是谁比有没有图更重要。
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `poll_id` | path | 是 | integer |  |
+
+**响应**
+
+- `200` — 成功
+
+### 下载已生成的计票报告 PDF（发起人/管理员）
+
+`GET /api/polls/{poll_id}/ballot-report`
+
+下载当年生成的那一份计票报告 只读文件、不重新排版：重新排版意味着报告内容会跟着库里的数据变，而纸面上 那份已经签了字，两边必须对得上。管理权判定与生成一致（发起人/共同管理人/管理员）。 文件丢了就直说，**不自动重生成** —— 「每场只能生成一次」这条不能被一个 文件丢失悄悄绕过去；真需要的话由管理员人工补。
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `poll_id` | path | 是 | integer |  |
+
+**响应**
+
+- `200` — 成功
+
+### 生成计票报告 PDF（发起人/管理员，投票结束后，每场一次）
+
+`POST /api/polls/{poll_id}/ballot-report`
+
+把投票结果排成一份可打印、可签字的「计票报告」 **只在投票结束后能出**：报告里有「收回 / 有效 / 无效」这些终态数字， 进行中生成的话，过一会儿数据就变了，签了字的纸和系统对不上。 **每场只许生成一次**：生成时手填的应到/实到、选的监票人/计票人签字都写进纸面， 允许重生成就能拿同一场投票出两份数字一样的「不同报告」。所以生成后文件固化在 data/tally_reports/{poll_id}.pdf，记录写进 polls.tally_report_at/by，之后只走 下面的下载接口。 票数全部由 ballot_result 现算，前端传什么都不认；手填的只有标题、应到会、 实到会、监票人/计票人。 应到会 ≥ 实到会 ≥ 收回票数，两条都校验 —— 报告上的数字必须自洽， 否则打印出来是一份自相矛盾的凭证。
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `poll_id` | path | 是 | integer |  |
+
+**请求体**（`application/json`，JSON）
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `title` | string | 否 | 报告标题，可改成「××选举计票报告」 |
+| `attendees_expected` | integer（≥0） | 是 | 应到会人数（手填） |
+| `attendees_present` | integer（≥0） | 是 | 实到会人数（手填） |
+| `supervisor_no` | string | 否 | 监票人学号，可为空（不印签字） |
+| `counter_no` | string | 否 | 计票人学号，可为空（不印签字） |
+
+**响应**
+
+- `200` — 成功
 
 ### 投票名单与记名明细（发起人/管理员）
 
@@ -3477,7 +3602,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 `POST /api/polls/{poll_id}/close`
 
-手动结束：把 closed_at 记成此刻。**重复调用幂等** 幂等不只是「不报错」：已经结束就不再改写 closed_at（否则「什么时候结束的」会 被每次点击往后推），也不再记日志（否则操作日志里会出现一串假记录）。 写 closed_at 而不是改 end_at —— 改了就再也看不出这场原本打算什么时候截止。结束后结果进入「待发布」，参与人暂时看不到票数，需要管理者调用发布结果接口。
+手动结束：把 closed_at 记成此刻。**重复调用幂等** 幂等不只是「不报错」：已经结束就不再改写 closed_at（否则「什么时候结束的」会 被每次点击往后推），也不再记日志（否则操作日志里会出现一串假记录）。 写 closed_at 而不是改 end_at —— 改了就再也看不出这场原本打算什么时候截止。
 
 **参数**
 
@@ -3489,47 +3614,6 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 - `200` `PollCloseResponse` — 成功
   - 字段：`status`、`voted_count`
-
-### 设置共同管理人（发起人/管理员）
-
-`PUT /api/polls/{poll_id}/managers`
-
-发起人或管理员指定其他班委/管理员共同管理本场投票；传空数组即撤回全部授权。
-共同管理人可以查看、催票、暂停/恢复、结束、删除和发布结果，但不能修改管理授权；
-系统管理员始终可管理。
-
-**参数**
-
-| 名称 | 位置 | 必填 | 类型 | 说明 |
-| --- | --- | --- | --- | --- |
-| `poll_id` | path | 是 | integer |  |
-
-**请求体**（`application/json`，JSON）
-
-| 字段 | 类型 | 必填 | 说明 |
-| --- | --- | --- | --- |
-| `manager_nos` | string[] | 是 | 共同管理人学号；只能是班委或管理员 |
-
-**响应**
-
-- `200` `PollDetailResponse` — 成功
-
-### 发布投票结果（发起人/共同管理人/管理员）
-
-`POST /api/polls/{poll_id}/publish-results`
-
-投票结束后结果默认对参与人隐藏。有管理权的人调用本接口发布后，参与人才可查看票数；
-重复调用幂等。投票未结束时返回 400。
-
-**参数**
-
-| 名称 | 位置 | 必填 | 类型 | 说明 |
-| --- | --- | --- | --- | --- |
-| `poll_id` | path | 是 | integer |  |
-
-**响应**
-
-- `200` `PollDetailResponse` — 成功
 
 ### 延长投票截止时间 5 分钟（发起人/管理员）
 
@@ -3546,7 +3630,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 **响应**
 
 - `200` `PollDetailResponse` — 成功
-  - 字段：`id`、`share_token`、`title`、`description`、`anonymous`、`status`、`start_at`、`end_at`、`closed_at`、`creator_no`、`creator_name`、`created_at`、`notify_on_start`、`start_notified_at`、`question_count`、`scope_label`、`target_count`、`voted_count`、`is_target`、`has_voted`、`results_visible`、`can_manage`、`can_vote`、`manager_nos`、`can_edit_managers`、`results_published_at`、`results_pending`、`questions`
+  - 字段：`id`、`share_token`、`title`、`description`、`anonymous`、`mode`、`candidate_count`、`status`、`start_at`、`end_at`、`closed_at`、`creator_no`、`creator_name`、`created_at`、`notify_on_start`、`start_notified_at`、`manager_nos`、`can_edit_managers`、`results_published_at`、`results_pending`、`question_count`、`scope_label`、`target_count`、`voted_count`、`is_target`、`has_voted`、`results_visible`、`can_manage`、`can_vote`、`questions`、`ballot`、`my_ballot`
 
 ### 暂停投票（发起人/管理员）
 
@@ -3563,7 +3647,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 **响应**
 
 - `200` `PollDetailResponse` — 成功
-  - 字段：`id`、`share_token`、`title`、`description`、`anonymous`、`status`、`start_at`、`end_at`、`closed_at`、`creator_no`、`creator_name`、`created_at`、`notify_on_start`、`start_notified_at`、`question_count`、`scope_label`、`target_count`、`voted_count`、`is_target`、`has_voted`、`results_visible`、`can_manage`、`can_vote`、`manager_nos`、`can_edit_managers`、`results_published_at`、`results_pending`、`questions`
+  - 字段：`id`、`share_token`、`title`、`description`、`anonymous`、`mode`、`candidate_count`、`status`、`start_at`、`end_at`、`closed_at`、`creator_no`、`creator_name`、`created_at`、`notify_on_start`、`start_notified_at`、`manager_nos`、`can_edit_managers`、`results_published_at`、`results_pending`、`question_count`、`scope_label`、`target_count`、`voted_count`、`is_target`、`has_voted`、`results_visible`、`can_manage`、`can_vote`、`questions`、`ballot`、`my_ballot`
 
 ### 恢复投票（发起人/管理员）
 
@@ -3580,15 +3664,36 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 **响应**
 
 - `200` `PollDetailResponse` — 成功
-  - 字段：`id`、`share_token`、`title`、`description`、`anonymous`、`status`、`start_at`、`end_at`、`closed_at`、`creator_no`、`creator_name`、`created_at`、`notify_on_start`、`start_notified_at`、`question_count`、`scope_label`、`target_count`、`voted_count`、`is_target`、`has_voted`、`results_visible`、`can_manage`、`can_vote`、`manager_nos`、`can_edit_managers`、`results_published_at`、`results_pending`、`questions`
+  - 字段：`id`、`share_token`、`title`、`description`、`anonymous`、`mode`、`candidate_count`、`status`、`start_at`、`end_at`、`closed_at`、`creator_no`、`creator_name`、`created_at`、`notify_on_start`、`start_notified_at`、`manager_nos`、`can_edit_managers`、`results_published_at`、`results_pending`、`question_count`、`scope_label`、`target_count`、`voted_count`、`is_target`、`has_voted`、`results_visible`、`can_manage`、`can_vote`、`questions`、`ballot`、`my_ballot`
 
 ## 投票收集
+
+### 设置共同管理人
+
+`PUT /api/collections/{collection_id}/managers`
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `collection_id` | path | 是 | integer |  |
+
+**请求体**（`application/json`，JSON）
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `manager_nos` | string[] | 否 |  |
+
+**响应**
+
+- `200` `CollectionDetailResponse` — 成功
+  - 字段：`id`、`share_token`、`title`、`description`、`anonymous`、`allow_withdraw`、`status`、`start_at`、`end_at`、`closed_at`、`creator_name`、`created_at`、`question_count`、`target_count`、`submitted_count`、`submitted_people`、`completed_count`、`scope_label`、`submit_quota`、`max_responses`、`response_count`、`remaining_slots`、`cap_reached`、`my_submitted_count`、`my_remaining`、`quota_reached`、`is_target`、`can_manage`、`can_submit`、`notify_on_start`、`start_notified_at`、`manager_nos`、`can_edit_managers`、`questions`
 
 ### 收集列表
 
 `GET /api/collections`
 
-只列我该看得见的：管理员、发起人和共同管理人看全部，其他人在填写范围内才看得见；搜索和状态筛选都在 SQL 里，分页才对
+只列我该看得见的；搜索和状态筛选都在 SQL 里，分页才对
 
 **参数**
 
@@ -3629,11 +3734,11 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 `questions` 的字段：
 
   - `title`：string（必填）
-  - `qtype`：string（必填）—— `single` / `multiple` / `confirm` / `short_text` / `long_text` / `image` / `file` / `rating`
-  - `required`：boolean；确认题设为 false 时可不勾选提交
-  - `options`：string[]；确认题为空数组
+  - `qtype`：string（必填）
+  - `required`：boolean
+  - `options`：string[]
   - `max_choices`：integer（≥1），可空
-  - `max_files`：integer（≥1），图片题与附件题的最大上传数量，默认 3
+  - `max_files`：integer（≥1），可空
 
 **响应**
 
@@ -3703,29 +3808,6 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 - `200` `CollectionDetailResponse` — 成功
   - 字段：`id`、`share_token`、`title`、`description`、`anonymous`、`allow_withdraw`、`status`、`start_at`、`end_at`、`closed_at`、`creator_name`、`created_at`、`question_count`、`target_count`、`submitted_count`、`submitted_people`、`completed_count`、`scope_label`、`submit_quota`、`max_responses`、`response_count`、`remaining_slots`、`cap_reached`、`my_submitted_count`、`my_remaining`、`quota_reached`、`is_target`、`can_manage`、`can_submit`、`notify_on_start`、`start_notified_at`、`manager_nos`、`can_edit_managers`、`questions`
-
-### 设置共同管理人（发起人/管理员）
-
-`PUT /api/collections/{collection_id}/managers`
-
-发起人或管理员指定其他班委/管理员共同管理本场收集；传空数组即撤回全部授权。
-共同管理人可查看答卷、提醒、导出、暂停/恢复、结束和删除；管理员始终可管理。
-
-**参数**
-
-| 名称 | 位置 | 必填 | 类型 | 说明 |
-| --- | --- | --- | --- | --- |
-| `collection_id` | path | 是 | integer |  |
-
-**请求体**（`application/json`，JSON）
-
-| 字段 | 类型 | 必填 | 说明 |
-| --- | --- | --- | --- |
-| `manager_nos` | string[] | 是 | 共同管理人学号；只能是班委或管理员 |
-
-**响应**
-
-- `200` `CollectionDetailResponse` — 成功
 
 ### 删除收集（发起人/管理员）
 
@@ -3829,7 +3911,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 `POST /api/collections/{collection_id}/responses`
 
-一次提交 = 一份答卷；每人最多 submit_quota 份，全局最多 max_responses 份
+一次提交 = 一份答卷；每人最多 submit_quota 份，全局最多 max_responses 份 管理员可以带 on_behalf_of 代某位范围内同学提交；其余账号传这个字段直接 403。
 
 **参数**
 
@@ -3837,15 +3919,13 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 | --- | --- | --- | --- | --- |
 | `collection_id` | path | 是 | integer |  |
 
-竞争名额满，或范围内每人填满份数后，只给发起人发一次站内信和推送，不会自动结束。
-
 **请求体**（`application/json`，JSON）
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `answers` | CollectionAnswerIn[] | 是 | 确认题用 `choices=[0]` 表示已确认，`[]` 表示未确认 |
+| `answers` | CollectionAnswerIn[] | 是 |  |
 | `duration_seconds` | integer（≥0，≤86400），可空 | 否 |  |
-| `on_behalf_of` | string，可空（≤20） | 否 | 管理员代填的目标学号；普通用户传了会被拒绝 |
+| `on_behalf_of` | string，可空 | 否 | 管理员代填的目标学号；空=本人提交 |
 
 `answers` 的字段：
 
@@ -3860,9 +3940,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 - `200` `CollectionSubmitResponse` — 成功
   - 字段：`id`、`seq_no`、`submitted_at`、`duration_seconds`、`my_submitted_count`、`my_remaining`、`can_submit`
 
-图片题与附件题的 `max_files` 为出题人设置的正整数，创建与编辑题目时提交，省略时默认 3。详情返回实际限制，提交答卷时再次校验数量。
-
-### 上传答卷图片 / 附件（返回提交凭证）
+### 上传答卷图片/附件（返回提交凭证）
 
 `POST /api/collections/{collection_id}/files`
 
@@ -3877,10 +3955,8 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `file` | string | 是 |  |
-| `student_no` | string，可空 | 否 | 管理员代填时目标学号；凭证绑到这个人 |
-| `kind` | string | 否 | `image`（默认）= 图片题，JPG/PNG/WEBP、10MB；`file` = 附件题，白名单见下、50MB |
-
-附件题白名单与通知公告附件一致：图片（含 heic/heif）/ 视频 / 音频 / 文档 / 压缩包，不收 svg/html/js 和带宏的 Office 文件。上传接口只按 `kind` 收，提交答卷时还会**按题型再验一次**后缀（pdf 的凭证交不进图片题）。
+| `student_no` | string，可空 | 否 |  |
+| `kind` | string | 否 |  |
 
 **响应**
 
@@ -4028,10 +4104,6 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 `GET /api/collections/{collection_id}/responses/export`
 
-表里有「序号 / 提交时间 / 答题用时」、身份列（匿名收集没有）和各题答案。
-
-**有图片题或附件题时返回 zip**（`application/zip`）：里面是 `答卷.xlsx` + `图片/第N题_题干/序号_姓名_张数` + `附件/第N题_题干/...`，表格对应单元格写的就是包内相对路径。没有文件时仍返回裸 xlsx。选择 zip 而不是把图片嵌进表格，是因为一张原图可达 10–20MB，几十份答卷的 xlsx 会大到打不开。
-
 **参数**
 
 | 名称 | 位置 | 必填 | 类型 | 说明 |
@@ -4041,7 +4113,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 **响应**
 
-- `200` — 成功（`application/zip` 或 xlsx）
+- `200` — 成功
 
 ## 成绩
 
@@ -4331,7 +4403,7 @@ upsert 一个格子：没有记录就新建，清空（空串）就删除 按 (�
 | `lat` | number，可空 | 否 | 纬度（GCJ-02），与 lng 同时给 |
 | `lng` | number，可空 | 否 | 经度（GCJ-02），与 lat 同时给 |
 | `description` | string | 否 | 备注 |
-| `related_items` | object[] | 否 | 关联内容，`{kind,id}`，按展示顺序，最多 30 条；kind 为 notice/vote/collect/checkin/resource |
+| `related_items` | ScheduleRelatedItem[] | 否 |  |
 | `start_time` | string（日期时间） | 是 | 开始时间 |
 | `end_time` | string（日期时间） | 是 | 结束时间 |
 | `all_day` | boolean | 否 |  |
@@ -4343,48 +4415,15 @@ upsert 一个格子：没有记录就新建，清空（空串）就删除 按 (�
 | `target_student_ids` | integer[] | 否 | 目标学生 ID 列表（班委用，target_all=false 时生效） |
 | `share_from` | integer，可空 | 否 | 沿用这条日程当初的目标学生（班委用） |
 
+`related_items` 的字段：
+
+  - `kind`：string（notice / vote / collect / checkin / resource）（必填）
+  - `id`：integer（必填）
+
 **响应**
 
 - `200` `ScheduleResponse` — 成功
   - 字段：`id`、`template_id`、`title`、`event_type`、`location`、`lat`、`lng`、`description`、`related_items`、`start_time`、`end_time`、`all_day`、`repeat_type`、`repeat_end_date`、`notify_enabled`、`notify_minutes_before`、`source_type`、`source_batch_id`、`share_count`、`instance_date`
-
-### 域外账号的共享日程
-
-`GET /api/schedules/external`
-
-只返回「分配给所有人」的批次和自己创建的批次，按原始日程去重展开；域外账号
-没有个人课表，所以不能走 `/api/schedules`。等效学生只读；班委/管理员可用下面的
-分配接口。
-
-**参数**
-
-| 名称 | 位置 | 必填 | 类型 | 说明 |
-| --- | --- | --- | --- | --- |
-| `start_date` | query | 是 | string | 开始日期 |
-| `end_date` | query | 是 | string | 结束日期（最多 92 天） |
-
-`GET /api/schedules/external/search`、`GET /api/schedules/external/semester`
-分别是只读日历里的搜索与周次区间。
-
-### 以学生视角查看日程（班委及以上，只读）
-
-- `GET /api/schedules/view/{student_id}?start_date=&end_date=`
-- `GET /api/schedules/view/{student_id}/search?keyword=`
-- `GET /api/schedules/view/{student_id}/semester`
-
-返回该学生的完整日程（含个人日程），只读；写操作仍走自己的学生身份接口。
-
-### 分配日程（域外账号，班委/管理员）
-
-`POST /api/schedules/external`
-
-请求体与 `POST /api/schedules` 相同；下发对象可选全体或 `target_student_ids`
-指定学生，**没有「仅自己」**（域外账号没有自己的日程表）。选择部分学生时，
-只有操作者自己能在只读日历里看到这批日程；选全体则所有域外账号可见。
-等效学生的域外账号调用会返回 403。
-
-导入接口 `POST /api/schedules/import/preview` 和 `/import` 同样对班委/管理员
-权限的域外账号开放，目标学生规则与上面一致；订阅、编辑、删除仍不开放。
 
 ### Search Schedules
 
@@ -4403,11 +4442,170 @@ upsert 一个格子：没有记录就新建，清空（空串）就删除 按 (�
 - `200` — 成功
   - 字段：ScheduleResponse[]
 
+### View Student Schedules
+
+`GET /api/schedules/view/{student_id}`
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `student_id` | path | 是 | integer |  |
+| `start_date` | query | 是 | string |  |
+| `end_date` | query | 是 | string |  |
+
+**响应**
+
+- `200` — 成功
+  - 字段：ScheduleResponse[]
+
+### Search View Student
+
+`GET /api/schedules/view/{student_id}/search`
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `student_id` | path | 是 | integer |  |
+| `keyword` | query | 否 | string |  |
+
+**响应**
+
+- `200` — 成功
+  - 字段：ScheduleResponse[]
+
+### Get My Report
+
+`GET /api/schedules/report`
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `start_date` | query | 是 | string |  |
+| `end_date` | query | 是 | string |  |
+
+**响应**
+
+- `200` `ScheduleReportResponse` — 成功
+  - 字段：`student_no`、`student_name`、`start_date`、`end_date`、`total_events`、`timed_events`、`all_day_events`、`total_minutes`、`active_days`、`types`、`weekday_counts`、`hour_counts`、`earliest_time`、`latest_time`、`peak_weekday`、`peak_hour`、`off_hours_events`、`off_hours_minutes`、`weekend_events`、`weekend_minutes`、`top_location`、`top_location_count`、`collective`、`busy_minutes`、`class_size`、`busy_rank`、`busy_top_percent`
+
+### Get Student Report
+
+`GET /api/schedules/view/{student_id}/report`
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `student_id` | path | 是 | integer |  |
+| `start_date` | query | 是 | string |  |
+| `end_date` | query | 是 | string |  |
+
+**响应**
+
+- `200` `ScheduleReportResponse` — 成功
+  - 字段：`student_no`、`student_name`、`start_date`、`end_date`、`total_events`、`timed_events`、`all_day_events`、`total_minutes`、`active_days`、`types`、`weekday_counts`、`hour_counts`、`earliest_time`、`latest_time`、`peak_weekday`、`peak_hour`、`off_hours_events`、`off_hours_minutes`、`weekend_events`、`weekend_minutes`、`top_location`、`top_location_count`、`collective`、`busy_minutes`、`class_size`、`busy_rank`、`busy_top_percent`
+
+### View Student Semester
+
+`GET /api/schedules/view/{student_id}/semester`
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `student_id` | path | 是 | integer |  |
+
+**响应**
+
+- `200` `SemesterInfoResponse` — 成功
+  - 字段：`periods`
+
 ### Get Semester Info
 
 `GET /api/schedules/semester`
 
 各学期的周次范围 —— 页面上的「第几周」只在范围内编号 课表导入时在每条日程上写下 week_start（第 1 周的周一，由导入时确认的周次锚点 推算），同一份课表的所有日程共用它；而这份课表**实际覆盖到**的第一天和最后一天 就圈出了区间。所以按 week_start 分组、取每组覆盖范围的上下界，就得到一个个区间。 **基准和覆盖范围是两回事**：导入一份只含「第 8–10 周」的补课表时，锚点推出的 第 1 周在 7 周之前，但这份表只管第 8–10 周 —— 区间收在覆盖范围内，别把没覆盖到 的周算成自己的周次，不然会和别的导入批次的编号打架。 **为什么要带上界**：以前只给一个基准不给范围，页面按「距基准几周」一直往下算， 课表只有 16 周，翻到次年 5 月却显示「第 35 周」。区间外现在一律不编号。 **为什么是列表**：下学期再导入一份新课表，表名又从「第1周」开始 —— 那本就是 另一个区间、另一个「第 1 周」。多个第一周是对的。 区间在老数据上按现有日程的跨度兜一个，一条日程都没有时为空列表（前端就不显示 周次）。这套口径日程展开那边（单双周判断）也在用，见 schedule_service.list_semester_periods。
+
+**响应**
+
+- `200` `SemesterInfoResponse` — 成功
+  - 字段：`periods`
+
+### List External Schedules
+
+`GET /api/schedules/external`
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `start_date` | query | 是 | string | 开始日期 |
+| `end_date` | query | 是 | string | 结束日期 |
+
+**响应**
+
+- `200` — 成功
+  - 字段：ScheduleResponse[]
+
+### Create External Schedule
+
+`POST /api/schedules/external`
+
+域外账号分配一条日程（全体学生或指定学生） **没有「仅自己」这一档**：域外账号没有自己的日程表。下发对象可以是全体， 也可以是部分学生；建完之后靠批次的 operator_user_id 在只读日历里看见 自己发的这条（发全体的则所有域外账号都能看到）。 等效学生的域外账号直接 403 —— 他们只能看，不能建。
+
+**请求体**（`application/json`，JSON）
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `title` | string | 是 | 日程标题 |
+| `event_type` | string | 否 | 事件类型，如 课程/体育/网络课 |
+| `location` | string | 否 | 地点 |
+| `lat` | number，可空 | 否 | 纬度（GCJ-02），与 lng 同时给 |
+| `lng` | number，可空 | 否 | 经度（GCJ-02），与 lat 同时给 |
+| `description` | string | 否 | 备注 |
+| `related_items` | ScheduleRelatedItem[] | 否 |  |
+| `start_time` | string（日期时间） | 是 | 开始时间 |
+| `end_time` | string（日期时间） | 是 | 结束时间 |
+| `all_day` | boolean | 否 |  |
+| `repeat_type` | string | 否 | 重复类型：none/weekly/monthly/odd_week/even_week |
+| `repeat_end_date` | string，可空 | 否 | 重复结束日期（含） |
+| `notify_enabled` | boolean | 否 | 是否开启通知（默认关闭） |
+| `notify_minutes_before` | integer（≥1，≤1440，默认 10） | 否 | 提前多少分钟提醒 |
+| `target_all` | boolean | 否 | 是否目标为全部学生（班委用） |
+| `target_student_ids` | integer[] | 否 | 目标学生 ID 列表（班委用，target_all=false 时生效） |
+| `share_from` | integer，可空 | 否 | 沿用这条日程当初的目标学生（班委用） |
+
+`related_items` 的字段：
+
+  - `kind`：string（notice / vote / collect / checkin / resource）（必填）
+  - `id`：integer（必填）
+
+**响应**
+
+- `200` `ScheduleResponse` — 成功
+  - 字段：`id`、`template_id`、`title`、`event_type`、`location`、`lat`、`lng`、`description`、`related_items`、`start_time`、`end_time`、`all_day`、`repeat_type`、`repeat_end_date`、`notify_enabled`、`notify_minutes_before`、`source_type`、`source_batch_id`、`share_count`、`instance_date`
+
+### Search External Schedules
+
+`GET /api/schedules/external/search`
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `keyword` | query | 否 | string | 日程名称关键词 |
+
+**响应**
+
+- `200` — 成功
+  - 字段：ScheduleResponse[]
+
+### Get External Semester Info
+
+`GET /api/schedules/external/semester`
 
 **响应**
 
@@ -4431,45 +4629,6 @@ upsert 一个格子：没有记录就新建，清空（空串）就删除 按 (�
 
 - `200` `ScheduleResponse` — 成功
   - 字段：`id`、`template_id`、`title`、`event_type`、`location`、`lat`、`lng`、`description`、`related_items`、`start_time`、`end_time`、`all_day`、`repeat_type`、`repeat_end_date`、`notify_enabled`、`notify_minutes_before`、`source_type`、`source_batch_id`、`share_count`、`instance_date`
-
-### 可关联的现有内容
-
-`GET /api/schedules/related/options`
-
-按标题搜索当前账号可见的通知、投票、收集、签到或资料，供日程编辑时选择。
-权限沿用原模块：投票/收集只返回可见或共同管理的内容，签到按班委/参与范围过滤。
-
-**参数**
-
-| 名称 | 位置 | 必填 | 类型 | 说明 |
-| --- | --- | --- | --- | --- |
-| `kind` | query | 是 | string | notice / vote / collect / checkin / resource |
-| `keyword` | query | 否 | string，可空 | 按标题模糊搜索，最多 200 字 |
-
-**响应**
-
-- `200` — 成功
-  - 字段：`items`（含 `kind`、`kind_label`、`title`、`hint`、`scope_label`、`end_at`、`progress`、`url`、`manage_url`、`unavailable` 等）、`has_more`
-
-### 日程关联内容及我的进度
-
-`GET /api/schedules/item/{schedule_id}/related`
-
-返回该日程保存的关联内容，按保存顺序展示个人完成状态、进度和原模块入口。
-只能查看自己的日程；班委及以上可通过 `view_student_id` 查看指定学生的日程。
-内容失效或当前账号无权查看时只返回 `unavailable`，不回显标题和链接。
-
-**参数**
-
-| 名称 | 位置 | 必填 | 类型 | 说明 |
-| --- | --- | --- | --- | --- |
-| `schedule_id` | path | 是 | integer | 日程实例 ID |
-| `view_student_id` | query | 否 | integer | 班委及以上以学生视角查看时传学生 ID |
-
-**响应**
-
-- `200` — 成功
-  - 字段：关联内容数组，每项含 `kind`、`id`、`kind_label`、`title`、`hint`、`progress`、`scope_warning` 等
 
 ### Update Schedule
 
@@ -4495,7 +4654,7 @@ upsert 一个格子：没有记录就新建，清空（空串）就删除 按 (�
 | `lat` | number，可空 | 否 |  |
 | `lng` | number，可空 | 否 |  |
 | `description` | string，可空 | 否 |  |
-| `related_items` | object[]，可空 | 否 | 关联内容；不传 = 不改，传空数组 = 清空 |
+| `related_items` | ScheduleRelatedItem[]，可空 | 否 |  |
 | `start_time` | string（日期时间），可空 | 否 |  |
 | `end_time` | string（日期时间），可空 | 否 |  |
 | `all_day` | boolean，可空 | 否 |  |
@@ -4524,6 +4683,36 @@ upsert 一个格子：没有记录就新建，清空（空串）就删除 按 (�
 | `scope` | query | 否 | string | 删除范围：single/forward/all 默认 `all` |
 | `instance_date` | query | 是 | string | 实例日期 |
 | `share` | query | 否 | boolean | 是否一并从其他学生的表里删掉（仅限分配者） 默认 `False` |
+
+**响应**
+
+- `200` — 成功
+
+### 可关联的现有内容
+
+`GET /api/schedules/related/options`
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `kind` | query | 是 | string |  |
+| `keyword` | query | 否 | string |  |
+
+**响应**
+
+- `200` — 成功
+
+### 日程关联内容及我的进度
+
+`GET /api/schedules/item/{schedule_id}/related`
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `schedule_id` | path | 是 | integer |  |
+| `view_student_id` | query | 否 | integer，可空 |  |
 
 **响应**
 
@@ -4572,29 +4761,26 @@ upsert 一个格子：没有记录就新建，清空（空串）就删除 按 (�
 
 `GET /api/schedules/batches`
 
-分页查看批次。默认只看自己创建/导入的：在册学生按 `operator_id`，域外账号按
-`operator_user_id`。管理员传 `all=true` 可看全站（系统管理里的管理员视图）。
+查看批次（分页）：默认只看自己的；管理员可传 all=true 看全站
 
 **参数**
 
 | 名称 | 位置 | 必填 | 类型 | 说明 |
 | --- | --- | --- | --- | --- |
-| `page` | query | 否 | integer | 页码，默认 1 |
-| `page_size` | query | 否 | integer | 每页条数，默认 20，最大 100 |
-| `all` | query | 否 | boolean | 仅管理员：查看全站批次 |
+| `all` | query | 否 | boolean | 管理员查看全站批次（系统管理用） 默认 `False` |
+| `page` | query | 否 | integer（≥1，默认 1） | 默认 `1` |
+| `page_size` | query | 否 | integer（≥1，≤100，默认 20） | 默认 `20` |
 
 **响应**
 
-- `200` — 成功
-  - 字段：`total`、`items`（`ScheduleBatchResponse[]`）
+- `200` `ScheduleBatchListResponse` — 成功
+  - 字段：`total`、`items`
 
 ### Delete Batch
 
 `DELETE /api/schedules/batches/{batch_id}`
 
-撤销整个批次（删除该批次下所有日程）。班委只能撤销自己建/导入的批次；域外账号
-没有 Student 行，按 `operator_user_id` 校验，同样可用。管理员不校验归属，可以撤销
-系统管理里看到的任意批次。
+撤销整个导入/分配批次（删除该批次下所有日程，域外账号也可用）
 
 **参数**
 
@@ -4828,7 +5014,7 @@ iCal 订阅端点（公开接口，通过 URL 中的 token 鉴权） 返回标�
 
 `POST /api/archive-views/requests`
 
-班委申请看某个学生的完整档案，等管理员批。同一个学生对同一个申请人只留一条有效的：待审的不许重复提交，批下来还没过期的也不必再申请（否则自己反复申请就能把有效期无限往后滚）。管理员和学生本人无需申请。
+班委申请看某个学生的完整档案，等管理员批 同一个学生对同一个申请人只留一条有效的：待审的不许重复提交，批下来还没过期的 也不必再申请（否则自己反复申请就能把有效期无限往后滚）。
 
 **请求体**（`application/json`，JSON）
 
@@ -4845,7 +5031,7 @@ iCal 订阅端点（公开接口，通过 URL 中的 token 鉴权） 返回标�
 
 `GET /api/archive-views/status/{student_id}`
 
-详情页「申请查看完整档案」按钮的状态。管理员和学生本人直接是 approved。
+详情页「申请查看完整档案」按钮的状态 管理员不用申请：状态直接是 approved。
 
 **参数**
 
@@ -4861,8 +5047,6 @@ iCal 订阅端点（公开接口，通过 URL 中的 token 鉴权） 返回标�
 ### 通过完整档案查看申请（仅管理员）
 
 `POST /api/archive-views/requests/{request_id}/approve`
-
-通过后申请人一小时内可查看完整档案。
 
 **参数**
 
@@ -5590,46 +5774,33 @@ App 里显示的 6 位码对得上，才把密钥搬到账号上并生成恢复�
 - `200` `WatermarkExtractResponse` — 成功
   - 字段：`found`、`token`、`file_id`、`user_no`、`user_name`、`file_title`、`accessed_at`、`source_type`、`export_type`、`export_scope`、`export_status`、`export_reviewer`、`action`、`ip`、`log_matched`、`file_deleted`、`message`
 
-### 数据体检（仅管理员）
+### 学生数据体检（仅管理员）
 
 `GET /api/admin/data-health`
 
-把学生表里的脏数据和文件系统的对不上逐项查出来（只报告，不改数据）。每次都全表扫一遍，不缓存也不落库。
-
-卡片：身份证、联系方式、必填字段、照片、**签字图**、**文件丢失**、**孤儿文件**。
-
-- 签字图：学生 / 域外账号的签字图有记录但磁盘上没有；没上传签字图不算问题
-- 文件丢失：资料、公告、通知附件、请假证明、行驶证、证明附件与成品、签到照片、收集答卷图片、意见反馈附件、学生备注附件、导出产物等登记了但文件不存在
-- 孤儿文件：磁盘上有、但没有任何记录指向的文件（可一键清理）
+把学生表里的脏数据逐项查出来（只报告，不改数据） 每次都全表扫一遍，不缓存也不落库：一个班几十人，查询本身就是毫秒级， 而「上次体检是什么时候」这种状态一旦存下来就得考虑失效。
 
 **响应**
 
 - `200` `DataHealthResponse` — 成功
-  - 字段：`checked_at`、`total_students`、`groups[]`
-  - `groups[].items[]`：学生类为 `id`、`student_no`、`name`、`reason`；文件类为 `subject`、`domain`、`file`、`size`、`reason`，`id` 为空
-  - `groups[].can_cleanup`：仅「孤儿文件」为 `true`
+  - 字段：`checked_at`、`total_students`、`groups`
 
 ### 清理孤儿文件（仅管理员）
 
 `POST /api/admin/data-health/orphans/cleanup`
 
-删掉磁盘上存在、但数据库没有任何记录指向的文件。**只删文件，不删数据库记录**；「登记了但文件丢失」只报告、不修复。
-
-安全约束：删除前按当前数据库重新计算引用（不信任前端传来的列表）；只处理目录白名单内的文件；不到 1 小时的新文件一律跳过（避免删掉正在上传、还没入库的文件）。
+删掉「磁盘上有、数据库没有任何记录指向」的文件 **只删文件，不删数据库记录**：这些文件没有任何记录引用，删掉不会让任何页面 变成 404。反过来、「登记了但文件丢失」只报告、不尝试修复 —— 该补哪一份 得由人决定。删除前会重新算一遍引用，1 小时内新写的文件一律不动。
 
 **请求体**（`application/json`，JSON）
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `domains` | string[] | 否 | 只清理这些目录；不传 = 全部 |
+| `domains` | string[]，可空 | 否 |  |
 
 **响应**
 
 - `200` `OrphanCleanupResponse` — 成功
-  - 字段：`message`、`deleted`、`freed_bytes`、`failed`、`by_domain[]`（`domain`、`label`、`deleted`、`freed_bytes`）
-- `403` — 非管理员
-
-清理动作记操作日志「清理孤儿文件」。
+  - 字段：`message`、`deleted`、`freed_bytes`、`failed`、`by_domain`、`skipped_domains`
 
 ### 「关于班级」页的配置（仅管理员）
 
@@ -5682,19 +5853,19 @@ App 里显示的 6 位码对得上，才把密钥搬到账号上并生成恢复�
 | `lat` | number，可空 | 否 | 纬度；与 lng 同时给 |
 | `lng` | number，可空 | 否 | 经度；与 lat 同时给 |
 | `site_url` | string | 否 | 天气卡跳转的网站，空=不可点 |
-| `notify_interval_minutes` | integer（默认 10） | 否 | 巡检间隔（分钟，1–1440）；越界返回 400 |
-| `source` | string（默认 `open_meteo`） | 否 | `open_meteo` / `qweather`；选了和风但 Key 为空返回 400 |
-| `qweather_key` | string | 否 | 和风天气 API Key；`source=qweather` 时必填 |
-| `qweather_host` | string | 否 | 和风 API Host，可带协议，保存时自动去掉；留空用 `devapi.qweather.com` |
+| `notify_interval_minutes` | integer（默认 10） | 否 | 天气巡检间隔（分钟，1–1440） |
+| `source` | string | 否 | 数据源：open_meteo（默认）/ qweather（和风天气） |
+| `qweather_key` | string | 否 | 和风天气 API Key；选 qweather 时必填 |
+| `qweather_host` | string | 否 | 和风 API Host，留空用 devapi.qweather.com |
 | `enabled` | boolean | 否 |  |
-| `conditions` | string[] | 否 | 取值同上，另加 `alert`（官方预警，仅和风数据源有数据） |
+| `conditions` | string[] | 否 |  |
 | `rain_threshold` | integer（默认 60） | 否 |  |
 | `heat_threshold` | integer（默认 35） | 否 |  |
 | `cold_threshold` | integer（默认 0） | 否 |  |
 | `wind_threshold` | integer（默认 39） | 否 |  |
 | `window` | string | 否 |  |
-| `quiet_start` | integer（默认 22） | 否 | 夜间时段开始 |
-| `quiet_end` | integer（默认 7） | 否 | 夜间时段结束；这段时间的降水/降雪/雷暴不计入横幅 |
+| `quiet_start` | integer（默认 22） | 否 |  |
+| `quiet_end` | integer（默认 7） | 否 |  |
 
 **响应**
 
@@ -5704,43 +5875,40 @@ App 里显示的 6 位码对得上，才把密钥搬到账号上并生成恢复�
 
 `GET /api/admin/ops/config`
 
-返回「系统管理 → 运维」页要的全部内容：配置项元数据（分组、类型、约束）、当前生效值（密文项为 `********`）、每个值的来源（`database` / `environment` / `default`），以及**仍由环境变量配置、不放进后台**的项和原因。
-
-字段清单由后端 `services/runtime_config.FIELDS` 给出，前端只按 `group` 渲染。
+当前所有运行时配置：分组、生效值、值是从哪来的（库 / 环境变量 / 默认） 顺带把库里的值同步进本进程 —— 多个实例部署时，管理员打开这一页就能让 当前实例立刻用上别处保存的配置（平时由中间件每分钟自己回查一次）。
 
 **响应**
 
 - `200` `OpsConfigResponse` — 成功
-  - 字段：`groups`、`fields[]`（`key`、`label`、`group`、`kind`、`help`、`choices`、`min`、`max`、`value`、`source`、`updated_at`、`updated_by_name`）、`env_only[]`（`keys`、`label`、`reason`）、`version`
+  - 字段：`groups`、`fields`、`env_only`、`version`
 
 ### 保存运行时配置（仅管理员）
 
 `PUT /api/admin/ops/config`
 
-只改传上来的项，保存后**立刻生效**（写回进程内 settings，不需要重启）。校验不通过时整批不落库。记操作日志「修改运维配置」。
+只改传上来的项；空串表示清除覆盖、回落到环境变量 校验不通过时整批不落库（先校验再写），避免一半生效一半没生效。
 
 **请求体**（`application/json`，JSON）
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `values` | object | 是 | 键为配置项名（同 `Settings` 字段名）。空串 = 删除覆盖值、回落到环境变量；密文项传 `********` 表示不修改，传 `__CLEAR__` 表示清除 |
+| `values` | object | 否 |  |
 
 **响应**
 
-- `200` `OpsConfigSaved` — 成功（`message`、`changed`）
-- `400` — 不认识的配置项，或值不合法（如端口不是整数、加密方式不在枚举内）
+- `200` `OpsConfigSaved` — 成功
+  - 字段：`message`、`changed`
 
 ### 检查是否有新版本（仅管理员）
 
 `GET /api/admin/update-check`
 
-查 GitHub 的 Git tag（`UPDATE_CHECK_REPO` 可改，`UPDATE_CHECK_URL` 供测试替换），能覆盖只打 tag、未发 Release 的补丁版本；成功结果不缓存，失败结果缓存 10 分钟。若无对应 Release，`release_url` / `published_at` 为空。**连不上时也返回 200**，`error=unreachable`，由页面显示「暂时查不到」。只读操作，不记操作日志。
+问一次 GitHub Releases，结果缓存 6 小时（失败缓存 10 分钟） 查不到时**不报错**：返回 error=unreachable，页面说一句「暂时查不到」即可。 这里也不写操作日志 —— 只读操作不进日志（见 log_service 的说明）。
 
 **响应**
 
 - `200` `UpdateCheckResponse` — 成功
   - 字段：`current_version`、`current_parsed`、`latest_version`、`latest_tag`、`published_at`、`release_url`、`update_available`、`checked_at`、`cached`、`error`
-  - `current_parsed=false` 表示当前版本解析不成 `x.y.z`（本地 dev 构建），页面显示「开发版」且不做新旧判断
 
 ## 健康检查
 
@@ -5753,5 +5921,5 @@ App 里显示的 6 位码对得上，才把密钥搬到账号上并生成恢复�
 **响应**
 
 ```json
-{"status": "ok", "app": "班级信息管理系统", "version": "2.15.0"}
+{"status": "ok", "app": "班级信息管理系统", "version": "2.18.0"}
 ```
