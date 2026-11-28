@@ -3207,9 +3207,9 @@ console.log('\n▶ 出卷能复用旧卷子：只搬题目，其余重新填')
   '旁边说清楚：题目和能管理时的表决范围会复制，标题/时间/记名不复制')
   check(/getPolls\(\{ page: 1, page_size: 100 \}\)/.test(pollSrc),
     '拉可见的投票列表（100 是列表接口的上限）')
-  check(/filter\(\(p\) => p\.question_count > 0\)/.test(pollSrc),
-    '一道题都没有的投票不列出来')
-  check(/await getPoll\(id\)[\s\S]{0,120}?form\.questions = questionsFromPoll\(detail\)/.test(pollSrc),
+  check(/question_count > 0 \|\| p\.candidate_count > 0/.test(pollSrc),
+    '没有题目也没有候选人的投票不列出来')
+  check(/await getPoll\(id\)[\s\S]{0,220}?form\.questions = questionsFromPoll\(detail\)/.test(pollSrc),
     '列表行里没有题目，选中后拉详情，替换 questions')
 
   const reuseFn = (pollSrc.match(/async function reuseQuestions[\s\S]*?\n}/) || [''])[0]
@@ -3220,6 +3220,45 @@ console.log('\n▶ 出卷能复用旧卷子：只搬题目，其余重新填')
   '能管理的旧投票：表决范围也一起带过来，并按当前名单过滤')
   check(!/form\.(title|description|start_at|end_at|anonymous)\s*=/.test(reuseFn),
     '复用不动标题、时间和记名方式')
+
+  // 选票模式同样能复用：候选人和选票配置跟着搬
+  const { ballotFromPoll, hasBallotContent, blankBallot } =
+    await server.ssrLoadModule('/src/utils/poll.js')
+  const OLD_BALLOT = () => ({
+    org_name: '旧单位',
+    ballot_title: '旧选票',
+    subtitle: '按姓氏笔画',
+    instructions: '旧说明',
+    max_winners: 2,
+    writein_slots: 1,
+    candidates: [{ id: 1, name: '甲' }, { id: 2, name: '乙' }, { id: 3, name: '丙' }]
+  })
+  const copied = ballotFromPoll(OLD_BALLOT())
+  check(copied.candidates.length === 3 && copied.candidates[0].name === '甲' &&
+    copied.max_winners === 2 && copied.ballot_title === '旧选票' &&
+    copied.instructions === '旧说明',
+  '选票复用时候选人和配置原样搬过来')
+  copied.candidates[0].name = '改过'
+  check(OLD_BALLOT().candidates[0].name === '甲',
+    '选票也是深拷贝：复用后接着改，不会动到原来那场')
+  check(ballotFromPoll({ max_winners: 9, candidates: [{ name: '甲' }] }).max_winners === 1,
+    '应选人数超过候选人数时夹回候选人数')
+  check(ballotFromPoll(null).candidates.length === 1,
+    '旧选票没有候选人时回一条空候选，弹窗不会空着')
+  check(!hasBallotContent(blankBallot()), '刚打开时的空选票不算填过')
+  check(hasBallotContent({ ...blankBallot(), candidates: [{ name: '甲' }] }),
+    '写了候选人就算填过，覆盖前要确认')
+  check(ballotFromPoll(OLD_BALLOT()).instructions !== blankBallot().instructions,
+    '说明是旧选票自己的，不会被默认说明盖掉')
+
+  check(pollSrc.indexOf('从之前的选票复制（可选）') > 0 &&
+    pollSrc.indexOf('从之前的选票复制（可选）') <
+      pollSrc.indexOf('v-if="form.mode === \'questionnaire\'"'),
+  '复制历史的入口挪到两种模式共用，选票模式也能复用')
+  check(/form\.mode === 'ballot'[\s\S]{0,80}?p\.mode === 'ballot'/.test(pollSrc),
+    '选票模式只列选票，问卷只列问卷')
+  check(/form\.ballot = ballotFromPoll\(detail\.ballot\)/.test(pollSrc),
+    '选票复用拉详情后替换 form.ballot')
 
   const { scopeFromRows } = await server.ssrLoadModule('/src/utils/roster.js')
   check(
@@ -6792,4 +6831,8 @@ console.log('\n▶ 选票模式：创建、填写、统计与导出')
     apiSrc.includes("`/polls/${id}/ballot-result`") &&
     apiSrc.includes("`/polls/${id}/ballots/pdf`"),
   '选票提交、统计和 PDF 接口已接入')
+  check(voteSrc.includes('ManagerGrantDialog') &&
+    voteSrc.includes('can_edit_managers') &&
+    !/v-if="row\.can_edit_managers && row\.mode/.test(voteSrc),
+  '选票和问卷共用「管理授权」，不按模式区分')
 }

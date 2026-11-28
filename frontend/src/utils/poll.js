@@ -168,6 +168,43 @@ export function blankBallot() {
   }
 }
 
+/**
+ * 详情里的选票配置 → 表单里的选票配置（「复用之前的选票」和「编辑」共用）
+ *
+ * 和题目一样只搬内容：org_name / 抬头 / 排序说明 / 填票说明 / 应选人数 / 候选人，
+ * 标题、时间、表决范围、记名方式都是这一场的新决定。
+ * 应选人数夹在候选人数以内；说明为空时补默认那条。
+ */
+export function ballotFromPoll(ballot) {
+  const config = ballot || {}
+  const candidates = (config.candidates || []).map((c) => ({ name: c.name || '' }))
+  const maxWinners = Math.max(1, Number(config.max_winners) || 1)
+  return {
+    org_name: config.org_name || '',
+    ballot_title: config.ballot_title || '',
+    subtitle: config.subtitle || '',
+    instructions: config.instructions || defaultBallotInstructions(maxWinners),
+    max_winners: Math.min(maxWinners, Math.max(1, candidates.length)),
+    writein_slots: config.writein_slots ?? 1,
+    candidates: candidates.length ? candidates : [{ name: '' }]
+  }
+}
+
+/**
+ * 表单里的选票配置是不是已经填过东西（复用前要不要先确认覆盖）
+ *
+ * 填票说明自带默认内容，不算「填过」；抬头、单位、排序说明或候选人写了一个字就算。
+ */
+export function hasBallotContent(ballot = {}) {
+  const filled = (value) => !!(value || '').trim()
+  return (
+    (ballot.candidates || []).some((c) => filled(c.name)) ||
+    filled(ballot.org_name) ||
+    filled(ballot.ballot_title) ||
+    filled(ballot.subtitle)
+  )
+}
+
 export function blankForm() {
   return {
     title: '',
@@ -253,12 +290,6 @@ export function formFromPoll(poll) {
     notify_on_start: poll.notify_on_start !== false,
     targets: [],
     questions: questionsFromPoll(poll),
-    ballot: poll.ballot
-      ? {
-          ...blankBallot(),
-          ...poll.ballot,
-          candidates: (poll.ballot.candidates || []).map((c) => ({ name: c.name || '' }))
-        }
-      : blankBallot()
+    ballot: ballotFromPoll(poll.ballot)
   }
 }
