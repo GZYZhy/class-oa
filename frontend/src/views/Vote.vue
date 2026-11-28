@@ -882,6 +882,15 @@ function handleSaved() {
   if (resultVisible.value) refreshResult(true)
 }
 
+// 同一行的同一个动作只允许一次在飞：连点/弱网重复点击直接丢掉，动作结束立刻放开。
+// 只锁「这一次动作」，暂停完再恢复、隔一会儿再结束都不受影响
+const acting = new Set()
+function beginActing(key) {
+  if (acting.has(key)) return null
+  acting.add(key)
+  return () => acting.delete(key)
+}
+
 /**
  * 暂停 / 恢复收票。**暂停不是结束**：解锁后照样能投，到点没解开则照常自动结束
  *
@@ -889,19 +898,21 @@ function handleSaved() {
  * 「结果弹窗正开着要刷新、轮询要跟着停/起」这段就得抄两遍。
  */
 async function handleToggleLock(row) {
+  const done = beginActing(`lock-${row.id}`)
+  if (!done) return
   const locking = row.status !== 'locked'
   const tip = locking
     ? '暂停期间谁都不能投票，结果和名单照常能看。到截止时间还没恢复的话，会照常自动结束。'
     : '恢复后范围内的人又能接着投。'
   try {
-    await ElMessageBox.confirm(`${tip}确定${locking ? '暂停' : '恢复'}「${row.title}」吗？`,
-      locking ? '暂停投票' : '恢复投票',
-      { type: 'warning', confirmButtonText: locking ? '暂停' : '恢复', cancelButtonText: '取消' }
-    )
-  } catch {
-    return // 点了取消
-  }
-  try {
+    try {
+      await ElMessageBox.confirm(`${tip}确定${locking ? '暂停' : '恢复'}「${row.title}」吗？`,
+        locking ? '暂停投票' : '恢复投票',
+        { type: 'warning', confirmButtonText: locking ? '暂停' : '恢复', cancelButtonText: '取消' }
+      )
+    } catch {
+      return // 点了取消
+    }
     await (locking ? lockPoll : unlockPoll)(row.id)
     ElMessage.success(locking ? '已暂停' : '已恢复')
     fetchList()
@@ -914,6 +925,8 @@ async function handleToggleLock(row) {
     }
   } catch (e) {
     ElMessage.error(errText(e, locking ? '暂停失败' : '恢复失败'))
+  } finally {
+    done()
   }
 }
 
@@ -929,16 +942,19 @@ async function handleExtend(row) {
   }
 }
 
-async function handleClose(row) {  try {
-    await ElMessageBox.confirm(
-      '结束后不能再投，结果会先进入待发布；发布后参与人才能看到。确定现在结束吗？',
-      '立即结束',
-      { type: 'warning', confirmButtonText: '结束投票', cancelButtonText: '取消' }
-    )
-  } catch {
-    return
-  }
+async function handleClose(row) {
+  const done = beginActing(`close-${row.id}`)
+  if (!done) return
   try {
+    try {
+      await ElMessageBox.confirm(
+        '结束后不能再投，结果会先进入待发布；发布后参与人才能看到。确定现在结束吗？',
+        '立即结束',
+        { type: 'warning', confirmButtonText: '结束投票', cancelButtonText: '取消' }
+      )
+    } catch {
+      return
+    }
     const res = await closePoll(row.id)
     ElMessage.success(`已结束，共 ${res.voted_count} 人投票`)
     fetchList()
@@ -948,6 +964,8 @@ async function handleClose(row) {  try {
     }
   } catch (e) {
     ElMessage.error(errText(e, '结束失败'))
+  } finally {
+    done()
   }
 }
 

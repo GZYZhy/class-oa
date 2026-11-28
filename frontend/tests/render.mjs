@@ -4124,9 +4124,10 @@ console.log('\n▶ 审核页：受理环节 —— 没受理审批按钮是灰�
   check(auto.length === 3, '三个预览函数各顺手受理一次，且不阻塞、出错静默')
   // 受理、撤回受理、退回补正这三件套收在一个工厂里：三个办件的动作逐字一样，
   // 抄三遍就是三次各写各的漂移机会（各自那个接口按办件传进去）
-  check(src.includes('function makeReviewActions({ accept, unaccept, correct, reload })') &&
-    (src.match(/= makeReviewActions\(\{/g) || []).length === 3,
-    '受理三件套只有一份实现，三个办件各自调一次')
+  check(src.includes('function makeReviewActions({ accept, unaccept, correct, reload, keyPrefix })') &&
+    (src.match(/= makeReviewActions\(\{/g) || []).length === 3 &&
+    (src.match(/keyPrefix: '/g) || []).length === 3,
+    '受理三件套只有一份实现，三个办件各自调一次（key 前缀区分实体）')
   for (const fn of ['accept', 'unaccept', 'correct']) {
     check((src.match(new RegExp(`\\b${fn}: ${fn}\\w+`, 'g')) || []).length === 3,
       `三个办件各自接下自己的 ${fn} 接口（接错一家就是给请假调证明的接口）`)

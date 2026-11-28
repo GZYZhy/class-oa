@@ -323,30 +323,32 @@ function cancelEdit() {
 
 // 提交 / 保存修改
 async function handleSubmit() {
+  // 连点保护：这一次没回来之前再点一律丢掉（开证明可以开多张，交完还能再提）
+  if (submitting.value) return
   if (!formRef.value) return
-  // 刚选的图可能还在压：等它们落地再校验、再取文件，别把原图或空列表交上去
-  await Promise.all(fileList.value.map((f) => f.__compressTask).filter(Boolean))
-  selectedFiles.value = fileList.value.map((f) => f.raw).filter(Boolean)
-  try {
-    await formRef.value.validate()
-  } catch {
-    return
-  }
-
-  const data = {
-    title: form.title.trim(),
-    recipient: form.recipient.trim(),
-    content: form.content.trim(),
-    extra_request: form.extra_request.trim(),
-    files: selectedFiles.value
-  }
-  const onProgress = (loaded, total) => {
-    uploadProgress.value = total ? Math.round((loaded / total) * 100) : 0
-  }
-
   submitting.value = true
   uploadProgress.value = 0
   try {
+    // 刚选的图可能还在压：等它们落地再校验、再取文件，别把原图或空列表交上去
+    await Promise.all(fileList.value.map((f) => f.__compressTask).filter(Boolean))
+    selectedFiles.value = fileList.value.map((f) => f.raw).filter(Boolean)
+    try {
+      await formRef.value.validate()
+    } catch {
+      return
+    }
+
+    const data = {
+      title: form.title.trim(),
+      recipient: form.recipient.trim(),
+      content: form.content.trim(),
+      extra_request: form.extra_request.trim(),
+      files: selectedFiles.value
+    }
+    const onProgress = (loaded, total) => {
+      uploadProgress.value = total ? Math.round((loaded / total) * 100) : 0
+    }
+
     if (editingId.value) {
       await updateCertificate(editingId.value, data, onProgress)
       ElMessage.success('已保存修改')

@@ -451,6 +451,10 @@ async function handleSubmit() {
     return
   }
 
+  // 确认框开着的时候可能上一次已经交出去了（同一人还能交多份的情形），
+  // 这里必须再查一次，否则连点会多交一份。交完 props.submitting 会复位，
+  // 真要交第二份照样点得动，不挡正常的多次提交
+  if (props.submitting) return
   emit('submit', answers)
 }
 </script>

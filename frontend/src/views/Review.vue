@@ -1347,50 +1347,69 @@ async function fetchChangeList() {
   }
 }
 
+// 同一行的同一个动作只允许一次在飞：连点/弱网重复点击直接丢掉，动作结束立刻放开。
+// 只锁「这一次动作」，隔一会儿再审批、换一行、驳回后通过都不受影响
+const acting = new Set()
+/** 占位成功返回释放函数；已经有一次在飞就返回 null */
+function beginActing(key) {
+  if (acting.has(key)) return null
+  acting.add(key)
+  return () => acting.delete(key)
+}
+
 async function handleApproveChange(row) {
+  const done = beginActing(`change-approve-${row.id}`)
+  if (!done) return
   try {
-    await ElMessageBox.confirm(
-      `确定通过「${row.student_name}」的修改申请吗？通过后立即写入其学生信息。`,
-      '审核确认',
-      { type: 'warning', confirmButtonText: '通过', cancelButtonText: '取消' }
-    )
-  } catch (e) {
-    return // 取消
-  }
-  try {
+    try {
+      await ElMessageBox.confirm(
+        `确定通过「${row.student_name}」的修改申请吗？通过后立即写入其学生信息。`,
+        '审核确认',
+        { type: 'warning', confirmButtonText: '通过', cancelButtonText: '取消' }
+      )
+    } catch (e) {
+      return // 取消
+    }
     await approveChangeRequest(row.id)
     ElMessage.success('已通过，修改已生效')
     fetchChangeList()
   } catch (e) {
     ElMessage.error(e?.response?.data?.detail || '操作失败')
+  } finally {
+    done()
   }
 }
 
 async function handleRejectChange(row) {
-  let reason
+  const done = beginActing(`change-reject-${row.id}`)
+  if (!done) return
   try {
-    const res = await ElMessageBox.prompt('请填写驳回理由，会展示给申请人', '驳回申请', {
-      inputPlaceholder: '如：请填写真实邮箱',
-      inputValidator: (v) => (v && v.trim() ? true : '请填写驳回理由'),
-      confirmButtonText: '驳回',
-      cancelButtonText: '取消'
-    })
-    reason = res.value.trim()
-  } catch (e) {
-    return // 取消
-  }
-  try {
+    let reason
+    try {
+      const res = await ElMessageBox.prompt('请填写驳回理由，会展示给申请人', '驳回申请', {
+        inputPlaceholder: '如：请填写真实邮箱',
+        inputValidator: (v) => (v && v.trim() ? true : '请填写驳回理由'),
+        confirmButtonText: '驳回',
+        cancelButtonText: '取消'
+      })
+      reason = res.value.trim()
+    } catch (e) {
+      return // 取消
+    }
     await rejectChangeRequest(row.id, reason)
     ElMessage.success('已驳回')
     fetchChangeList()
   } catch (e) {
     ElMessage.error(e?.response?.data?.detail || '操作失败')
+  } finally {
+    done()
   }
 }
 
 // 受理三件套。三个办件的动作逐字一样（受理、撤回受理、退回补正），
-// 差别只在「调哪个接口」「刷新哪个列表」，所以收成一份，免得三处各写一遍再各自漂移
-function makeReviewActions({ accept, unaccept, correct, reload }) {
+// 差别只在「调哪个接口」「刷新哪个列表」，所以收成一份，免得三处各写一遍再各自漂移。
+// keyPrefix 区分请假/通行证/证明，免得不同实体的同号行互相挡
+function makeReviewActions({ accept, unaccept, correct, reload, keyPrefix }) {
   const run = async (fn, okText) => {
     try {
       await fn()
@@ -1401,19 +1420,31 @@ function makeReviewActions({ accept, unaccept, correct, reload }) {
     }
   }
   return {
-    accept: (row) => run(() => accept(row.id), '已受理'),
-    unaccept: (row) => ElMessageBox.confirm(
-      '撤回后回到「待受理」。已经发出的审批结果不受影响。',
-      '撤回受理',
-      { confirmButtonText: '撤回受理', cancelButtonText: '取消', type: 'warning' }
-    ).then(() => run(() => unaccept(row.id), '已撤回受理')).catch(() => {}),
+    accept: (row) => {
+      const done = beginActing(`${keyPrefix}-accept-${row.id}`)
+      if (!done) return
+      run(() => accept(row.id), '已受理').finally(done)
+    },
+    unaccept: (row) => {
+      const done = beginActing(`${keyPrefix}-unaccept-${row.id}`)
+      if (!done) return
+      ElMessageBox.confirm(
+        '撤回后回到「待受理」。已经发出的审批结果不受影响。',
+        '撤回受理',
+        { confirmButtonText: '撤回受理', cancelButtonText: '取消', type: 'warning' }
+      ).then(() => run(() => unaccept(row.id), '已撤回受理')).catch(() => {}).finally(done)
+    },
     // 理由必填（会通知申请人），跟驳回同一个写法
-    correct: (row) => ElMessageBox.prompt('请写清楚要补什么，会通知申请人', '退回补正', {
-      inputPlaceholder: '如：证明材料上的日期看不清，麻烦重传一张',
-      inputValidator: (v) => (v && v.trim() ? true : '请写清楚要补什么'),
-      confirmButtonText: '退回补正',
-      cancelButtonText: '取消'
-    }).then(({ value }) => run(() => correct(row.id, value.trim()), '已退回补正')).catch(() => {})
+    correct: (row) => {
+      const done = beginActing(`${keyPrefix}-correct-${row.id}`)
+      if (!done) return
+      ElMessageBox.prompt('请写清楚要补什么，会通知申请人', '退回补正', {
+        inputPlaceholder: '如：证明材料上的日期看不清，麻烦重传一张',
+        inputValidator: (v) => (v && v.trim() ? true : '请写清楚要补什么'),
+        confirmButtonText: '退回补正',
+        cancelButtonText: '取消'
+      }).then(({ value }) => run(() => correct(row.id, value.trim()), '已退回补正')).catch(() => {}).finally(done)
+    }
   }
 }
 
@@ -1451,14 +1482,17 @@ const {
   unaccept: handleUnacceptLeave,
   correct: handleCorrectLeave
 } = makeReviewActions({
-  accept: acceptLeave, unaccept: unacceptLeave, correct: correctLeave, reload: fetchLeaveList
+  accept: acceptLeave, unaccept: unacceptLeave, correct: correctLeave, reload: fetchLeaveList,
+  keyPrefix: 'leave'
 })
 
 /**
  * 管理员撤销已通过的单子。三个办件的后果一样：变成「已撤销」终态、不再提供下载、
  * 不能再编辑也不能恢复，只有「不能再下载什么」这句文案不同
  */
-function handleRevoke(row, label, revoke, reload) {
+function handleRevoke(row, label, revoke, reload, key) {
+  const done = beginActing(`${key}-revoke-${row.id}`)
+  if (!done) return
   ElMessageBox.confirm(
     `撤销后这条申请会变成「已撤销」，${label}不再提供下载，也不能再编辑。撤销后不能恢复，确定撤销吗？`,
     '撤销申请',
@@ -1471,11 +1505,11 @@ function handleRevoke(row, label, revoke, reload) {
     } catch (e) {
       ElMessage.error(e?.response?.data?.detail || '操作失败')
     }
-  }).catch(() => {})
+  }).catch(() => {}).finally(done)
 }
 
 function handleRevokeLeave(row) {
-  handleRevoke(row, '请假审批表', revokeLeave, fetchLeaveList)
+  handleRevoke(row, '请假审批表', revokeLeave, fetchLeaveList, 'leave')
 }
 
 // 请假证明预览
@@ -1608,6 +1642,8 @@ async function doLeaveDialog() {
 }
 
 function handleRejectLeave(row) {
+  const done = beginActing(`leave-reject-${row.id}`)
+  if (!done) return
   ElMessageBox.prompt('请填写驳回理由，会展示给申请人', '驳回申请', {
     inputPlaceholder: '如：证明材料不完整',
     inputValidator: (v) => (v && v.trim() ? true : '请填写驳回理由'),
@@ -1621,7 +1657,7 @@ function handleRejectLeave(row) {
     } catch (e) {
       ElMessage.error(e?.response?.data?.detail || '操作失败')
     }
-  }).catch(() => {})
+  }).catch(() => {}).finally(done)
 }
 
 async function handleDownloadLeavePdf(row) {
@@ -1676,7 +1712,8 @@ const {
   unaccept: handleUnacceptEvPass,
   correct: handleCorrectEvPass
 } = makeReviewActions({
-  accept: acceptEvPass, unaccept: unacceptEvPass, correct: correctEvPass, reload: fetchEvPassList
+  accept: acceptEvPass, unaccept: unacceptEvPass, correct: correctEvPass, reload: fetchEvPassList,
+  keyPrefix: 'evpass'
 })
 
 // 行驶证预览（班委和管理员走 /license/admin 这个口）
@@ -1773,6 +1810,8 @@ async function doEvPassDialog() {
 }
 
 function handleRejectEvPass(row) {
+  const done = beginActing(`evpass-reject-${row.id}`)
+  if (!done) return
   ElMessageBox.prompt('请填写驳回理由，会展示给申请人', '驳回申请', {
     inputPlaceholder: '如：行驶证照片不清晰',
     inputValidator: (v) => (v && v.trim() ? true : '请填写驳回理由'),
@@ -1786,11 +1825,11 @@ function handleRejectEvPass(row) {
     } catch (e) {
       ElMessage.error(e?.response?.data?.detail || '操作失败')
     }
-  }).catch(() => {})
+  }).catch(() => {}).finally(done)
 }
 
 function handleRevokeEvPass(row) {
-  handleRevoke(row, '申请表和承诺书', revokeEvPass, fetchEvPassList)
+  handleRevoke(row, '申请表和承诺书', revokeEvPass, fetchEvPassList, 'evpass')
 }
 
 // —— 证明开具 ——
@@ -1830,7 +1869,8 @@ const {
   accept: acceptCertificate,
   unaccept: unacceptCertificate,
   correct: correctCertificate,
-  reload: fetchCertificateList
+  reload: fetchCertificateList,
+  keyPrefix: 'certificate'
 })
 
 // 证明附件预览
@@ -1871,6 +1911,8 @@ async function downloadCertResult(row) {
 }
 
 function handleApproveCertificate(row) {
+  const done = beginActing(`certificate-approve-${row.id}`)
+  if (!done) return
   ElMessageBox.confirm(
     `确定通过「${row.student_name}」的证明开具申请吗？\n` +
     `标题：${row.title}\n收文单位：${row.recipient}`,
@@ -1888,10 +1930,12 @@ function handleApproveCertificate(row) {
     } catch (e) {
       ElMessage.error(e?.response?.data?.detail || '操作失败')
     }
-  }).catch(() => {})
+  }).catch(() => {}).finally(done)
 }
 
 function handleRejectCertificate(row) {
+  const done = beginActing(`certificate-reject-${row.id}`)
+  if (!done) return
   ElMessageBox.prompt('请填写驳回理由，会展示给申请人', '驳回申请', {
     inputPlaceholder: '如：材料不完整',
     inputValidator: (v) => (v && v.trim() ? true : '请填写驳回理由'),
@@ -1905,11 +1949,11 @@ function handleRejectCertificate(row) {
     } catch (e) {
       ElMessage.error(e?.response?.data?.detail || '操作失败')
     }
-  }).catch(() => {})
+  }).catch(() => {}).finally(done)
 }
 
 function handleRevokeCertificate(row) {
-  handleRevoke(row, '成品证明', revokeCertificate, fetchCertificateList)
+  handleRevoke(row, '成品证明', revokeCertificate, fetchCertificateList, 'certificate')
 }
 
 // —— 签字查看申请（仅管理员审批）——
@@ -1961,6 +2005,8 @@ async function viewSignImage(row) {
 }
 
 function handleApproveSign(row) {
+  const done = beginActing(`sign-approve-${row.id}`)
+  if (!done) return
   ElMessageBox.confirm(
     `确定通过「${row.applicant_name}」查看「${row.student_name}」签字的申请吗？\n` +
     '通过后他可以在 1 小时内查看，过期要重新申请。',
@@ -1974,10 +2020,12 @@ function handleApproveSign(row) {
     } catch (e) {
       ElMessage.error(e?.response?.data?.detail || '操作失败')
     }
-  }).catch(() => {})
+  }).catch(() => {}).finally(done)
 }
 
 function handleRejectSign(row) {
+  const done = beginActing(`sign-reject-${row.id}`)
+  if (!done) return
   ElMessageBox.prompt('请填写驳回理由，会展示给申请人', '驳回申请', {
     inputPlaceholder: '如：用途不明确',
     inputValidator: (v) => (v && v.trim() ? true : '请填写驳回理由'),
@@ -1991,7 +2039,7 @@ function handleRejectSign(row) {
     } catch (e) {
       ElMessage.error(e?.response?.data?.detail || '操作失败')
     }
-  }).catch(() => {})
+  }).catch(() => {}).finally(done)
 }
 
 // —— 完整档案查看申请（仅管理员审批）——
@@ -2023,6 +2071,8 @@ async function fetchArchiveList() {
 }
 
 function handleApproveArchive(row) {
+  const done = beginActing(`archive-approve-${row.id}`)
+  if (!done) return
   ElMessageBox.confirm(
     `确定通过「${row.applicant_name}」查看「${row.student_name}」完整档案的申请吗？\n` +
     '通过后他可以在 1 小时内查看，过期要重新申请。',
@@ -2036,10 +2086,12 @@ function handleApproveArchive(row) {
     } catch (e) {
       ElMessage.error(e?.response?.data?.detail || '操作失败')
     }
-  }).catch(() => {})
+  }).catch(() => {}).finally(done)
 }
 
 function handleRejectArchive(row) {
+  const done = beginActing(`archive-reject-${row.id}`)
+  if (!done) return
   ElMessageBox.prompt('请填写驳回理由，会展示给申请人', '驳回申请', {
     inputPlaceholder: '如：用途不明确',
     inputValidator: (v) => (v && v.trim() ? true : '请填写驳回理由'),
@@ -2053,7 +2105,7 @@ function handleRejectArchive(row) {
     } catch (e) {
       ElMessage.error(e?.response?.data?.detail || '操作失败')
     }
-  }).catch(() => {})
+  }).catch(() => {}).finally(done)
 }
 
 // 上传成品 PDF
@@ -2190,6 +2242,8 @@ function exportStatusLabel(status) {
 }
 
 async function handleApproveExport(row) {
+  const done = beginActing(`export-approve-${row.id}`)
+  if (!done) return
   ElMessageBox.confirm(
     `确定通过 ${row.student_name} 的导出申请？\n通过后会自动生成文件。`,
     '通过申请',
@@ -2202,10 +2256,12 @@ async function handleApproveExport(row) {
     } catch (e) {
       ElMessage.error(e?.response?.data?.detail || '操作失败')
     }
-  }).catch(() => {})
+  }).catch(() => {}).finally(done)
 }
 
 async function handleRejectExport(row) {
+  const done = beginActing(`export-reject-${row.id}`)
+  if (!done) return
   ElMessageBox.prompt('请输入驳回理由', '驳回申请', {
     confirmButtonText: '驳回',
     cancelButtonText: '取消',
@@ -2220,7 +2276,7 @@ async function handleRejectExport(row) {
     } catch (e) {
       ElMessage.error(e?.response?.data?.detail || '操作失败')
     }
-  }).catch(() => {})
+  }).catch(() => {}).finally(done)
 }
 
 async function handleDownloadExport(row) {

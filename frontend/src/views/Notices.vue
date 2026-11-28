@@ -658,37 +658,39 @@ async function downloadAttachment(noticeId, index, name) {
 }
 
 async function handleSubmit() {
+  // 连点保护：这一次没回来之前再点一律丢掉。发完弹窗关闭，再发是另一次正常发布
+  if (submitting.value) return
   if (!form.title.trim()) return ElMessage.warning('请填写标题')
   if (!form.publish_date) return ElMessage.warning('请选择发布时间')
   if (!form.content.trim()) return ElMessage.warning('请填写正文')
 
-  // 刚选的图可能还在压，等它们落地再组装附件
-  await Promise.all([...compressTasks])
-
-  // 组装 FormData
-  const fd = new FormData()
-  fd.append('title', form.title.trim())
-  fd.append('publish_date', form.publish_date)
-  fd.append('content', form.content)
-
-  // 编辑模式：传保留的原附件下标
-  if (editingId.value) {
-    const keepIndices = editingAttachments.value.map(a => a.index)
-    fd.append('keep_attachments', JSON.stringify(keepIndices))
-  }
-
-  // 新上传的附件
-  for (const f of newAttachments.value) {
-    fd.append('attachments', f)
-  }
-
   submitting.value = true
   uploadProgress.value = 0
-  // 附件可能几十 MB，上传期间的进度回调（两个接口共用一份）
-  const onProgress = (loaded, total) => {
-    uploadProgress.value = total ? Math.round((loaded / total) * 100) : 0
-  }
   try {
+    // 刚选的图可能还在压，等它们落地再组装附件
+    await Promise.all([...compressTasks])
+
+    // 组装 FormData
+    const fd = new FormData()
+    fd.append('title', form.title.trim())
+    fd.append('publish_date', form.publish_date)
+    fd.append('content', form.content)
+
+    // 编辑模式：传保留的原附件下标
+    if (editingId.value) {
+      const keepIndices = editingAttachments.value.map(a => a.index)
+      fd.append('keep_attachments', JSON.stringify(keepIndices))
+    }
+
+    // 新上传的附件
+    for (const f of newAttachments.value) {
+      fd.append('attachments', f)
+    }
+
+    // 附件可能几十 MB，上传期间的进度回调（两个接口共用一份）
+    const onProgress = (loaded, total) => {
+      uploadProgress.value = total ? Math.round((loaded / total) * 100) : 0
+    }
     if (editingId.value) {
       await updateNotice(editingId.value, fd, onProgress)
       ElMessage.success('已保存，并标记更新')

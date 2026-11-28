@@ -313,31 +313,33 @@ async function handleSignConfirmedChange(value) {
 
 // 提交 / 保存修改
 async function handleSubmit() {
+  // 弱网下按钮还亮着就会被连点：这一次没回来之前再点一律丢掉
+  if (submitting.value) return
   if (!formRef.value) return
-  try {
-    await formRef.value.validate()
-  } catch {
-    return
-  }
-
-  // 承诺书上要印本人签字，系统里没有就先手写一张（签完自动保存并继续提交）
-  if (!(await signGuard.value?.ensure())) return
-
-  const fd = new FormData()
-  fd.append('brand', form.brand.trim())
-  fd.append('plate_number', form.plate_number.trim())
-  // 修改时不重选就是「行驶证不动」，所以没选文件就别 append 了
-  if (form.license) {
-    fd.append('license_file', form.license)
-  }
-
-  const onProgress = (loaded, total) => {
-    uploadProgress.value = total ? Math.round((loaded / total) * 100) : 0
-  }
-
   submitting.value = true
   uploadProgress.value = 0
   try {
+    try {
+      await formRef.value.validate()
+    } catch {
+      return
+    }
+
+    // 承诺书上要印本人签字，系统里没有就先手写一张（签完自动保存并继续提交）
+    if (!(await signGuard.value?.ensure())) return
+
+    const fd = new FormData()
+    fd.append('brand', form.brand.trim())
+    fd.append('plate_number', form.plate_number.trim())
+    // 修改时不重选就是「行驶证不动」，所以没选文件就别 append 了
+    if (form.license) {
+      fd.append('license_file', form.license)
+    }
+
+    const onProgress = (loaded, total) => {
+      uploadProgress.value = total ? Math.round((loaded / total) * 100) : 0
+    }
+
     if (editingId.value) {
       await updateEvPass(editingId.value, fd, onProgress)
       ElMessage.success('已保存修改')
