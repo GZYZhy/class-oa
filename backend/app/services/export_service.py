@@ -39,11 +39,8 @@ from .pdf_watermark_service import add_invisible_watermark
 # 字段清单 FIELD_GROUPS / FIELD_MAP 放在 utils/student_fields.py：操作日志也要用
 # 同一份中文名，各存一份迟早会走散（加字段只改一边，另一边冒英文 prop）。
 
-# 默认选中的字段（Excel 导出时前端默认勾上的）
-DEFAULT_FIELDS = [
-    "student_no", "name", "gender", "ethnicity", "political_status",
-    "dormitory", "bed", "phone", "class_position", "gaokao_score",
-]
+# 默认选中的字段（Excel 导出时前端默认勾上的）：只留最常用的三项
+DEFAULT_FIELDS = ["name", "gender", "student_no"]
 
 
 def get_field_groups():

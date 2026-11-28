@@ -232,6 +232,7 @@ def create_request(
     # 找对应的学生记录（拿名字）
     student = db.query(Student).filter(Student.student_no == user.student_no).first()
 
+    admin = user.role == "admin"
     req = ExportRequest(
         student_id=student.id if student else None,
         student_no=user.student_no,
@@ -240,10 +241,17 @@ def create_request(
         scope_type=body.scope_type,
         scope_param=json.dumps(body.scope_param or {}, ensure_ascii=False),
         fields=json.dumps(body.fields or [], ensure_ascii=False) if body.export_type == TYPE_EXCEL else "",
-        status="pending",
+        status="approved" if admin else "pending",
+        reviewer_no=user.student_no if admin else "",
+        reviewer_name=(user.display_name or user.student_no) if admin else "",
+        reviewed_at=datetime.now() if admin else None,
     )
     db.add(req)
     db.flush()
+
+    # 管理员不需要自己审自己：提交后直接生成文件
+    if admin:
+        _generate_and_save(req, db)
 
     # 操作日志：记一条，但 target_student_nos 写入全部学号，
     # 这样操作日志列表不刷屏，每个人查被操作记录时又都能查到
@@ -259,17 +267,18 @@ def create_request(
         target_student_nos=target_nos,
     )
 
-    # 推送给管理员
-    notify(
-        db,
-        background,
-        recipients(db, roles=APPROVER_ROLES),
-        "有新的导出申请待审核",
-        f"{req.student_name} 申请导出{_display_name_for_type(body.export_type)}",
-        level="timeSensitive",
-        page="/review?tab=export",
-        topic=f"export:{req.id}",
-    )
+    # 班委提交才需要管理员审核；管理员自己的申请已经自动生成，不再打扰审批人
+    if not admin:
+        notify(
+            db,
+            background,
+            recipients(db, roles=APPROVER_ROLES),
+            "有新的导出申请待审核",
+            f"{req.student_name} 申请导出{_display_name_for_type(body.export_type)}",
+            level="timeSensitive",
+            page="/review?tab=export",
+            topic=f"export:{req.id}",
+        )
 
     db.commit()
     db.refresh(req)

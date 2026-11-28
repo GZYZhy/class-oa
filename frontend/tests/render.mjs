@@ -6705,3 +6705,12 @@ console.log('\n▶ 投票结果待发布：分享页提示')
   const src = readFileSync(`${ROOT}src/views/share/ShareVote.vue`, 'utf8')
   check(src.includes('结果待发起人发布'), '参与者在结果发布前看到明确提示')
 }
+
+console.log('\n▶ 学生信息导出：管理员自动批准')
+{
+  const src = readFileSync(`${ROOT}src/views/StudentList.vue`, 'utf8')
+  check(src.includes('管理员导出已自动批准并生成文件'),
+    '管理员提交后提示已自动批准，而不是等待审核')
+  check(src.includes("userStore.isAdmin ? '导出已生成' : '提交成功'"),
+    '管理员和班委看到不同的提交结果')
+}
