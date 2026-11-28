@@ -122,76 +122,54 @@ def _mark_map(submission: PollBallotSubmission | None) -> tuple[dict[int, str], 
     return by_candidate, writeins
 
 
-def _candidate_table(
+def _ballot_tables(
     candidates: list[PollBallotCandidate],
     marks: dict[int, str],
+    writeins: list[tuple[int, str, str]],
     config: PollBallotConfig,
     styles: dict,
     page_width: float,
-):
-    """候选人表；超过每行列数时按块拆开"""
+) -> list[Table]:
+    """一张表里同时放候选人、符号、另选他人和符号，保持连续边框。
+
+    候选人多时按均衡列宽分块；每块里的另选栏与这块候选栏一一对应。
+    """
     max_cols = max(1, min(20, config.columns_per_row or MAX_COLUMNS_PER_BLOCK))
     label_w = 64
+    by_order = {order: name for order, name, _mark in writeins}
+    by_mark = {order: mark for order, _name, mark in writeins}
     tables = []
     start = 0
     for size in _block_sizes(len(candidates), max_cols):
         chunk = candidates[start:start + size]
-        start += size
-        col_w = (page_width - label_w) / len(chunk)
+        col_w = (page_width - label_w) / size
         header = [Paragraph("候选人", styles["label"])]
         symbols = [Paragraph("符号", styles["label"])]
-        for candidate in chunk:
+        writein_names = [Paragraph("另选他人", styles["label"])]
+        writein_symbols = [Paragraph("符号", styles["label"])]
+        for offset, candidate in enumerate(chunk, start=start + 1):
             header.append(Paragraph(candidate.name or "", styles["cell"]))
-            symbols.append(Paragraph(MARK_TEXT.get(marks.get(candidate.id, "abstain"), ""), styles["cell"]))
+            symbols.append(
+                Paragraph(MARK_TEXT.get(marks.get(candidate.id, "abstain"), ""), styles["cell"])
+            )
+            writein_names.append(Paragraph(by_order.get(offset, ""), styles["cell"]))
+            writein_symbols.append(
+                Paragraph(MARK_TEXT.get(by_mark.get(offset, "abstain"), ""), styles["cell"])
+            )
         table = Table(
-            [header, symbols],
-            colWidths=[label_w] + [col_w] * len(chunk),
-            rowHeights=[30, 28],
+            [header, symbols, writein_names, writein_symbols],
+            colWidths=[label_w] + [col_w] * size,
+            rowHeights=[30, 28, 30, 28],
         )
         table.setStyle(TableStyle([
             ("GRID", (0, 0), (-1, -1), 0.8, colors.black),
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
             ("ALIGN", (0, 0), (-1, -1), "CENTER"),
             ("BACKGROUND", (0, 0), (0, -1), colors.Color(0.97, 0.97, 0.97)),
+            # 候选人/符号与另选他人/符号之间不再留空白，仍是一条完整表格
         ]))
         tables.append(table)
-    return tables
-
-
-def _writein_tables(
-    writeins: list[tuple[int, str, str]], slots: int, styles: dict, page_width: float,
-) -> list[Table]:
-    """另选他人：姓名 + 符号两行；人多时按列拆块，避免一格挤成一团"""
-    slots = max(0, min(100, slots or 0))
-    if not slots:
-        return []
-    label_w = 64
-    max_cols = MAX_COLUMNS_PER_BLOCK
-    by_order = {order: name for order, name, _mark in writeins}
-    by_mark = {order: mark for order, _name, mark in writeins}
-    tables = []
-    start = 1
-    for count in _block_sizes(slots, max_cols):
-        end = start + count - 1
-        col_w = (page_width - label_w) / count
-        names = [Paragraph("另选他人", styles["label"])]
-        symbols = [Paragraph("符号", styles["label"])]
-        for order in range(start, end + 1):
-            names.append(Paragraph(by_order.get(order, ""), styles["cell"]))
-            symbols.append(Paragraph(MARK_TEXT.get(by_mark.get(order, "abstain"), ""), styles["cell"]))
-        table = Table(
-            [names, symbols],
-            colWidths=[label_w] + [col_w] * count,
-            rowHeights=[30, 28],
-        )
-        table.setStyle(TableStyle([
-            ("GRID", (0, 0), (-1, -1), 0.8, colors.black),
-            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-            ("ALIGN", (0, 0), (-1, -1), "CENTER"),
-            ("BACKGROUND", (0, 0), (0, -1), colors.Color(0.97, 0.97, 0.97)),
-        ]))
-        tables.append(table)
-        start = end + 1
+        start += size
     return tables
 
 
@@ -229,13 +207,9 @@ def generate_ballot_pdf(
         story.append(Spacer(1, 8))
 
     marks, writeins = _mark_map(submission)
-    for table in _candidate_table(candidates, marks, config, styles, usable):
+    # 候选人与另选他人放在同一张表里，中间不再出现第二张表的间隙
+    for table in _ballot_tables(candidates, marks, writeins, config, styles, usable):
         story.append(table)
-        story.append(Spacer(1, 4))
-
-    # 另选他人栏数与候选人数量一致：示例选票有多少候选人就有多少另选栏
-    for writein_table in _writein_tables(writeins, len(candidates), styles, usable):
-        story.append(writein_table)
         story.append(Spacer(1, 4))
 
     instructions = (config.instructions or "").strip()
