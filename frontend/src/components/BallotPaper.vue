@@ -83,13 +83,17 @@ const instructions = computed(() =>
 )
 const writeinSlots = reactive([])
 const marks = reactive({})
-/** 一行最多 5 名候选人，多了另起一张表，保证每格的符号按钮不折行 */
-const MAX_COLUMNS_PER_BLOCK = 5
+/** 一行最多 4 名候选人，多了另起一张表，保证每格的符号按钮不折行 */
+const MAX_COLUMNS_PER_BLOCK = 4
 const columnsPerBlock = computed(() =>
   Math.max(1, Math.min(MAX_COLUMNS_PER_BLOCK, candidates.value.length))
 )
 
-/** 候选人多时均衡分块，每块重复三行（候选人/符号/另选） */
+/** 候选人多时均衡分块，每块重复三行（候选人/符号/另选）
+ *
+ * 每块表格都是 width:100%，所以最后一块不满 4 人时单元格自动变宽、整行居中，
+ * 不会挤在左边留一条空列。
+ */
 const candidateBlocks = computed(() => {
   const total = candidates.value.length
   if (!total) return []
@@ -249,13 +253,22 @@ async function handleSubmit() {
   color: var(--el-text-color-secondary);
 }
 .bp-scroll {
-  overflow-x: auto;
+  /* 浏览器放大（Ctrl+ +）、平板竖屏、半屏分屏时，弹窗正文会比表格还窄。
+     这里横向、纵向都留滚动条：表格保持 680px 不压缩，装不下就从这里滚，
+     绝不裁掉后半张选票。max-width 兜住父容器，不让表格把弹窗顶宽 */
+  overflow: auto;
+  max-width: 100%;
+  min-width: 0;
+  -webkit-overflow-scrolling: touch;
+  /* 滚到表格尽头别把外面的页面带着一起滚 */
+  overscroll-behavior: contain;
 }
 .bp-table {
   width: 100%;
   border-collapse: collapse;
   table-layout: fixed;
-  /* 一行最多 5 人：留够宽度，让 ○/×/空 三个按钮横着排不折行 */
+  /* 一行最多 4 人：留够宽度，让 ○/×/空 三个按钮横着排不折行。
+     这是下限 —— 窄屏/放大时靠 .bp-scroll 横向滚，不把格子压到按钮折行 */
   min-width: 680px;
 }
 .bp-table + .bp-table {
