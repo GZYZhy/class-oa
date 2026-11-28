@@ -196,6 +196,7 @@
                 <template v-if="ballotResult">
                   <p class="vt-hint">
                     已投 {{ resultPoll.voted_count }} / {{ resultPoll.target_count }} 人，
+                    当前收到选票 {{ ballotResult.total_submissions }} 张，
                     有效 {{ ballotResult.valid_count }} 张，无效 {{ ballotResult.invalid_count }} 张。
                   </p>
                   <el-table :data="ballotResult.candidates" size="small" border>
