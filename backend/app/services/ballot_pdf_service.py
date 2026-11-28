@@ -30,9 +30,20 @@ from reportlab.platypus import (
 )
 
 from ..models import Poll, PollBallotCandidate, PollBallotConfig, PollBallotSubmission
-from ..config import BASE_DIR
+from ..config import BASE_DIR, settings
 from ..utils.pdf_kit import _font, _title_font
 from .pdf_watermark_service import add_invisible_watermark
+
+def _site_label() -> str:
+    """页脚「导出自」后面的名字：站点大标题，不是投票名
+
+    和前端的页头大标题同源 —— 前端 SITE.name 读 site-config.js 的 name，
+    那个值是入口脚本从 .env 的 SITE_NAME 注入的；后端读的也是同一个变量。
+    留空时回落 app_name，和通知/两步验证里的发信人口径一致
+    （见 api/notices.py、api/two_factor.py）。
+    """
+    return settings.site_name.strip() or settings.app_name
+
 
 MARK_TEXT = {"agree": "○", "disagree": "×", "abstain": ""}
 # 一行最多 6 名候选人（PDF 比电子选票宽，多放两人，纸张利用更充分）；
@@ -260,7 +271,7 @@ def generate_ballot_pdf(
 
     exported_at = exported_at or datetime.now()
     footer = (
-        f"导出自投票“{poll.title or '未命名投票'}”，"
+        f"导出自“{_site_label()}”，"
         f"导出时间 {exported_at:%Y-%m-%d %H:%M}，"
         f"第{index}张/共{total}张"
     )
@@ -584,7 +595,7 @@ def generate_tally_report_pdf(
     ]
 
     footer = (
-        f"计票报告 · 导出自投票“{poll.title or '未命名投票'}”，"
+        f"计票报告 · 导出自“{_site_label()}”，"
         f"导出时间 {exported_at:%Y-%m-%d %H:%M}"
     )
 
