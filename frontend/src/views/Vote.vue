@@ -222,15 +222,32 @@
                       <template #default="{ row }">{{ row.percent }}%</template>
                     </el-table-column>
                   </el-table>
-                  <el-button
-                    v-if="resultPoll.can_manage"
-                    size="small"
-                    type="primary"
-                    :loading="exportingBallot"
-                    @click="handleExportBallots"
-                  >
-                    导出选票 PDF
-                  </el-button>
+                  <div v-if="resultPoll.can_manage" class="vt-tally-actions">
+                    <el-button size="small" :loading="exportingBallot" @click="handleExportBallots">
+                      导出选票 PDF
+                    </el-button>
+                    <!-- 计票报告每场只许生成一次：生成过就只剩「下载」，不给重生成 -->
+                    <el-button
+                      v-if="!ballotResult.report_generated_at"
+                      size="small"
+                      type="primary"
+                      :loading="reporting"
+                      :disabled="resultPoll.status !== 'closed'"
+                      @click="openReportDialog"
+                    >
+                      生成计票报告
+                    </el-button>
+                    <el-button
+                      v-else
+                      size="small"
+                      type="primary"
+                      :loading="reporting"
+                      @click="handleDownloadReport"
+                    >
+                      下载计票报告
+                    </el-button>
+                    <span class="vt-sub">{{ reportHint }}</span>
+                  </div>
                 </template>
                 <el-empty v-else description="还没有选票统计" :image-size="80" />
               </template>
@@ -374,6 +391,71 @@
       />
     </el-dialog>
 
+    <el-dialog
+      v-model="reportDialog.open"
+      title="生成计票报告"
+      width="540px"
+      append-to-body
+    >
+      <p class="vt-hint">
+        报告里要签字的数字由系统算，这里只填会议实况：应到会、实到会，以及要不要印上
+        监票人、计票人的签字。<strong>生成后存档，每场只能生成一次</strong>，要改只能等下一场。
+      </p>
+      <el-form label-width="96px" size="small">
+        <el-form-item label="报告标题">
+          <el-input v-model="reportDialog.title" maxlength="60" show-word-limit />
+        </el-form-item>
+        <el-form-item label="应到会人数">
+          <el-input-number v-model="reportDialog.expected" :min="0" :max="9999" />
+        </el-form-item>
+        <el-form-item label="实到会人数">
+          <el-input-number v-model="reportDialog.present" :min="0" :max="9999" />
+          <span class="vt-sub">
+            每人一张，所以也是「发出选票」数；不能少于已收回的
+            {{ ballotResult?.total_submissions ?? 0 }} 张
+          </span>
+        </el-form-item>
+        <el-form-item label="监票人">
+          <el-select
+            v-model="reportDialog.supervisor"
+            clearable
+            filterable
+            placeholder="不选则落款留空白手签"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="row in ballots.rows"
+              :key="row.student_no"
+              :label="`${row.name || row.student_no}（${row.student_no}）`"
+              :value="row.student_no"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="计票人">
+          <el-select
+            v-model="reportDialog.counter"
+            clearable
+            filterable
+            placeholder="不选则落款留空白手签"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="row in ballots.rows"
+              :key="row.student_no"
+              :label="`${row.name || row.student_no}（${row.student_no}）`"
+              :value="row.student_no"
+            />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button size="small" @click="reportDialog.open = false">取消</el-button>
+        <el-button size="small" type="primary" :loading="reporting" @click="handleGenerateReport">
+          生成并下载
+        </el-button>
+      </template>
+    </el-dialog>
+
     <ManagerGrantDialog
       v-if="managerDialog.row"
       v-model="managerDialog.open"
@@ -403,7 +485,10 @@ import Watermark from '@/components/Watermark.vue'
 import CollectPanel from '@/views/CollectPanel.vue'
 import {
   closePoll,
+  createBallotReport,
   deletePoll,
+  downloadBallotPdf,
+  downloadBallotReport,
   extendPoll,
   getBallotResult,
   getBallots,
@@ -411,7 +496,6 @@ import {
   getPolls,
   lockPoll,
   publishPollResults,
-  downloadBallotPdf,
   remindPoll,
   unlockPoll
 } from '@/api/vote'
@@ -475,6 +559,16 @@ const resultPoll = ref({})
 const resultTab = ref('tally')
 const ballotResult = ref(null)
 const exportingBallot = ref(false)
+/** 计票报告正在生成/下载 */
+const reporting = ref(false)
+const reportDialog = ref({
+  open: false,
+  title: '计票报告',
+  expected: 0,
+  present: 0,
+  supervisor: '',
+  counter: ''
+})
 const ballotViewer = ref({ visible: false, row: null })
 const publishing = ref(false)
 const managerDialog = ref({ open: false, row: null })
@@ -485,6 +579,17 @@ const resultHasMultiQuestion = computed(() =>
   (resultPoll.value?.questions || []).some((q) => q.multiple)
 )
 const ballots = ref({ total: 0, voted_count: 0, rows: [] })
+
+/** 按钮右边那句说明：为什么现在点不了、或者为什么只剩下载 */
+const reportHint = computed(() => {
+  const r = ballotResult.value
+  if (!r) return ''
+  if (r.report_generated_at) {
+    return `已于 ${r.report_generated_at} 由 ${r.report_generated_by || '管理者'} 生成，每场只能生成一次`
+  }
+  if (resultPoll.value.status !== 'closed') return '投票结束后才能生成'
+  return '生成后存档，每场只能生成一次'
+})
 
 // ---------- 列表 ----------
 
@@ -850,6 +955,69 @@ async function handleExportBallots() {
   }
 }
 
+function openReportDialog() {
+  // 应到/实到先按名单人数填上（最常见的是一人不少），实际人数由现场改
+  const total = ballotResult.value?.target_count ?? 0
+  reportDialog.value = {
+    open: true,
+    title: '计票报告',
+    expected: total,
+    present: total,
+    supervisor: '',
+    counter: ''
+  }
+}
+
+async function handleGenerateReport() {
+  const d = reportDialog.value
+  const received = ballotResult.value?.total_submissions ?? 0
+  if (d.present > d.expected) {
+    ElMessage.warning('实到会人数不能多于应到会人数')
+    return
+  }
+  if (d.present < received) {
+    ElMessage.warning(`已收回 ${received} 张选票，实到会人数不能少于这个数`)
+    return
+  }
+  reporting.value = true
+  try {
+    const blob = await createBallotReport(resultPoll.value.id, {
+      title: (d.title || '').trim() || '计票报告',
+      attendees_expected: d.expected,
+      attendees_present: d.present,
+      supervisor_no: d.supervisor || '',
+      counter_no: d.counter || ''
+    })
+    saveBlob(blob, `${(d.title || '计票报告').trim()}_${resultPoll.value.title || '投票'}.pdf`)
+    d.open = false
+    ElMessage.success('计票报告已生成，之后在结果页直接下载')
+  } catch (e) {
+    ElMessage.error(errText(e, '生成计票报告失败'))
+  } finally {
+    reporting.value = false
+  }
+  // 重新拉一次让按钮从「生成」切成「下载」。放在 try 外面：报告已经生成了，
+  // 刷新失败不能报成「生成失败」，下次打开结果页照样能看到状态
+  try {
+    ballotResult.value = await getBallotResult(resultPoll.value.id)
+  } catch {
+    // 拉不到就不动，按钮下次打开时再校正
+  }
+}
+
+async function handleDownloadReport() {
+  reporting.value = true
+  try {
+    const blob = await downloadBallotReport(resultPoll.value.id)
+    saveBlob(blob, `计票报告_${resultPoll.value.title || '投票'}.pdf`)
+    ElMessage.success('已下载计票报告')
+  } catch (e) {
+    ElMessage.error(errText(e, '下载计票报告失败'))
+  } finally {
+    reporting.value = false
+  }
+}
+
 async function handleDelete(row) {
   // 已投人数只有看得到结果的人（发起人/管理员）才有值，而能删的正是他们
   const extra = row.voted_count
@@ -1070,6 +1238,20 @@ watch(
 
 .vt-tally-head .vt-hint {
   flex: 1;
+}
+
+/* 表格下面那排按钮：导出选票、生成/下载计票报告，后面跟一句状态说明 */
+.vt-tally-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.vt-tally-actions .vt-sub {
+  flex: 1;
+  text-align: right;
 }
 
 .vt-rq {

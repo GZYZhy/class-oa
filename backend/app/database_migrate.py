@@ -123,6 +123,9 @@ NEW_COLUMNS = [
     ("polls", "manager_nos", "TEXT DEFAULT ''"),
     ("polls", "full_notified_at", "DATETIME"),
     ("polls", "results_published_at", "DATETIME"),
+    # 计票报告的生成记录。可空：补列前的投票一律视为「还没生成过报告」
+    ("polls", "tally_report_at", "DATETIME"),
+    ("polls", "tally_report_by", "VARCHAR(50)"),
     ("collections", "manager_nos", "TEXT DEFAULT ''"),
     ("collections", "full_notified_at", "DATETIME"),
     # ---------- 天气卡地点：从 .env 迁到管理员配置 ----------

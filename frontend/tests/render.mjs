@@ -3357,11 +3357,20 @@ console.log('\n▶ 投票能暂停：暂停不是结束')
   check(/const blockReason = computed\(\(\) => voteBlockReason\(props\.poll\)\)/.test(ballotSrc),
     'computed 转调那个纯函数')
 
-  // 筛选项仍是三档：暂停归在「进行中」里（用户口径），不新增选项
-  check((voteSrc.match(/<el-option\b/g) || []).length === 4
-    && !/value="locked"/.test(voteSrc), '筛选下拉还是「全部 + 三档」，没多出「已暂停」')
+  // 筛选项仍是三档：暂停归在「进行中」里（用户口径），不新增选项。
+  // 只数筛选那个 el-select 里的项 —— 页面上还有别的下拉（计票报告的监票人/计票人）
+  const statusSelect = voteSrc.slice(voteSrc.indexOf('<el-select v-model="status"'))
+  const statusBlock = statusSelect.slice(0, statusSelect.indexOf('</el-select>'))
+  check((statusBlock.match(/<el-option\b/g) || []).length === 4
+    && !/value="locked"/.test(statusBlock), '筛选下拉还是「全部 + 三档」，没多出「已暂停」')
 
   const voteApi = src('/src/api/vote.js')
+  // 计票报告：生成过（report_generated_at）就只剩「下载」，不给第二次「生成」
+  check(/report_generated_at/.test(voteSrc)
+    && /生成计票报告/.test(voteSrc) && /下载计票报告/.test(voteSrc)
+    && /createBallotReport/.test(voteApi) && /downloadBallotReport/.test(voteApi),
+  '计票报告按钮按 report_generated_at 在「生成 / 下载」之间切换')
+
   check(/export function lockPoll[\s\S]{0,200}?\/lock`[\s\S]{0,60}?method: 'post'/.test(voteApi)
     && /export function unlockPoll[\s\S]{0,200}?\/unlock`[\s\S]{0,60}?method: 'post'/.test(voteApi),
     'lockPoll / unlockPoll 都是 POST')

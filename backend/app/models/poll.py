@@ -89,6 +89,14 @@ class Poll(Base):
         DateTime, nullable=True, comment="结果发布时刻，空=待发布（仅对管理者可见）"
     )
 
+    # 计票报告：**每场只生成一次**，生成后文件固化在 data/tally_reports/{poll_id}.pdf，
+    # 之后再点只有「下载」没有「重新生成」。存这两个字段就是那个唯一的判据 ——
+    # 报告上有手填的应到/实到和签字，允许重生成就能用同一场投票出两份不一样的报告。
+    tally_report_at = Column(
+        DateTime, nullable=True, comment="计票报告生成时刻，空=还没生成（每场只能生成一次）"
+    )
+    tally_report_by = Column(String(50), nullable=True, comment="生成计票报告的人（姓名）")
+
 
 class PollTarget(Base):
     """谁有权表决（一人一行）

@@ -3344,7 +3344,9 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 **响应**
 
 - `200` `PollBallotResultResponse` — 成功
-  - 字段：`total_submissions`、`valid_count`、`invalid_count`、`target_count`、`candidates[]`、`writeins[]`、`results_pending`
+  - 字段：`total_submissions`、`valid_count`、`invalid_count`、`target_count`、`candidates[]`、`writeins[]`、`results_pending`、`report_generated_at`、`report_generated_by`
+
+`report_generated_at` / `report_generated_by` 是计票报告的生成记录（空 = 还没生成）：管理端结果页靠它把按钮从「生成计票报告」切成「下载计票报告」。
 
 ### 导出全部选票 PDF（发起人/管理员）
 
@@ -3357,6 +3359,45 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 **响应**
 
 - `200` — zip 二进制
+
+### 生成计票报告 PDF（发起人/管理员，投票结束后，每场一次）
+
+`POST /api/polls/{poll_id}/ballot-report`
+
+排一张竖版 A4 的计票报告：标题、应到/实到、发出/收回/有效/无效票数、得票情况表、监票人/计票人落款、导出日期。
+
+数字口径：**票数全部由后端现算**（发出选票 = 实到会人数，收回 = 平台实际提交张数，收回 = 有效 + 无效），前端只传会议实况。校验 `应到 ≥ 实到 ≥ 收回`，不自洽直接 400。
+
+**每场只能生成一次**：生成时把 PDF 存档到 `data/tally_reports/{poll_id}.pdf`，`polls.tally_report_at/by` 记下时间与生成人；之后再调本接口 400。想重出只能等下一场。
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `poll_id` | path | 是 | integer |  |
+| `title` | body | 否 | string | 报告标题，默认「计票报告」 |
+| `attendees_expected` | body | 是 | integer | 应到会人数（手填） |
+| `attendees_present` | body | 是 | integer | 实到会人数（手填），不能少于已收回票数 |
+| `supervisor_no` | body | 否 | string | 监票人学号，**必须是本场有权表决的同学**；留空则落款留白手签 |
+| `counter_no` | body | 否 | string | 计票人学号，同上 |
+
+监票人/计票人上传过签字图的，签字图印在姓名上方；没上传就印姓名 + 横线，现场补签。
+
+**响应**
+
+- `200` — PDF 二进制
+- `400` — 投票未结束 / 报告已生成过 / 人数不自洽 / 监票人不在本场
+
+### 下载计票报告 PDF（发起人/管理员）
+
+`GET /api/polls/{poll_id}/ballot-report`
+
+下载已生成的那一份（读存档文件，不重新排版 —— 纸面上签过字的那份必须和下载的一致）。没生成过、文件丢失均 400，**不会自动重生成**。生成与下载都写操作日志。
+
+**响应**
+
+- `200` — PDF 二进制
+- `400` — 还没生成过 / 文件已丢失
 
 ### 投票（整卷一次提交）
 

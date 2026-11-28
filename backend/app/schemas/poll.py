@@ -229,6 +229,11 @@ class PollBallotResultResponse(BaseModel):
     writeins: list[PollBallotWriteinResult] = Field(default_factory=list)
     results_visible: bool = False
     results_pending: bool = False
+    # 计票报告：每场只生成一次，生成后前端把按钮切成「下载」
+    report_generated_at: str | None = Field(
+        None, description="计票报告生成时刻（YYYY-MM-DD HH:MM），空=还没生成"
+    )
+    report_generated_by: str | None = Field(None, description="生成计票报告的人")
 
 
 class PollListItem(BaseModel):
@@ -397,3 +402,20 @@ class PollCloseResponse(BaseModel):
     """立即结束的结果。重复调用是幂等的，第二次拿到的数一样、只是不再记日志"""
     status: str
     voted_count: int
+
+
+class PollTallyReportIn(BaseModel):
+    """生成「计票报告」时填的东西
+
+    只有**会议实况**这四项需要人填：标题、应到会、实到会、监票人/计票人。
+    票数（发出 / 收回 / 有效 / 无效 / 得票）一律由后端算，不接受前端传 ——
+    报告是要签字存档的，票数不能由浏览器说了算。
+
+    应到 / 实到用不上限位校验（比如 500 人），只防负数；越界由接口按业务规则判。
+    """
+
+    title: str = Field("计票报告", max_length=60, description="报告标题，可改成「××选举计票报告」")
+    attendees_expected: int = Field(..., ge=0, description="应到会人数（手填）")
+    attendees_present: int = Field(..., ge=0, description="实到会人数（手填）")
+    supervisor_no: str = Field("", max_length=20, description="监票人学号，可为空（不印签字）")
+    counter_no: str = Field("", max_length=20, description="计票人学号，可为空（不印签字）")

@@ -14,7 +14,9 @@
 """
 
 import json
+import logging
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse, Response
@@ -50,10 +52,12 @@ from ..schemas import (
     PollVoteIn,
     PollBallotSubmitIn,
     PollBallotResultResponse,
+    PollTallyReportIn,
 )
 from ..services import (
     TOKEN_SOURCE_POLL_BALLOT,
     account_name,
+    display_name,
     log_operation,
     make_watermark_token,
     notify,
@@ -61,7 +65,12 @@ from ..services import (
     settle_topic,
 )
 from ..services.list_filters import keyword_like
-from ..services.ballot_pdf_service import generate_ballot_zip
+from ..services.ballot_pdf_service import (
+    generate_ballot_zip,
+    generate_tally_report_pdf,
+    tally_report_path,
+)
+from ..services.student_photo_service import sign_photo_path
 from ..services.poll_service import (
     STATUS_CLOSED,
     STATUS_LOCKED,
@@ -99,6 +108,8 @@ from .deps import (
     get_optional_user,
     is_admin,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/polls", tags=["投票"])
 
@@ -1248,6 +1259,12 @@ def get_ballot_result(
         raise HTTPException(status_code=400, detail="投票结束后结果发布后才能查看")
     data = ballot_result(db, poll)
     data["results_visible"] = True
+    # 计票报告生成过没有：前端据此把按钮从「生成」切成「下载」。
+    # 只对管理者有意义，但这里不必加权限分支 —— 游客根本看不到这份结果页
+    data["report_generated_at"] = (
+        poll.tally_report_at.strftime("%Y-%m-%d %H:%M") if poll.tally_report_at else None
+    )
+    data["report_generated_by"] = poll.tally_report_by or None
     return data
 
 
@@ -1289,6 +1306,217 @@ def export_ballots_pdf(
         headers={
             "Content-Disposition": f"attachment; filename*=utf-8''{quote(filename, safe='')}",
             "Content-Length": str(len(content)),
+        },
+    )
+
+
+def _report_signer(db: Session, poll: Poll, student_no: str, label: str) -> tuple[str, Path | None]:
+    """把「监票人/计票人」的学号换成（姓名, 签字图路径）
+
+    三条口径：
+
+    1. **只能是本场有权表决的人**。名单以外的人不签这场报告；顺带也挡住了
+       「拿任意学号套出别人的签字图」这种玩法 —— 名单里的人，发起人本来就在
+       投票名单里看得见。
+    2. **没传过签字就留空**，不报错：报告照出，落款处打印出来手写补签。
+    3. 学号为空返回 ("", None)，即「不签」。
+
+    签字图是敏感件，所以调用方把「谁被印上了签字」写进操作日志。
+    """
+    no = (student_no or "").strip()
+    if not no:
+        return "", None
+    if not is_target(db, poll.id, no):
+        raise HTTPException(status_code=400, detail=f"{label}必须是本场有权表决的同学")
+    student = db.query(Student).filter(Student.student_no == no).first()
+    if not student:
+        raise HTTPException(status_code=400, detail=f"{label}不在学生名单里")
+    path = sign_photo_path(student)
+    if path is not None and not path.exists():
+        # 库里记着有签字但文件没了：当作没签，别让整份报告生不出来
+        path = None
+    return (student.name or no), path
+
+
+@router.post(
+    "/{poll_id}/ballot-report",
+    summary="生成计票报告 PDF（发起人/管理员，投票结束后，每场一次）",
+)
+def create_tally_report(
+    poll_id: int,
+    data: PollTallyReportIn,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """把投票结果排成一份可打印、可签字的「计票报告」
+
+    **只在投票结束后能出**：报告里有「收回 / 有效 / 无效」这些终态数字，
+    进行中生成的话，过一会儿数据就变了，签了字的纸和系统对不上。
+
+    **每场只许生成一次**：生成时手填的应到/实到、选的监票人/计票人签字都写进纸面，
+    允许重生成就能拿同一场投票出两份数字一样的「不同报告」。所以生成后文件固化在
+    data/tally_reports/{poll_id}.pdf，记录写进 polls.tally_report_at/by，之后只走
+    下面的下载接口。
+
+    票数全部由 ballot_result 现算，前端传什么都不认；手填的只有标题、应到会、
+    实到会、监票人/计票人。
+
+    应到会 ≥ 实到会 ≥ 收回票数，两条都校验 —— 报告上的数字必须自洽，
+    否则打印出来是一份自相矛盾的凭证。
+    """
+    poll = _load_manageable(db, poll_id, user, is_admin(user))
+    if poll.mode != "ballot":
+        raise HTTPException(status_code=400, detail="这不是选票模式的投票")
+    if poll_status(poll) != STATUS_CLOSED:
+        raise HTTPException(status_code=400, detail="投票结束后才能生成计票报告")
+    if poll.tally_report_at is not None:
+        raise HTTPException(
+            status_code=400,
+            detail="这场投票的计票报告已经生成过了，每场只能生成一次，请直接下载",
+        )
+
+    result = ballot_result(db, poll)
+    if data.attendees_present > data.attendees_expected:
+        raise HTTPException(status_code=400, detail="实到会人数不能多于应到会人数")
+    if result["total_submissions"] > data.attendees_present:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"已收回选票 {result['total_submissions']} 张，"
+                f"多于实到会 {data.attendees_present} 人，请核对人数"
+            ),
+        )
+
+    supervisor_name, supervisor_sign = _report_signer(db, poll, data.supervisor_no, "监票人")
+    counter_name, counter_sign = _report_signer(db, poll, data.counter_no, "计票人")
+
+    exported_at = datetime.now()
+    token = make_watermark_token(
+        poll.id, user.student_no, timestamp=int(exported_at.timestamp()),
+        source=TOKEN_SOURCE_POLL_BALLOT,
+    )
+    content = generate_tally_report_pdf(
+        poll, result,
+        title=(data.title or "计票报告").strip(),
+        attendees_expected=data.attendees_expected,
+        attendees_present=data.attendees_present,
+        supervisor_name=supervisor_name,
+        supervisor_sign=supervisor_sign,
+        counter_name=counter_name,
+        counter_sign=counter_sign,
+        exported_at=exported_at,
+        watermark_token=token,
+    )
+
+    signs = []
+    if supervisor_name:
+        signs.append(f"监票人 {supervisor_name}{'（印签字）' if supervisor_sign else '（未上传签字）'}")
+    if counter_name:
+        signs.append(f"计票人 {counter_name}{'（印签字）' if counter_sign else '（未上传签字）'}")
+
+    # 「只许一次」靠一条带条件的 UPDATE 抢，不靠上面那个 SELECT：
+    # 两个人同时点，各自都读到 tally_report_at 为空，只有一个人的 UPDATE 命中 1 行，
+    # 另一个人命中 0 行、当场被拒。先查再写的话两边都会通过。
+    updated = (
+        db.query(Poll)
+        .filter(Poll.id == poll.id, Poll.tally_report_at.is_(None))
+        .update(
+            {
+                Poll.tally_report_at: exported_at,
+                # User 上没有姓名（姓名在学生表），走 display_name 取现成的口径
+                Poll.tally_report_by: display_name(db, user) or user.student_no,
+            },
+            synchronize_session=False,
+        )
+    )
+    if not updated:
+        raise HTTPException(
+            status_code=400,
+            detail="这场投票的计票报告已经生成过了，每场只能生成一次，请直接下载",
+        )
+    # 抢到位置才落盘；落盘失败要把刚才那条 UPDATE 回滚，
+    # 否则库里记着「已生成」、文件却是空的那份，下载接口就废了
+    path = tally_report_path(poll.id)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+    except OSError as exc:
+        db.rollback()
+        logger.error("计票报告写入失败 poll=%s: %s", poll.id, exc)
+        raise HTTPException(status_code=500, detail="计票报告写入磁盘失败，请稍后重试")
+    log_operation(
+        db, user,
+        action="生成计票报告",
+        target=poll.title,
+        detail=(
+            f"应到 {data.attendees_expected} 人、实到 {data.attendees_present} 人，"
+            f"收回 {result['total_submissions']} 张、有效 {result['valid_count']} 张、"
+            f"无效 {result['invalid_count']} 张"
+            + ("；" + "，".join(signs) if signs else "")
+        ),
+        ip=get_client_ip(request),
+    )
+    db.commit()
+
+    filename = f"{data.title or '计票报告'}_{poll.title or '投票'}.pdf"
+    return Response(
+        content=content,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f"attachment; filename*=utf-8''{quote(filename, safe='')}",
+            "Content-Length": str(len(content)),
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.get(
+    "/{poll_id}/ballot-report",
+    summary="下载已生成的计票报告 PDF（发起人/管理员）",
+)
+def download_tally_report(
+    poll_id: int,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """下载当年生成的那一份计票报告
+
+    只读文件、不重新排版：重新排版意味着报告内容会跟着库里的数据变，而纸面上
+    那份已经签了字，两边必须对得上。管理权判定与生成一致（发起人/共同管理人/管理员）。
+
+    文件丢了就直说，**不自动重生成** —— 「每场只能生成一次」这条不能被一个
+    文件丢失悄悄绕过去；真需要的话由管理员人工补。
+    """
+    poll = _load_manageable(db, poll_id, user, is_admin(user))
+    if poll.mode != "ballot":
+        raise HTTPException(status_code=400, detail="这不是选票模式的投票")
+    if poll.tally_report_at is None:
+        raise HTTPException(status_code=400, detail="这场投票还没生成计票报告")
+    path = tally_report_path(poll.id)
+    if not path.exists():
+        raise HTTPException(
+            status_code=400, detail="计票报告文件已丢失，请联系管理员处理",
+        )
+    # 带签字的报告每下一次留一笔：这是敏感件，出过几份得说得清
+    log_operation(
+        db, user,
+        action="下载计票报告",
+        target=poll.title,
+        detail=f"生成于 {poll.tally_report_at:%Y-%m-%d %H:%M}",
+        ip=get_client_ip(request),
+    )
+    db.commit()
+
+    filename = f"计票报告_{poll.title or '投票'}.pdf"
+    return Response(
+        content=path.read_bytes(),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f"attachment; filename*=utf-8''{quote(filename, safe='')}",
+            "Content-Length": str(path.stat().st_size),
+            "Cache-Control": "no-store",
         },
     )
 
@@ -1531,6 +1759,9 @@ def remove_poll(
     db.delete(poll)
     log_operation(db, user, action="删除投票", target=title, detail=f"已投 {votes} 人", ip=ip)
     db.commit()
+    # 计票报告的存档文件跟着投票一起删：投票都没了，那份带签字的纸留下来没有意义，
+    # 反而会在 poll_id 被复用（SQLite 取得是 max+1）时对上新投票
+    tally_report_path(poll_id).unlink(missing_ok=True)
     # 投票没了，收件箱里那条「开始投票 / 催票」也就作废了
     settle_topic(db, f"poll:{poll_id}")
     return {"message": "删除成功"}
