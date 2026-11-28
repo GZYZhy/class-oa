@@ -84,7 +84,10 @@ RATING_MIN = 1
 RATING_MAX = 5
 IMAGE_MAX_FILES = 3
 
-# 图片上传的后缀白名单（和签到照片一致）
+# 图片上传的后缀白名单（和签到照片一致）。
+# 刻意不收 heic/heif：iPhone 从相册选图时 iOS 会自己转成 JPEG 交给网页，只有从
+# 文件管理器直接挑的原文件才是 .heic，而那种在浏览器里 canvas 解不开、前端转码要
+# 额外引一个 wasm 库。附件题白名单里留着 heic 是「原样存盘」，不涉及解码。
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
 
 # 附件题复用附件白名单和单文件大小；每题数量单独保存，旧题默认 3 个。
