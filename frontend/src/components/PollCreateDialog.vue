@@ -349,6 +349,7 @@
               >添加候选人</el-button>
             </div>
           </el-form-item>
+          <el-button size="small" @click="ballotPreviewVisible = true">预览选票</el-button>
         </el-form>
       </template>
     </div>
@@ -359,6 +360,14 @@
         {{ isEdit ? '保存修改' : '发起投票' }}
       </el-button>
     </template>
+  </el-dialog>
+
+  <el-dialog v-model="ballotPreviewVisible" title="选票预览" width="820px" append-to-body>
+    <BallotPaper
+      :poll="ballotPreviewPoll"
+      readonly
+      :show-footer="false"
+    />
   </el-dialog>
 </template>
 
@@ -380,6 +389,7 @@ import {
 // 「仅团员」的判据与点名、分类统计共用一份，见 utils/roster.js
 import { isLeagueMember, scopeFromRows } from '@/utils/roster'
 import StudentBatchInput from '@/components/StudentBatchInput.vue'
+import BallotPaper from '@/components/BallotPaper.vue'
 import { useUserStore } from '@/store/user'
 
 // 出卷和编辑都发这个：父组件一律重拉列表，不用分两种情况
@@ -424,6 +434,17 @@ const letters = POLL_LETTERS
 // blankForm / blankQuestion / formFromPoll 都在 utils/poll.js：SSR 下 el-input 不输出
 // value，表单填回来没有只能靠真跑那段映射来验，所以它得是可单独 import 的纯函数
 const form = reactive(blankForm())
+const ballotPreviewVisible = ref(false)
+const ballotPreviewPoll = computed(() => ({
+  title: form.title || '选票',
+  ballot: {
+    ...form.ballot,
+    candidates: form.ballot.candidates.map((candidate, index) => ({
+      id: -(index + 1),
+      name: candidate.name || `候选人${index + 1}`
+    }))
+  }
+}))
 
 /** 勾选里没有我 → 提示一句。发起人默认全选时通常在里面，但改范围时容易把自己漏掉 */
 const iAmOutOfScope = computed(() => {
