@@ -30,6 +30,9 @@ class ExportRequestResponse(BaseModel):
     reviewer_no: Optional[str] = None
     reject_reason: Optional[str] = None
     reviewed_at: Optional[datetime] = None
+    # 批准后 24 小时内可下载；expires_at 由后端算好，前端只负责展示
+    expires_at: Optional[datetime] = None
+    is_expired: bool = False
     error_msg: Optional[str] = None
     created_at: datetime
 

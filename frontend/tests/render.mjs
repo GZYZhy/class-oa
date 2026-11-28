@@ -6723,4 +6723,7 @@ console.log('\n▶ 学生信息导出：管理员自动批准')
   check(reviewSrc.includes('敏感提示') && reviewSrc.includes('exportDetail.sensitive_fields') &&
     reviewSrc.includes('sensitive_notice'),
   '详情会提示申请人通过导出获得的越权字段')
+  check(src.includes('row.is_expired') && src.includes('批准后 24 小时有效') &&
+    reviewSrc.includes('row.is_expired') && reviewSrc.includes('已过期'),
+  '导出批准 24 小时后列表显示已过期并隐藏下载')
 }

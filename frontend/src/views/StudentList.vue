@@ -1329,15 +1329,15 @@
             </el-table-column>
             <el-table-column label="状态" min-width="100">
               <template #default="{ row }">
-                <el-tag :type="statusTagType(row.status)" size="small">
-                  {{ statusLabel(row.status) }}
+                <el-tag :type="row.is_expired ? 'info' : statusTagType(row.status)" size="small">
+                  {{ row.is_expired ? '已过期' : statusLabel(row.status) }}
                 </el-tag>
               </template>
             </el-table-column>
             <el-table-column label="操作" min-width="100">
               <template #default="{ row }">
                 <el-button
-                  v-if="row.status === 'generated' || row.status === 'approved'"
+                  v-if="(row.status === 'generated' || row.status === 'approved') && !row.is_expired"
                   type="primary"
                   size="small"
                   link
@@ -1349,6 +1349,9 @@
                   {{ downloadProgress?.reqId === row.id && downloadPercent
                       ? downloadPercent + '%' : '下载' }}
                 </el-button>
+                <span v-else-if="row.is_expired" style="font-size: 12px; color: var(--el-text-color-secondary);">
+                  批准后 24 小时有效
+                </span>
                 <span v-else-if="row.status === 'rejected'" style="font-size: 12px; color: var(--el-text-color-secondary);">
                   {{ row.reject_reason }}
                 </span>

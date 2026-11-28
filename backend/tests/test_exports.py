@@ -3,6 +3,8 @@
     cd backend && python -m pytest tests/test_exports.py -q
 """
 
+from datetime import datetime, timedelta
+
 import httpx
 import pytest
 
@@ -89,3 +91,23 @@ def test_committee_export_still_waits_for_admin(export_backend):
         assert "无权查看" in detail["sensitive_notice"]
     finally:
         client.close()
+
+
+def test_export_download_expires_24_hours_after_approval(export_backend):
+    b = export_backend
+    r = b.client.post("/api/export-requests", json={
+        "export_type": "excel_list",
+        "scope_type": "all",
+        "fields": ["name"],
+    })
+    data = r.json()
+    old = (datetime.now() - timedelta(hours=25)).strftime("%Y-%m-%d %H:%M:%S")
+    b.run("UPDATE export_requests SET reviewed_at = ? WHERE id = ?", old, data["id"])
+
+    mine = b.client.get("/api/export-requests/mine").json()["items"][0]
+    assert mine["is_expired"] is True
+    assert mine["expires_at"]
+
+    download = b.client.get(f"/api/export-requests/{data['id']}/download")
+    assert download.status_code == 410
+    assert "24 小时" in download.json()["detail"]

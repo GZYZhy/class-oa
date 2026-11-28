@@ -726,8 +726,8 @@
           </el-table-column>
           <el-table-column label="状态" min-width="110" align="center">
             <template #default="{ row }">
-              <el-tag :type="exportStatusTag(row.status)" size="small">
-                {{ exportStatusLabel(row.status) }}
+              <el-tag :type="row.is_expired ? 'info' : exportStatusTag(row.status)" size="small">
+                {{ row.is_expired ? '已过期' : exportStatusLabel(row.status) }}
               </el-tag>
             </template>
           </el-table-column>
@@ -739,7 +739,7 @@
               <el-button size="small" link type="primary" @click="openExportDetail(row)">
                 详情
               </el-button>
-              <template v-if="(row.status === 'generated' || row.status === 'approved') && (userStore.isAdmin || row.student_no === userStore.userInfo?.student_no)">
+              <template v-if="(row.status === 'generated' || row.status === 'approved') && !row.is_expired && (userStore.isAdmin || row.student_no === userStore.userInfo?.student_no)">
                 <el-button
                   size="small"
                   link

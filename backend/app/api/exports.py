@@ -12,7 +12,7 @@ PDF 自动打不可见水印，溯源是谁导出的。
 import json
 import os
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
@@ -80,6 +80,24 @@ ALLOWED_SCOPES = {"all", "filtered", "selected", "id_range"}
 # 工具函数
 # ---------------------------------------------------------------------------
 
+EXPORT_DOWNLOAD_HOURS = 24
+
+
+def _expires_at(req: ExportRequest) -> datetime | None:
+    """批准后 24 小时；老记录没有 reviewed_at 时从创建时间算"""
+    base = req.reviewed_at or req.created_at
+    return base + timedelta(hours=EXPORT_DOWNLOAD_HOURS) if base else None
+
+
+def _is_expired(req: ExportRequest) -> bool:
+    expires = _expires_at(req)
+    return bool(
+        expires
+        and req.status in ("generated", "approved")
+        and datetime.now() > expires
+    )
+
+
 def _to_response(req: ExportRequest) -> ExportRequestResponse:
     """模型转响应 Schema"""
     scope_param = None
@@ -111,6 +129,8 @@ def _to_response(req: ExportRequest) -> ExportRequestResponse:
         reviewer_no=req.reviewer_no or None,
         reject_reason=req.reject_reason or None,
         reviewed_at=req.reviewed_at,
+        expires_at=_expires_at(req),
+        is_expired=_is_expired(req),
         error_msg=req.error_msg or None,
         created_at=req.created_at,
     )
@@ -390,6 +410,11 @@ def download_file(
 
     if req.status not in ("generated", "approved"):
         raise HTTPException(status_code=400, detail=f"文件未生成或已被驳回（当前状态：{req.status}）")
+    if _is_expired(req):
+        raise HTTPException(
+            status_code=410,
+            detail="下载已过期：导出批准后 24 小时内有效，请重新提交申请",
+        )
 
     if not req.file_name:
         raise HTTPException(status_code=400, detail="文件不存在")
