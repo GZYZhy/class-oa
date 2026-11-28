@@ -49,6 +49,12 @@ class Poll(Base):
         comment="是否不记名",
     )
 
+    # questionnaire = 现有问卷；ballot = 选票。历史数据由迁移补成 questionnaire
+    mode = Column(
+        String(20), nullable=False, default="questionnaire",
+        server_default=text("'questionnaire'"), comment="questionnaire / ballot",
+    )
+
     start_at = Column(DateTime, nullable=False, comment="开始时间")
     end_at = Column(DateTime, nullable=False, comment="截止时间")
     closed_at = Column(DateTime, nullable=True, comment="手动结束的时刻，空=没手动结束")
@@ -168,3 +174,66 @@ class PollAnswer(Base):
 
     choices = Column(Text, default="", comment="选中选项的下标（JSON 数组）")
     answered_at = Column(DateTime, default=datetime.now, comment="提交时间")
+
+
+class PollBallotConfig(Base):
+    """选票模式的版式与规则配置，一场投票一条"""
+    __tablename__ = "poll_ballot_configs"
+    __table_args__ = (
+        UniqueConstraint("poll_id", name="uq_poll_ballot_config"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    poll_id = Column(Integer, index=True, nullable=False, comment="所属投票 ID")
+    org_name = Column(String(200), default="", comment="单位 / 组织名称")
+    ballot_title = Column(String(200), default="", comment="选票抬头")
+    subtitle = Column(String(200), default="", comment="排序说明等副标题")
+    instructions = Column(Text, default="", comment="填票说明，支持多行")
+    max_winners = Column(Integer, default=1, comment="应选人数")
+    writein_slots = Column(Integer, default=0, comment="另选他人栏数")
+    columns_per_row = Column(Integer, default=8, comment="每行候选人数量")
+    layout_json = Column(Text, default="{}", comment="预留版式扩展 JSON")
+
+
+class PollBallotCandidate(Base):
+    """选票上的候选人，按 sort 展示"""
+    __tablename__ = "poll_ballot_candidates"
+
+    id = Column(Integer, primary_key=True, index=True)
+    poll_id = Column(Integer, index=True, nullable=False, comment="所属投票 ID")
+    sort = Column(Integer, default=0, comment="展示顺序")
+    name = Column(String(50), nullable=False, comment="候选人姓名")
+
+
+class PollBallotSubmission(Base):
+    """一张已提交的电子选票
+
+    不记名也存学号：只为一人一票和防重复提交；接口层不返回姓名和内容。
+    """
+    __tablename__ = "poll_ballot_submissions"
+    __table_args__ = (
+        UniqueConstraint("poll_id", "student_no", name="uq_poll_ballot_submission"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    poll_id = Column(Integer, index=True, nullable=False, comment="所属投票 ID")
+    student_no = Column(String(20), index=True, comment="学号（匿名只用于防重复）")
+    student_name = Column(String(50), default="", comment="姓名快照")
+    ballot_date = Column(String(50), default="", comment="填票人填写的日期")
+    submitted_at = Column(DateTime, default=datetime.now, comment="提交时间")
+    is_valid = Column(Boolean, default=True, comment="是否有效票")
+    invalid_reason = Column(String(200), default="", comment="无效原因")
+    agree_count = Column(Integer, default=0, comment="同意人数")
+
+
+class PollBallotMark(Base):
+    """一张选票里每个候选人 / 另选他人的符号"""
+    __tablename__ = "poll_ballot_marks"
+
+    id = Column(Integer, primary_key=True, index=True)
+    poll_id = Column(Integer, index=True, nullable=False, comment="所属投票 ID")
+    submission_id = Column(Integer, index=True, nullable=False, comment="所属选票 ID")
+    candidate_id = Column(Integer, nullable=True, index=True, comment="候选人 ID；另选他人为空")
+    candidate_name = Column(String(50), default="", comment="姓名快照")
+    mark = Column(String(20), default="abstain", comment="agree / disagree / abstain")
+    writein_order = Column(Integer, nullable=True, comment="另选他人顺序")

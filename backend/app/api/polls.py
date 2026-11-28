@@ -17,13 +17,25 @@ import json
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, Response
+from urllib.parse import quote
 from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..models import Poll, PollAnswer, PollQuestion, PollTarget, Student, User
+from ..models import (
+    Poll,
+    PollAnswer,
+    PollBallotCandidate,
+    PollBallotConfig,
+    PollBallotMark,
+    PollBallotSubmission,
+    PollQuestion,
+    PollTarget,
+    Student,
+    User,
+)
 from ..schemas import (
     PollBallotsResponse,
     PollCloseResponse,
@@ -36,15 +48,25 @@ from ..schemas import (
     PollShareResponse,
     PollUpdate,
     PollVoteIn,
+    PollBallotSubmitIn,
+    PollBallotResultResponse,
 )
 from ..services import account_name, log_operation, notify, recipients, settle_topic
 from ..services.list_filters import keyword_like
+from ..services.ballot_pdf_service import generate_ballot_zip
 from ..services.poll_service import (
     STATUS_CLOSED,
     STATUS_LOCKED,
     STATUS_OPEN,
     STATUS_PENDING,
+    ballot_candidates,
+    ballot_config,
+    ballot_marks_of,
+    ballot_response,
+    ballot_result,
     ballot_rows,
+    ballot_submission_response,
+    my_ballot,
     can_manage,
     detail,
     filter_visible,
@@ -55,6 +77,7 @@ from ..services.poll_service import (
     poll_share_token,
     poll_status,
     question_options,
+    results_visible,
     scope_label,
     voted_count,
 )
@@ -377,6 +400,8 @@ def share_poll_info(
     in_scope = in_target or can_manage_this
 
     questions = []
+    ballot = None
+    my_ballot_data = None
     has_voted_this = False
     results = False
     can_vote_this = False
@@ -384,6 +409,8 @@ def share_poll_info(
     if in_scope:
         data = detail(db, poll, student_no, admin)
         questions = data["questions"]
+        ballot = data.get("ballot")
+        my_ballot_data = data.get("my_ballot")
         has_voted_this = data["has_voted"]
         results = data["results_visible"]
         can_vote_this = data["can_vote"]
@@ -397,6 +424,12 @@ def share_poll_info(
         title=poll.title or "",
         description=poll.description or "",
         anonymous=bool(poll.anonymous),
+        mode=poll.mode or "questionnaire",
+        candidate_count=(
+            db.query(PollBallotCandidate)
+            .filter(PollBallotCandidate.poll_id == poll.id)
+            .count()
+        ),
         status=poll_status(poll),
         start_at=poll.start_at,
         end_at=poll.end_at,
@@ -413,6 +446,8 @@ def share_poll_info(
         can_manage=can_manage_this,
         can_vote=can_vote_this,
         questions=questions,
+        ballot=ballot,
+        my_ballot=my_ballot_data,
     )
 
 
@@ -439,6 +474,34 @@ def share_poll(token: str, request: Request, db: Session = Depends(get_db)):
     )
 
 
+def _check_ballot(ballot) -> dict:
+    """选票配置校验：一场选票只对应一个职位，候选人姓名不可重复"""
+    if ballot is None:
+        raise HTTPException(status_code=400, detail="选票模式需要填写选票配置")
+    candidates = [
+        (candidate.name or "").strip()
+        for candidate in ballot.candidates
+    ]
+    if not candidates:
+        raise HTTPException(status_code=400, detail="选票至少要有 1 名候选人")
+    if any(not name for name in candidates):
+        raise HTTPException(status_code=400, detail="候选人姓名不能为空")
+    if len(set(candidates)) != len(candidates):
+        raise HTTPException(status_code=400, detail="候选人姓名不能重复")
+    if ballot.max_winners > len(candidates):
+        raise HTTPException(status_code=400, detail="应选人数不能大于候选人数")
+    return {
+        "org_name": (ballot.org_name or "").strip(),
+        "ballot_title": (ballot.ballot_title or "").strip(),
+        "subtitle": (ballot.subtitle or "").strip(),
+        "instructions": (ballot.instructions or "").strip(),
+        "max_winners": ballot.max_winners,
+        "writein_slots": ballot.writein_slots,
+        "columns_per_row": ballot.columns_per_row,
+        "candidates": candidates,
+    }
+
+
 @router.post("", response_model=PollDetailResponse, summary="发起投票（班委及以上）")
 def create_poll(
     data: PollCreate,
@@ -455,7 +518,19 @@ def create_poll(
     真正的发送在 services/start_notify_service.py，开始时间改了提醒自然跟着走。
     """
     _check_time(data.start_at, data.end_at)
-    questions = _check_questions(data.questions)
+    mode = (data.mode or "questionnaire").strip()
+    if mode not in ("questionnaire", "ballot"):
+        raise HTTPException(status_code=400, detail="不支持的投票模式")
+    if mode == "ballot":
+        if data.questions:
+            raise HTTPException(status_code=400, detail="选票模式不需要问卷题目")
+        ballot = _check_ballot(data.ballot)
+        questions = []
+    else:
+        if not data.questions:
+            raise HTTPException(status_code=400, detail="问卷模式至少要有 1 道题")
+        ballot = None
+        questions = _check_questions(data.questions)
 
     # 参与范围：勾的学号得真存在且在正常在校状态（与点名同口径）。
     # 有人对不上就当场拒，而不是悄悄少几个人 —— 少掉的可能是发起人特意勾的
@@ -475,6 +550,7 @@ def create_poll(
         title=data.title.strip(),
         description=(data.description or "").strip(),
         anonymous=bool(data.anonymous),
+        mode=mode,
         start_at=data.start_at,
         end_at=data.end_at,
         creator_no=user.student_no,
@@ -484,21 +560,39 @@ def create_poll(
     )
     db.add(poll)
     db.flush()  # 先 flush 拿到自增 id，题目和名单都要用
-    db.add_all(
-        [
-            PollQuestion(
-                poll_id=poll.id,
-                sort=index,
-                title=question["title"],
-                qtype=question["qtype"],
-                required=question["required"],
-                multiple=question["multiple"],
-                max_choices=question["max_choices"],
-                options=json.dumps(question["options"], ensure_ascii=False),
+    if mode == "ballot":
+        db.add(PollBallotConfig(
+            poll_id=poll.id,
+            org_name=ballot["org_name"],
+            ballot_title=ballot["ballot_title"],
+            subtitle=ballot["subtitle"],
+            instructions=ballot["instructions"],
+            max_winners=ballot["max_winners"],
+            writein_slots=ballot["writein_slots"],
+            columns_per_row=ballot["columns_per_row"],
+        ))
+        db.add_all([
+            PollBallotCandidate(
+                poll_id=poll.id, sort=index, name=name
             )
-            for index, question in enumerate(questions)
-        ]
-    )
+            for index, name in enumerate(ballot["candidates"])
+        ])
+    else:
+        db.add_all(
+            [
+                PollQuestion(
+                    poll_id=poll.id,
+                    sort=index,
+                    title=question["title"],
+                    qtype=question["qtype"],
+                    required=question["required"],
+                    multiple=question["multiple"],
+                    max_choices=question["max_choices"],
+                    options=json.dumps(question["options"], ensure_ascii=False),
+                )
+                for index, question in enumerate(questions)
+            ]
+        )
     db.add_all(
         [
             PollTarget(poll_id=poll.id, student_no=s.student_no, student_name=s.name)
@@ -512,8 +606,13 @@ def create_poll(
         user,
         action="发起投票",
         target=poll.title,
-        detail=f"范围 {len(students)} 人，{len(questions)} 题，"
-        f"{'不记名' if poll.anonymous else '记名'}",
+        detail=(
+            f"选票，候选人 {len(ballot['candidates'])} 人，应选 {ballot['max_winners']} 人，"
+            f"范围 {len(students)} 人，{'不记名' if poll.anonymous else '记名'}"
+            if mode == "ballot"
+            else f"范围 {len(students)} 人，{len(questions)} 题，"
+                 f"{'不记名' if poll.anonymous else '记名'}"
+        ),
         ip=ip,
     )
     db.commit()
@@ -593,6 +692,44 @@ def update_poll(
         if data.notify_on_start != bool(poll.notify_on_start):
             poll.notify_on_start = data.notify_on_start
             changed.append("开始提醒")
+
+    if data.questions is not None and poll.mode == "ballot":
+        raise HTTPException(status_code=400, detail="选票模式不需要问卷题目")
+
+    if data.ballot is not None:
+        if poll.mode != "ballot":
+            raise HTTPException(status_code=400, detail="问卷投票不能改成选票")
+        if status != STATUS_PENDING:
+            raise HTTPException(status_code=400, detail="选票已经开始，配置改不了了")
+        ballot = _check_ballot(data.ballot)
+        config = ballot_config(db, poll.id)
+        if config:
+            config.org_name = ballot["org_name"]
+            config.ballot_title = ballot["ballot_title"]
+            config.subtitle = ballot["subtitle"]
+            config.instructions = ballot["instructions"]
+            config.max_winners = ballot["max_winners"]
+            config.writein_slots = ballot["writein_slots"]
+            config.columns_per_row = ballot["columns_per_row"]
+        else:
+            db.add(PollBallotConfig(
+                poll_id=poll.id,
+                org_name=ballot["org_name"],
+                ballot_title=ballot["ballot_title"],
+                subtitle=ballot["subtitle"],
+                instructions=ballot["instructions"],
+                max_winners=ballot["max_winners"],
+                writein_slots=ballot["writein_slots"],
+                columns_per_row=ballot["columns_per_row"],
+            ))
+        db.query(PollBallotCandidate).filter(
+            PollBallotCandidate.poll_id == poll.id
+        ).delete(synchronize_session=False)
+        db.add_all([
+            PollBallotCandidate(poll_id=poll.id, sort=index, name=name)
+            for index, name in enumerate(ballot["candidates"])
+        ])
+        changed.append(f"{len(ballot['candidates'])} 名候选人")
 
     if data.questions is not None:
         if status != STATUS_PENDING:
@@ -808,6 +945,188 @@ def vote(
     # 投票本身**不写操作日志**：一次投票一人一条，几十条会把日志淹掉。
     # 「谁投了什么」由 ballots 接口负责（记名时），那里才是该看的地方
     return detail(db, poll, user.student_no, admin)
+
+
+@router.post(
+    "/{poll_id}/ballot",
+    response_model=PollDetailResponse,
+    summary="提交电子选票（选票模式）",
+)
+def submit_ballot(
+    poll_id: int,
+    data: PollBallotSubmitIn,
+    background: BackgroundTasks,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """一人一张，提交后不能改；超过应选人数仍保存，但标记为无效票"""
+    admin = is_admin(user)
+    poll = _load_visible(db, poll_id, user, admin)
+    if poll.mode != "ballot":
+        raise HTTPException(status_code=400, detail="这不是选票模式的投票")
+    status = poll_status(poll)
+    if status == STATUS_LOCKED:
+        raise HTTPException(status_code=400, detail="投票已暂停，等发起人解锁后才能继续投")
+    if status != STATUS_OPEN:
+        raise HTTPException(status_code=400, detail="投票还没开始或已经结束")
+    if not is_target(db, poll_id, user.student_no):
+        raise HTTPException(status_code=400, detail="你不在本次投票的表决范围内")
+    if has_voted(db, poll_id, user.student_no):
+        raise HTTPException(status_code=400, detail="你已经投过票了，不能重复投票")
+
+    config = ballot_config(db, poll_id)
+    candidates = ballot_candidates(db, poll_id)
+    if not config or not candidates:
+        raise HTTPException(status_code=400, detail="这场选票还没有配置候选人")
+    by_id = {candidate.id: candidate for candidate in candidates}
+
+    candidate_marks: dict[int, str] = {}
+    writeins: dict[int, tuple[str, str]] = {}
+    for row in data.marks:
+        mark = (row.mark or "").strip()
+        if mark not in ("agree", "disagree", "abstain"):
+            raise HTTPException(status_code=400, detail="选票符号不合法")
+        if row.candidate_id is not None:
+            candidate = by_id.get(row.candidate_id)
+            if not candidate:
+                raise HTTPException(status_code=400, detail="选票里包含未知候选人")
+            if candidate.id in candidate_marks:
+                raise HTTPException(status_code=400, detail="同一候选人不能重复填写符号")
+            candidate_marks[candidate.id] = mark
+        else:
+            name = (row.candidate_name or "").strip()
+            if not name:
+                raise HTTPException(status_code=400, detail="另选他人姓名不能为空")
+            order = row.writein_order
+            if order is None or not 1 <= order <= (config.writein_slots or 0):
+                raise HTTPException(status_code=400, detail="另选他人栏位不合法")
+            if order in writeins:
+                raise HTTPException(status_code=400, detail="另选他人栏位不能重复")
+            writeins[order] = (name, mark)
+
+    # 没填的候选人按弃权处理，保证每张票的版式完整
+    for candidate in candidates:
+        candidate_marks.setdefault(candidate.id, "abstain")
+    agree_count = sum(1 for mark in candidate_marks.values() if mark == "agree")
+    agree_count += sum(1 for _name, mark in writeins.values() if mark == "agree")
+    is_valid = agree_count <= (config.max_winners or 1)
+    invalid_reason = "" if is_valid else "同意人数超过应选人数"
+
+    submission = PollBallotSubmission(
+        poll_id=poll_id,
+        student_no=user.student_no,
+        student_name=account_name(db, user),
+        ballot_date=(data.ballot_date or "").strip()[:50],
+        submitted_at=datetime.now(),
+        is_valid=is_valid,
+        invalid_reason=invalid_reason,
+        agree_count=agree_count,
+    )
+    db.add(submission)
+    try:
+        db.flush()
+        db.add_all([
+            PollBallotMark(
+                poll_id=poll_id,
+                submission_id=submission.id,
+                candidate_id=candidate_id,
+                candidate_name=by_id[candidate_id].name,
+                mark=mark,
+            )
+            for candidate_id, mark in candidate_marks.items()
+        ])
+        db.add_all([
+            PollBallotMark(
+                poll_id=poll_id,
+                submission_id=submission.id,
+                candidate_id=None,
+                candidate_name=name,
+                mark=mark,
+                writein_order=order,
+            )
+            for order, (name, mark) in writeins.items()
+        ])
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="你已经投过票了，不能重复投票")
+
+    settle_topic(db, f"poll:{poll.id}", student_no=user.student_no)
+    if poll.full_notified_at is None:
+        target_count = (
+            db.query(PollTarget).filter(PollTarget.poll_id == poll.id).count()
+        )
+        if target_count and voted_count(db, poll.id) >= target_count:
+            poll.full_notified_at = datetime.now()
+            notify(
+                db,
+                background,
+                recipients(db, only_no=poll.creator_no),
+                f"投票已满：{poll.title}",
+                f"{target_count} 位表决人已全部投票；投票不会自动结束，可以继续查看或手动结束。",
+                level="active",
+                page=share_path("vote", poll_share_token(poll.id)),
+                topic=f"poll:{poll.id}",
+            )
+            db.commit()
+
+    db.refresh(poll)
+    return detail(db, poll, user.student_no, admin)
+
+
+@router.get(
+    "/{poll_id}/ballot-result",
+    response_model=PollBallotResultResponse,
+    summary="选票统计（结果可见时）",
+)
+def get_ballot_result(
+    poll_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    poll = _load_visible(db, poll_id, user, is_admin(user))
+    if poll.mode != "ballot":
+        raise HTTPException(status_code=400, detail="这不是选票模式的投票")
+    if not results_visible(poll, user.student_no, is_admin(user)):
+        raise HTTPException(status_code=400, detail="投票结束后结果发布后才能查看")
+    data = ballot_result(db, poll)
+    data["results_visible"] = True
+    return data
+
+
+@router.get(
+    "/{poll_id}/ballots/pdf",
+    summary="导出全部选票 PDF（发起人/管理员）",
+)
+def export_ballots_pdf(
+    poll_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    poll = _load_manageable(db, poll_id, user, is_admin(user))
+    if poll.mode != "ballot":
+        raise HTTPException(status_code=400, detail="这不是选票模式的投票")
+    config = ballot_config(db, poll.id)
+    candidates = ballot_candidates(db, poll.id)
+    submissions = (
+        db.query(PollBallotSubmission)
+        .filter(PollBallotSubmission.poll_id == poll.id)
+        .all()
+    )
+    if not config or not submissions:
+        raise HTTPException(status_code=400, detail="还没有可导出的选票")
+    content = generate_ballot_zip(
+        poll, config, candidates, submissions, bool(poll.anonymous)
+    )
+    filename = f"{poll.title or '选票'}_选票.zip"
+    return Response(
+        content=content,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f"attachment; filename*=utf-8''{quote(filename, safe='')}",
+            "Content-Length": str(len(content)),
+        },
+    )
 
 
 @router.get(
@@ -1040,7 +1359,10 @@ def remove_poll(
     # 先删明细再删本体，**SQLite 默认不开外键约束**，全靠这个顺序保证不留孤儿行
     # （同 api/attendance.py 删除那段的注释）。按 poll_id 一把删干净，这正是
     # poll_answers 单独存一份 poll_id 的价值 —— 否则只能靠 question_id IN (...) 绕
-    for model in (PollAnswer, PollQuestion, PollTarget):
+    for model in (
+        PollAnswer, PollQuestion, PollTarget,
+        PollBallotMark, PollBallotSubmission, PollBallotCandidate, PollBallotConfig,
+    ):
         db.query(model).filter(model.poll_id == poll.id).delete(synchronize_session=False)
     db.delete(poll)
     log_operation(db, user, action="删除投票", target=title, detail=f"已投 {votes} 人", ip=ip)

@@ -24,6 +24,24 @@ class PollQuestionIn(BaseModel):
     options: list[str] = Field(default_factory=list, max_length=20, description="选项文案")
 
 
+class PollBallotCandidateIn(BaseModel):
+    name: str = Field(..., max_length=50, description="候选人姓名")
+
+
+class PollBallotIn(BaseModel):
+    """选票模式的版式与规则；一场投票只对应一个职位/一场选举"""
+    org_name: str = Field("", max_length=200, description="单位 / 组织名称")
+    ballot_title: str = Field("", max_length=200, description="选票抬头")
+    subtitle: str = Field("", max_length=200, description="排序说明等副标题")
+    instructions: str = Field("", max_length=5000, description="填票说明")
+    max_winners: int = Field(1, ge=1, description="应选人数")
+    writein_slots: int = Field(0, ge=0, le=20, description="另选他人栏数")
+    columns_per_row: int = Field(8, ge=1, le=20, description="每行候选人数量")
+    candidates: list[PollBallotCandidateIn] = Field(
+        default_factory=list, max_length=100, description="候选人，按展示顺序"
+    )
+
+
 class PollCreate(BaseModel):
     """发起一次投票
 
@@ -35,6 +53,7 @@ class PollCreate(BaseModel):
     title: str = Field(..., max_length=200, description="标题")
     description: str = Field("", max_length=2000, description="描述（支持 Markdown）")
     anonymous: bool = Field(False, description="不记名投票：接口层不再返回谁投了什么")
+    mode: str = Field("questionnaire", description="questionnaire / ballot")
     start_at: datetime = Field(..., description="开始时间")
     end_at: datetime = Field(..., description="截止时间")
     notify_on_start: bool = Field(
@@ -42,7 +61,10 @@ class PollCreate(BaseModel):
         description="到开始时间是否提醒范围内的人；创建时立即发的是旧行为，已取消",
     )
     targets: list[str] = Field(..., min_length=1, description="有权表决的学号（接口会核对是否真存在）")
-    questions: list[PollQuestionIn] = Field(..., min_length=1, max_length=30, description="一张卷子上的题")
+    questions: list[PollQuestionIn] = Field(
+        default_factory=list, max_length=30, description="问卷模式的一道道题"
+    )
+    ballot: PollBallotIn | None = Field(None, description="选票模式的配置")
 
 
 class PollUpdate(BaseModel):
@@ -76,8 +98,11 @@ class PollUpdate(BaseModel):
         description="开始时间是否提醒，不传=不改。只有还没开始、还没发过提醒时能改",
     )
     questions: list[PollQuestionIn] | None = Field(
-        None, min_length=1, max_length=30,
+        None, max_length=30,
         description="传了就把题目整卷换掉，只对还没开始的投票有效",
+    )
+    ballot: PollBallotIn | None = Field(
+        None, description="选票模式配置；不传=不改，只有还没开始的选票能改"
     )
 
 
@@ -126,6 +151,82 @@ class PollQuestionResponse(BaseModel):
     confirmed_count: int | None = Field(None, description="确认题：已确认人数，结果不可见时为 None")
 
 
+class PollBallotMarkIn(BaseModel):
+    candidate_id: int | None = Field(None, description="候选人 ID；另选他人为空")
+    candidate_name: str = Field("", max_length=50, description="另选他人姓名")
+    mark: str = Field(..., description="agree / disagree / abstain")
+    writein_order: int | None = Field(None, ge=1, description="另选他人顺序")
+
+
+class PollBallotSubmitIn(BaseModel):
+    """电子选票整张提交；ballot_date 由填票人填写"""
+    ballot_date: str = Field("", max_length=50, description="填票日期")
+    marks: list[PollBallotMarkIn] = Field(default_factory=list, max_length=200)
+
+
+class PollBallotCandidateResponse(BaseModel):
+    id: int
+    sort: int = 0
+    name: str
+
+
+class PollBallotConfigResponse(BaseModel):
+    org_name: str = ""
+    ballot_title: str = ""
+    subtitle: str = ""
+    instructions: str = ""
+    max_winners: int = 1
+    writein_slots: int = 0
+    columns_per_row: int = 8
+
+
+class PollBallotResponse(PollBallotConfigResponse):
+    candidates: list[PollBallotCandidateResponse] = Field(default_factory=list)
+
+
+class PollBallotMarkResponse(BaseModel):
+    candidate_id: int | None = None
+    candidate_name: str = ""
+    mark: str = "abstain"
+    writein_order: int | None = None
+
+
+class PollBallotSubmissionResponse(BaseModel):
+    id: int
+    student_no: str = ""
+    student_name: str = ""
+    ballot_date: str = ""
+    submitted_at: datetime | None = None
+    is_valid: bool = True
+    invalid_reason: str = ""
+    agree_count: int = 0
+    marks: list[PollBallotMarkResponse] = Field(default_factory=list)
+
+
+class PollBallotCandidateResult(BaseModel):
+    candidate_id: int
+    name: str
+    agree: int = 0
+    disagree: int = 0
+    abstain: int = 0
+    percent: int = 0
+
+
+class PollBallotWriteinResult(BaseModel):
+    name: str
+    count: int = 0
+
+
+class PollBallotResultResponse(BaseModel):
+    total_submissions: int = 0
+    valid_count: int = 0
+    invalid_count: int = 0
+    candidates: list[PollBallotCandidateResult] = Field(default_factory=list)
+    writeins: list[PollBallotWriteinResult] = Field(default_factory=list)
+    results_visible: bool = False
+    results_pending: bool = False
+
+
 class PollListItem(BaseModel):
     """列表里的一场投票
 
@@ -142,6 +243,8 @@ class PollListItem(BaseModel):
     title: str
     description: str = ""
     anonymous: bool = Field(False, description="不记名：界面上要标出来，记名反而不标")
+    mode: str = Field("questionnaire", description="questionnaire / ballot")
+    candidate_count: int = 0
     status: str = Field(
         ...,
         description="pending 未开始 / open 进行中 / locked 已暂停（临时停收票，解锁后还能投）"
@@ -183,6 +286,8 @@ class PollDetailResponse(PollListItem):
     继承列表项而不是重写一遍：前端只维护一套读法。
     """
     questions: list[PollQuestionResponse] = Field(default_factory=list)
+    ballot: PollBallotResponse | None = None
+    my_ballot: PollBallotSubmissionResponse | None = None
 
 
 class PollShareResponse(BaseModel):
@@ -200,6 +305,8 @@ class PollShareResponse(BaseModel):
     title: str
     description: str = ""
     anonymous: bool = False
+    mode: str = "questionnaire"
+    candidate_count: int = 0
     status: str
     start_at: datetime
     end_at: datetime
@@ -216,6 +323,8 @@ class PollShareResponse(BaseModel):
     can_manage: bool = False
     can_vote: bool = False
     questions: list[PollQuestionResponse] = Field(default_factory=list)
+    ballot: PollBallotResponse | None = None
+    my_ballot: PollBallotSubmissionResponse | None = None
 
 
 class PollListResponse(BaseModel):
@@ -239,6 +348,9 @@ class PollBallotRow(BaseModel):
             "记名投票才有：{题目 ID: 选中的下标}（JSON 的键是字符串，前端用 String(q.id) 取）。"
             "不记名恒为 None；记名但此人没投是空对象"
         ),
+    )
+    ballot: PollBallotSubmissionResponse | None = Field(
+        None, description="选票模式记名时才返回这张选票；不记名恒为 None"
     )
 
 

@@ -17,7 +17,18 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from ..config import resolve_session_secret
-from ..models import Poll, PollAnswer, PollQuestion, PollTarget, Student, User
+from ..models import (
+    Poll,
+    PollAnswer,
+    PollBallotCandidate,
+    PollBallotConfig,
+    PollBallotMark,
+    PollBallotSubmission,
+    PollQuestion,
+    PollTarget,
+    Student,
+    User,
+)
 from .scope_service import target_scope_label, target_scope_labels
 
 # 四种状态。前端在 views/Vote.vue 和 utils/poll.js 里按这几个值分支，改的时候一起改
@@ -100,9 +111,19 @@ def is_target(db: Session, poll_id: int, student_no: str) -> bool:
 
 def has_voted(db: Session, poll_id: int, student_no: str) -> bool:
     """我投没投。一人一卷投一次、不许改票，所以「有没有我的行」就是答案"""
-    return (
+    if (
         db.query(PollAnswer.id)
         .filter(PollAnswer.poll_id == poll_id, PollAnswer.student_no == student_no)
+        .first()
+        is not None
+    ):
+        return True
+    return (
+        db.query(PollBallotSubmission.id)
+        .filter(
+            PollBallotSubmission.poll_id == poll_id,
+            PollBallotSubmission.student_no == student_no,
+        )
         .first()
         is not None
     )
@@ -227,7 +248,7 @@ def _counts_of(db: Session, poll_ids: list[int]) -> dict:
     两份数据迟早走散（同 models/attendance.py 对「不存计数」的说明）。
     """
     if not poll_ids:
-        return {"questions": {}, "targets": {}, "voted": {}}
+        return {"questions": {}, "targets": {}, "voted": {}, "candidates": {}, "ballot_voted": {}}
     return {
         "questions": dict(
             db.query(PollQuestion.poll_id, func.count(PollQuestion.id))
@@ -248,12 +269,28 @@ def _counts_of(db: Session, poll_ids: list[int]) -> dict:
             .group_by(PollAnswer.poll_id)
             .all()
         ),
+        "candidates": dict(
+            db.query(PollBallotCandidate.poll_id, func.count(PollBallotCandidate.id))
+            .filter(PollBallotCandidate.poll_id.in_(poll_ids))
+            .group_by(PollBallotCandidate.poll_id)
+            .all()
+        ),
+        "ballot_voted": dict(
+            db.query(
+                PollBallotSubmission.poll_id,
+                func.count(func.distinct(PollBallotSubmission.student_no)),
+            )
+            .filter(PollBallotSubmission.poll_id.in_(poll_ids))
+            .group_by(PollBallotSubmission.poll_id)
+            .all()
+        ),
     }
 
 
 def voted_count(db: Session, poll_id: int) -> int:
     """一场投票的已投人数（结束/删除/催票三处都要报这个数）"""
-    return _counts_of(db, [poll_id])["voted"].get(poll_id, 0)
+    counts = _counts_of(db, [poll_id])
+    return counts["voted"].get(poll_id, 0) + counts["ballot_voted"].get(poll_id, 0)
 
 
 def tally(db: Session, questions: list[PollQuestion], poll_id: int) -> dict[int, list[int]]:
@@ -309,6 +346,142 @@ def _my_poll_ids(db: Session, model, poll_ids: list[int], student_no: str) -> se
     }
 
 
+def ballot_candidates(db: Session, poll_id: int) -> list[PollBallotCandidate]:
+    return (
+        db.query(PollBallotCandidate)
+        .filter(PollBallotCandidate.poll_id == poll_id)
+        .order_by(PollBallotCandidate.sort.asc(), PollBallotCandidate.id.asc())
+        .all()
+    )
+
+
+def ballot_config(db: Session, poll_id: int) -> PollBallotConfig | None:
+    return (
+        db.query(PollBallotConfig)
+        .filter(PollBallotConfig.poll_id == poll_id)
+        .first()
+    )
+
+
+def ballot_response(db: Session, poll_id: int) -> dict | None:
+    """选票配置 + 候选人；问卷投票返回 None"""
+    config = ballot_config(db, poll_id)
+    if not config:
+        return None
+    candidates = ballot_candidates(db, poll_id)
+    return {
+        "org_name": config.org_name or "",
+        "ballot_title": config.ballot_title or "",
+        "subtitle": config.subtitle or "",
+        "instructions": config.instructions or "",
+        "max_winners": config.max_winners or 1,
+        "writein_slots": config.writein_slots or 0,
+        "columns_per_row": config.columns_per_row or 8,
+        "candidates": [
+            {"id": c.id, "sort": c.sort or 0, "name": c.name or ""}
+            for c in candidates
+        ],
+    }
+
+
+def ballot_marks_of(db: Session, submission_id: int) -> list[dict]:
+    rows = (
+        db.query(PollBallotMark)
+        .filter(PollBallotMark.submission_id == submission_id)
+        .order_by(PollBallotMark.writein_order.asc(), PollBallotMark.id.asc())
+        .all()
+    )
+    return [
+        {
+            "candidate_id": row.candidate_id,
+            "candidate_name": row.candidate_name or "",
+            "mark": row.mark or "abstain",
+            "writein_order": row.writein_order,
+        }
+        for row in rows
+    ]
+
+
+def ballot_submission_response(db: Session, submission: PollBallotSubmission) -> dict:
+    return {
+        "id": submission.id,
+        "student_no": submission.student_no or "",
+        "student_name": submission.student_name or "",
+        "ballot_date": submission.ballot_date or "",
+        "submitted_at": submission.submitted_at,
+        "is_valid": bool(submission.is_valid),
+        "invalid_reason": submission.invalid_reason or "",
+        "agree_count": submission.agree_count or 0,
+        "marks": ballot_marks_of(db, submission.id),
+    }
+
+
+def my_ballot(db: Session, poll: Poll, student_no: str) -> dict | None:
+    """记名投票才返回本人选票；不记名提交后不再提供查看"""
+    if poll.mode != "ballot" or poll.anonymous or not student_no:
+        return None
+    submission = (
+        db.query(PollBallotSubmission)
+        .filter(
+            PollBallotSubmission.poll_id == poll.id,
+            PollBallotSubmission.student_no == student_no,
+        )
+        .first()
+    )
+    return ballot_submission_response(db, submission) if submission else None
+
+
+def ballot_result(db: Session, poll: Poll) -> dict:
+    """选票汇总：候选人同意/不同意/弃权 + 另选他人"""
+    candidates = ballot_candidates(db, poll.id)
+    submissions = (
+        db.query(PollBallotSubmission)
+        .filter(PollBallotSubmission.poll_id == poll.id)
+        .all()
+    )
+    valid = [s for s in submissions if s.is_valid]
+    candidate_counts = {
+        c.id: {"agree": 0, "disagree": 0, "abstain": 0}
+        for c in candidates
+    }
+    writeins: dict[str, int] = {}
+    for submission in submissions:
+        for mark in ballot_marks_of(db, submission.id):
+            cid = mark["candidate_id"]
+            if cid in candidate_counts:
+                key = mark["mark"]
+                if key in candidate_counts[cid]:
+                    candidate_counts[cid][key] += 1
+            elif mark["mark"] == "agree" and mark["candidate_name"].strip():
+                name = mark["candidate_name"].strip()
+                writeins[name] = writeins.get(name, 0) + 1
+
+    return {
+        "total_submissions": len(submissions),
+        "valid_count": len(valid),
+        "invalid_count": len(submissions) - len(valid),
+        "candidates": [
+            {
+                "candidate_id": c.id,
+                "name": c.name or "",
+                **candidate_counts[c.id],
+                "percent": (
+                    round(candidate_counts[c.id]["agree"] * 100 / len(valid))
+                    if valid else 0
+                ),
+            }
+            for c in candidates
+        ],
+        "writeins": [
+            {"name": name, "count": count}
+            for name, count in sorted(writeins.items(), key=lambda row: (-row[1], row[0]))
+        ],
+        "results_pending": (
+            poll_status(poll) == STATUS_CLOSED and poll.results_published_at is None
+        ),
+    }
+
+
 def list_items(db: Session, polls: list[Poll], student_no: str, admin: bool) -> list[dict]:
     """把一批投票组装成响应字段
 
@@ -318,6 +491,7 @@ def list_items(db: Session, polls: list[Poll], student_no: str, admin: bool) -> 
     counts = _counts_of(db, poll_ids)
     my_targets = _my_poll_ids(db, PollTarget, poll_ids, student_no)
     my_votes = _my_poll_ids(db, PollAnswer, poll_ids, student_no)
+    my_votes |= _my_poll_ids(db, PollBallotSubmission, poll_ids, student_no)
     # 复用旧卷要显示「上一场是什么范围」，一次把这一页的名单都查出来算标签
     target_sets: dict[int, set[str]] = {}
     for poll_id, target_no in (
@@ -335,6 +509,11 @@ def list_items(db: Session, polls: list[Poll], student_no: str, admin: bool) -> 
         status = poll_status(poll)
         in_target = poll.id in my_targets
         voted = poll.id in my_votes
+        voted_total = (
+            counts["ballot_voted"].get(poll.id, 0)
+            if poll.mode == "ballot"
+            else counts["voted"].get(poll.id, 0)
+        )
         items.append(
             {
                 "id": poll.id,
@@ -343,6 +522,8 @@ def list_items(db: Session, polls: list[Poll], student_no: str, admin: bool) -> 
                 "title": poll.title,
                 "description": poll.description or "",
                 "anonymous": bool(poll.anonymous),
+                "mode": poll.mode or "questionnaire",
+                "candidate_count": counts["candidates"].get(poll.id, 0),
                 "status": status,
                 "start_at": poll.start_at,
                 "end_at": poll.end_at,
@@ -361,7 +542,7 @@ def list_items(db: Session, polls: list[Poll], student_no: str, admin: bool) -> 
                 "question_count": counts["questions"].get(poll.id, 0),
                 "scope_label": scope_labels.get(poll.id, ""),
                 "target_count": counts["targets"].get(poll.id, 0) if visible else 0,
-                "voted_count": counts["voted"].get(poll.id, 0) if visible else 0,
+                "voted_count": voted_total if visible else 0,
                 "is_target": in_target,
                 "has_voted": voted,
                 "results_visible": visible,
@@ -396,6 +577,14 @@ def detail(db: Session, poll: Poll, student_no: str, admin: bool) -> dict:
             if read_choices(answer) == [0]:
                 confirmed[answer.question_id] = confirmed.get(answer.question_id, 0) + 1
 
+    if (poll.mode or "questionnaire") == "ballot":
+        data["ballot"] = ballot_response(db, poll.id)
+        data["my_ballot"] = my_ballot(db, poll, student_no)
+        data["questions"] = []
+        return data
+
+    data["ballot"] = None
+    data["my_ballot"] = None
     data["questions"] = [
         {
             "id": question.id,
@@ -457,6 +646,40 @@ def ballot_rows(db: Session, poll: Poll) -> dict:
         .all()
     )
 
+    if poll.mode == "ballot":
+        submissions = {
+            row.student_no: row
+            for row in db.query(PollBallotSubmission)
+            .filter(PollBallotSubmission.poll_id == poll.id)
+            .all()
+        }
+        rows = []
+        for target in targets:
+            submission = submissions.get(target.student_no)
+            rows.append(
+                {
+                    "student_no": target.student_no,
+                    "name": live_names.get(target.student_no)
+                    or target.student_name
+                    or target.student_no,
+                    "voted": submission is not None,
+                    "voted_at": submission.submitted_at if submission else None,
+                    "frozen": bool(frozen.get(target.student_no)),
+                    # 不记名时连 ballot 都不返回
+                    "choices": None,
+                    "ballot": (
+                        ballot_submission_response(db, submission)
+                        if submission and not poll.anonymous else None
+                    ),
+                }
+            )
+        rows.sort(key=lambda row: (row["voted"], row["student_no"]))
+        return {
+            "total": len(rows),
+            "voted_count": sum(1 for row in rows if row["voted"]),
+            "rows": rows,
+        }
+
     by_student: dict[str, list[PollAnswer]] = {}
     for answer in db.query(PollAnswer).filter(PollAnswer.poll_id == poll.id):
         by_student.setdefault(answer.student_no, []).append(answer)
@@ -477,6 +700,7 @@ def ballot_rows(db: Session, poll: Poll) -> dict:
                 "choices": None
                 if poll.anonymous
                 else {str(a.question_id): read_choices(a) for a in mine},
+                "ballot": None,
             }
         )
 

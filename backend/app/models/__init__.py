@@ -25,7 +25,16 @@ from .weather_banner import WeatherBannerSettings
 from .attendance import AttendanceImportBatch, AttendanceRecord, AttendanceItem
 from .checkin import Checkin, CheckinTarget
 from .inbox_message import InboxMessage
-from .poll import Poll, PollAnswer, PollQuestion, PollTarget
+from .poll import (
+    Poll,
+    PollAnswer,
+    PollBallotCandidate,
+    PollBallotConfig,
+    PollBallotMark,
+    PollBallotSubmission,
+    PollQuestion,
+    PollTarget,
+)
 from .collection import (
     Collection,
     CollectionAnswer,

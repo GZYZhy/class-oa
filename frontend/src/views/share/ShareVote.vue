@@ -29,6 +29,7 @@
           <h2 class="sv-title">{{ poll.title }}</h2>
           <el-tag :type="statusTag(poll.status)" size="small">{{ statusLabel(poll.status) }}</el-tag>
           <el-tag v-if="poll.anonymous" type="warning" size="small" effect="plain">不记名</el-tag>
+          <el-tag v-if="poll.mode === 'ballot'" type="success" size="small" effect="plain">选票</el-tag>
         </div>
 
         <!-- 公开信息：标题、完整描述（Markdown）、范围、时间、人数 -->
@@ -40,7 +41,8 @@
         <div class="sv-meta">
           <span>范围：{{ poll.scope_label || '—' }}</span>
           <span>应投 {{ poll.target_count }} 人</span>
-          <span>{{ poll.question_count }} 道题</span>
+          <span v-if="poll.mode === 'ballot'">{{ poll.candidate_count }} 名候选人</span>
+          <span v-else>{{ poll.question_count }} 道题</span>
           <span>{{ formatDateTime(poll.start_at) }} 起</span>
           <span>截止 {{ formatDateTime(poll.end_at) }}</span>
         </div>
@@ -70,7 +72,37 @@
             class="sv-alert"
             title="投票已提交"
           />
+          <template v-if="poll.mode === 'ballot'">
+            <el-alert
+              v-if="poll.has_voted && poll.anonymous"
+              type="success"
+              :closable="false"
+              show-icon
+              class="sv-alert"
+              title="选票已提交"
+              description="不记名选票提交后不再提供查看。"
+            />
+            <BallotPaper
+              v-else-if="!poll.has_voted || poll.my_ballot"
+              :poll="poll"
+              :submission="poll.my_ballot"
+              :readonly="!poll.can_vote"
+              :submitting="submitting"
+              @submit="handleBallotSubmit"
+              @close="router.push('/vote')"
+            />
+            <el-alert
+              v-else
+              type="info"
+              :closable="false"
+              show-icon
+              class="sv-alert"
+              title="暂时不能填写选票"
+              :description="poll.status === 'closed' ? '投票已经结束' : '当前不在可填写状态'"
+            />
+          </template>
           <VoteBallot
+            v-else
             :poll="poll"
             :submitting="submitting"
             @submit="handleSubmit"
@@ -112,6 +144,28 @@
           </div>
         </div>
 
+        <div v-if="poll.in_scope && poll.mode === 'ballot' && poll.results_visible && ballotResult" class="sv-results">
+          <div class="sv-results-head">
+            <h3 class="sv-results-title">选票结果</h3>
+          </div>
+          <p class="sv-hint">
+            已投 {{ poll.voted_count }} 人，有效 {{ ballotResult.valid_count }} 张，无效 {{ ballotResult.invalid_count }} 张。
+          </p>
+          <el-table :data="ballotResult.candidates" size="small" border>
+            <el-table-column prop="name" label="候选人" min-width="120" />
+            <el-table-column prop="agree" label="同意" width="80" align="center" />
+            <el-table-column prop="disagree" label="不同意" width="90" align="center" />
+            <el-table-column prop="abstain" label="弃权" width="80" align="center" />
+            <el-table-column label="同意率" width="90" align="center">
+              <template #default="{ row }">{{ row.percent }}%</template>
+            </el-table-column>
+          </el-table>
+          <p v-if="ballotResult.writeins.length" class="sv-hint">
+            另选他人：
+            {{ ballotResult.writeins.map((row) => `${row.name} ${row.count} 票`).join('、') }}
+          </p>
+        </div>
+
         <el-alert
           v-if="poll.in_scope && poll.status === 'closed' && !poll.results_visible"
           type="info"
@@ -132,8 +186,9 @@ import { ElMessage } from 'element-plus'
 import ShareLayout from '@/components/share/ShareLayout.vue'
 import ShareState from '@/components/share/ShareState.vue'
 import VoteBallot from '@/components/VoteBallot.vue'
+import BallotPaper from '@/components/BallotPaper.vue'
 import Watermark from '@/components/Watermark.vue'
-import { getPollShareInfo, votePoll } from '@/api/vote'
+import { getBallotResult, getPollShareInfo, submitBallot, votePoll } from '@/api/vote'
 import { useWatermark } from '@/composables/useWatermark'
 import { markdownPreview } from '@/utils/collection'
 import { formatDateTime } from '@/utils/format'
@@ -161,6 +216,7 @@ const notFound = ref(false)
 const poll = ref(null)
 const submitting = ref(false)
 const justVoted = ref(false)
+const ballotResult = ref(null)
 /** 结果是否按得票从多到少排；只是看的习惯，换一场不用重设 */
 const tallySorted = ref(false)
 
@@ -173,7 +229,7 @@ function cardOf(data) {
     data.scope_label,
     data.anonymous ? '不记名' : '记名',
     `应投 ${data.target_count} 人`,
-    `${data.question_count} 道题`,
+    data.mode === 'ballot' ? `${data.candidate_count || 0} 名候选人` : `${data.question_count} 道题`,
     `截止 ${formatDateTime(data.end_at)}`
   ]
     .filter(Boolean)
@@ -201,6 +257,14 @@ async function load() {
     const data = await getPollShareInfo(token.value)
     poll.value = data
     justVoted.value = false
+    ballotResult.value = null
+    if (data.mode === 'ballot' && data.results_visible) {
+      try {
+        ballotResult.value = await getBallotResult(data.id)
+      } catch {
+        // 结果接口失败不影响选票填写
+      }
+    }
 
     applyShareMeta({ ...cardOf(data), index: true })
     // 站内 hash 地址补成真实路径，转发时爬虫才能读到 meta
@@ -228,6 +292,24 @@ async function handleSubmit(answers) {
     applyShareMeta({ ...cardOf(poll.value), index: true })
   } catch (e) {
     ElMessage.error(errText(e, '投票失败'))
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function handleBallotSubmit(payload) {
+  submitting.value = true
+  try {
+    await submitBallot(poll.value.id, payload)
+    ElMessage.success('选票已提交')
+    justVoted.value = true
+    poll.value = await getPollShareInfo(token.value)
+    if (poll.value.mode === 'ballot' && poll.value.results_visible) {
+      ballotResult.value = await getBallotResult(poll.value.id)
+    }
+    applyShareMeta({ ...cardOf(poll.value), index: true })
+  } catch (e) {
+    ElMessage.error(errText(e, '选票提交失败'))
   } finally {
     submitting.value = false
   }

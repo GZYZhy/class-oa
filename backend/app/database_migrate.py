@@ -119,6 +119,7 @@ NEW_COLUMNS = [
     # 投票确认题：旧行按 multiple 回填 qtype，required 默认必答
     ("poll_questions", "qtype", "VARCHAR(20) NOT NULL DEFAULT 'single'"),
     ("poll_questions", "required", "BOOLEAN NOT NULL DEFAULT 1"),
+    ("polls", "mode", "VARCHAR(20) NOT NULL DEFAULT 'questionnaire'"),
     ("polls", "manager_nos", "TEXT DEFAULT ''"),
     ("polls", "full_notified_at", "DATETIME"),
     ("polls", "results_published_at", "DATETIME"),
