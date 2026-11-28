@@ -400,6 +400,12 @@ def test_create_submit_all_question_types_and_export(cb):
     assert len(image_names) == 1 and len(file_names) == 1, names
     assert bundle.read(image_names[0]) == PNG, "包里的图片要和上传的字节一致"
 
+    # 文件名是「学号_姓名_份数编号」，题号只在目录上，不在文件名里重复
+    assert image_names[0].endswith("/2024000003_学生03_1.png"), image_names
+    assert file_names[0].endswith("/2024000003_学生03_1.pdf"), file_names
+    assert "第5题" in image_names[0].rsplit("/", 1)[0], "题号该留在目录上"
+    assert "第6题" in file_names[0].rsplit("/", 1)[0]
+
     sheet = load_workbook(BytesIO(bundle.read("答卷.xlsx")))["答卷"]
     headers = [cell.value for cell in sheet[1]]
     assert "姓名" in headers and "学号" in headers
@@ -413,6 +419,45 @@ def test_create_submit_all_question_types_and_export(cb):
     # 单元格写的是压缩包内相对路径，解开就找得到文件
     assert values[9] == image_names[0] and values[10] == file_names[0]
     assert values[11] == 4
+
+
+def test_export_attachment_naming(cb):
+    """导出文件名：学号_姓名_份数编号
+
+    题号只留在目录上，文件名里不再重复；同一题传了多个文件才补文件序号，
+    一个人交多份时靠份数编号区分（取 seq_no，不是全表行号）。
+    """
+    collection = _create(cb, submit_quota=3, questions=[_q("file", "证明材料")])
+    cid = collection["id"]
+    qid = collection["questions"][0]["id"]
+
+    _login(cb, VOTER, VOTER_PW)
+    tokens = []
+    for name in ("材料一.pdf", "材料二.pdf", "材料三.pdf"):
+        r = cb.client.post(
+            f"/api/collections/{cid}/files",
+            data={"kind": "file"},
+            files={"file": (name, PDF, "application/pdf")},
+        )
+        assert r.status_code == 200, r.text
+        tokens.append(r.json()["token"])
+
+    # 第 1 份只传一个文件；第 2 份同一题传两个
+    r = _submit(cb, cid, [{"question_id": qid, "files": [tokens[0]]}])
+    assert r.status_code == 200, r.text
+    r = _submit(cb, cid, [{"question_id": qid, "files": [tokens[1], tokens[2]]}])
+    assert r.status_code == 200, r.text
+
+    _login(cb, CREATOR, CREATOR_PW)
+    exported = cb.client.get(f"/api/collections/{cid}/responses/export")
+    assert exported.status_code == 200, exported.text
+    bundle = ZipFile(BytesIO(exported.content))
+    names = sorted(n for n in bundle.namelist() if n.startswith("附件/"))
+    assert names == [
+        "附件/第1题_证明材料/2024000003_学生03_1.pdf",
+        "附件/第1题_证明材料/2024000003_学生03_2_1.pdf",
+        "附件/第1题_证明材料/2024000003_学生03_2_2.pdf",
+    ], names
 
 
 def test_confirm_question_respects_required(cb):
