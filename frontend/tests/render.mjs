@@ -7021,12 +7021,6 @@ console.log('\n▶ 纯文本预览：txt 原样显示，md 按 Markdown 渲染')
   check(binMsg === '这不是文本文件，没法预览', '二进制文件给一句人话')
 }
 
-await server.close()
-
-console.log(`\n${'='.repeat(46)}`)
-console.log(failed ? `失败 ${failed} 条` : '全部通过')
-process.exit(failed ? 1 : 0)
-
 console.log('\n▶ 投票/收集：共同管理人、投满通知、结果发布')
 {
   const voteSrc = readFileSync(`${ROOT}src/views/Vote.vue`, 'utf8')
@@ -7096,6 +7090,7 @@ console.log('\n▶ 选票模式：创建、填写、统计与导出')
   const shareSrc = readFileSync(`${ROOT}src/views/share/ShareVote.vue`, 'utf8')
   const voteSrc = readFileSync(`${ROOT}src/views/Vote.vue`, 'utf8')
   const apiSrc = readFileSync(`${ROOT}src/api/vote.js`, 'utf8')
+  const ballotSrc = readFileSync(`${ROOT}/src/components/VoteBallot.vue`, 'utf8')
   check(createSrc.includes('value="ballot"') && createSrc.includes('form.ballot.candidates') &&
     createSrc.includes('buildBallot()') && createSrc.includes('ballotPreviewVisible') &&
     createSrc.includes('defaultBallotInstructions'),
@@ -7168,3 +7163,9 @@ console.log('\n▶ 选票模式：创建、填写、统计与导出')
     !/v-if="row\.can_edit_managers && row\.mode/.test(voteSrc),
   '选票和问卷共用「管理授权」，不按模式区分')
 }
+
+await server.close()
+
+console.log(`\n${'='.repeat(46)}`)
+console.log(failed ? `失败 ${failed} 条` : '全部通过')
+process.exit(failed ? 1 : 0)
