@@ -6782,6 +6782,12 @@ console.log('\n▶ 选票模式：创建、填写、统计与导出')
   check(voteSrc.includes('row.is_writein') && shareSrc.includes('row.is_writein') &&
     !voteSrc.includes('ballotResult.writeins') && !shareSrc.includes('ballotResult.writeins'),
   '另选他人并入结果表格并在名字后标注 [另选]')
+  check(voteSrc.indexOf('当前收到选票') > 0 &&
+    voteSrc.indexOf('当前收到选票') < voteSrc.indexOf('<el-tabs v-model="resultTab">'),
+  '收到/有效/无效摘要放在实时预览顶部，不局限在票数标签页')
+  check(shareSrc.includes('poll.results_visible && ballotResult') &&
+    shareSrc.includes('当前收到选票'),
+  '学生分享页的选票摘要只在结果发布后出现')
   check(apiSrc.includes("`/polls/${id}/ballot`") &&
     apiSrc.includes("`/polls/${id}/ballot-result`") &&
     apiSrc.includes("`/polls/${id}/ballots/pdf`"),
