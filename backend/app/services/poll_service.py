@@ -431,6 +431,18 @@ def my_ballot(db: Session, poll: Poll, student_no: str) -> dict | None:
     return ballot_submission_response(db, submission) if submission else None
 
 
+def _percent(part: int, total: int) -> int:
+    """百分比取整到整数：**四舍五入**，不是 round()
+
+    Python 的 round() 是银行家舍入，正好在 .5 上会往偶数靠：1/8 = 12.5% 会被
+    算成 12，而问卷那边前端用 Math.round 得 13 —— 同一张结果页两种口径。
+    分母为 0（名单为空）时给 0，避免除零。
+    """
+    if not total:
+        return 0
+    return int(part * 100 / total + 0.5)
+
+
 def ballot_result(db: Session, poll: Poll) -> dict:
     """选票汇总：候选人同意/不同意/弃权 + 另选他人
 
@@ -467,7 +479,14 @@ def ballot_result(db: Session, poll: Poll) -> dict:
                 key = mark["mark"]
                 if key in candidate_counts[cid]:
                     candidate_counts[cid][key] += 1
-            elif mark["mark"] == "agree" and mark["candidate_name"].strip():
+            elif (
+                # 只有「另选他人」才是 candidate_id 为空的行。带上这个判断是为了
+                # 挡住已删候选人的旧符号（手改库 / 将来放开删人）：它不属于本场
+                # 任何候选人，但也不能被当成另选他人记一票
+                cid is None
+                and mark["mark"] == "agree"
+                and mark["candidate_name"].strip()
+            ):
                 name = mark["candidate_name"].strip()
                 writeins[name] = writeins.get(name, 0) + 1
 
@@ -476,10 +495,7 @@ def ballot_result(db: Session, poll: Poll) -> dict:
             "candidate_id": c.id,
             "name": c.name or "",
             **candidate_counts[c.id],
-            "percent": (
-                round(candidate_counts[c.id]["agree"] * 100 / in_scope)
-                if in_scope else 0
-            ),
+            "percent": _percent(candidate_counts[c.id]["agree"], in_scope),
             "is_writein": False,
         }
         for c in candidates
@@ -492,7 +508,7 @@ def ballot_result(db: Session, poll: Poll) -> dict:
             "agree": count,
             "disagree": 0,
             "abstain": 0,
-            "percent": round(count * 100 / in_scope) if in_scope else 0,
+            "percent": _percent(count, in_scope),
             "is_writein": True,
         })
 

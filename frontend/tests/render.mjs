@@ -4065,6 +4065,16 @@ console.log('\n▶ 选项字母单占一格：名字的起点才对得齐')
   })).html)
   check(managerOpen.includes('提交投票') && !managerOpen.includes('sv-results'),
   '发起人在进行中看到的是题目：不会因为 results_visible 恒真被统计顶掉、投不了票')
+  // 「票数之和会大于人数」只对多选题成立，全是单选时不该挂着
+  const publishedSingle = stripComments((await renderShare({
+    status: 'closed', can_vote: false, has_voted: true, results_visible: true,
+    results_published: true, voted_count: 3,
+    questions: VOTE_SHARE.questions.map((q) => ({
+      ...q, multiple: false, my_choices: [0], tallies: [2, 1]
+    }))
+  })).html)
+  check(!publishedSingle.includes('票数之和会大于人数'),
+  '全是单选题的结果页不再挂「多选题票数之和会大于人数」')
 }
 
 console.log('\n▶ 审核页：受理环节 —— 没受理审批按钮是灰的，受理过才敢批')

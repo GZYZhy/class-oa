@@ -195,6 +195,70 @@ def test_writein_joins_result_table_with_mark(b):
     assert [row["name"] for row in stats["candidates"]][-1] == "张三"
 
 
+def test_percent_rounds_half_up(b):
+    """同意率正好 .5 个百分点时要四舍五入向上
+
+    8 个有权表决的人、1 张同意票 = 12.5%：显示 13，不是 Python round() 的 12
+    （问卷那边前端是 Math.round，两处口径得一致）。
+    """
+    for no in ("2024000007", "2024000008"):
+        r = b.client.post("/api/students", json={
+            "student_no": no,
+            "name": f"学生{no[-2:]}",
+            "id_card": f"11010120050101{no[-4:]}",
+        })
+        assert r.status_code < 300, r.text
+    now = datetime.now()
+    r = b.client.post("/api/polls", json={
+        "title": "取整",
+        "anonymous": False,
+        "mode": "ballot",
+        "start_at": (now - timedelta(hours=1)).strftime("%Y-%m-%d %H:%M"),
+        "end_at": (now + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M"),
+        "targets": [ADMIN] + [no for no, _ps in PEOPLE] + ["2024000007", "2024000008"],
+        "ballot": {
+            "org_name": "测试单位", "ballot_title": "取整选票", "subtitle": "",
+            "instructions": "1.应选 1 名。", "max_winners": 1, "columns_per_row": 4,
+            "candidates": [{"name": "甲"}, {"name": "乙"}],
+        },
+    })
+    assert r.status_code == 200, r.text
+    poll = r.json()
+    ids = {c["name"]: c["id"] for c in poll["ballot"]["candidates"]}
+    voter = _client(b, PEOPLE[0][0])
+    assert _submit(voter, poll["id"], [
+        {"candidate_id": ids["甲"], "mark": "agree"},
+        {"candidate_id": ids["乙"], "mark": "disagree"},
+    ]).status_code == 200
+    voter.close()
+
+    assert b.client.post(f"/api/polls/{poll['id']}/close").status_code == 200
+    assert b.client.post(f"/api/polls/{poll['id']}/publish-results").status_code == 200
+    stats = b.client.get(f"/api/polls/{poll['id']}/ballot-result").json()
+    assert stats["target_count"] == 8
+    rows = {row["name"]: row for row in stats["candidates"]}
+    assert rows["甲"]["agree"] == 1 and rows["甲"]["percent"] == 13
+
+
+def test_deleted_candidate_marks_do_not_become_writeins(b):
+    """候选人被删掉（手改库）后，他那些旧符号不能被当成「另选他人」记一票"""
+    poll = _create(b)
+    ids = {c["name"]: c["id"] for c in poll["ballot"]["candidates"]}
+    voter = _client(b, PEOPLE[2][0])
+    assert _submit(voter, poll["id"], [
+        {"candidate_id": ids["候选人甲"], "mark": "agree"},
+        {"candidate_id": ids["候选人乙"], "mark": "disagree"},
+    ]).status_code == 200
+    voter.close()
+    b.run("delete from poll_ballot_candidates where id = ?", ids["候选人甲"])
+
+    assert b.client.post(f"/api/polls/{poll['id']}/close").status_code == 200
+    assert b.client.post(f"/api/polls/{poll['id']}/publish-results").status_code == 200
+    stats = b.client.get(f"/api/polls/{poll['id']}/ballot-result").json()
+    assert stats["writeins"] == []
+    assert "候选人甲" not in [row["name"] for row in stats["candidates"]]
+
+
 def test_named_ballot_can_be_viewed_but_anonymous_cannot(b):
     named = _create(b, anonymous=False)
     candidates = {c["name"]: c["id"] for c in named["ballot"]["candidates"]}

@@ -237,8 +237,10 @@
               <template v-else>
               <div class="vt-tally-head">
                 <p class="vt-hint">
-                  已投 {{ resultPoll.voted_count }} / {{ resultPoll.target_count }} 人。
-                  多选题每人可选的项数不止一个，所以一道题的票数之和会大于人数
+                  已投 {{ resultPoll.voted_count }} / {{ resultPoll.target_count }} 人。<template
+                    v-if="resultHasMultiQuestion"
+                    >多选题每人可选的项数不止一个，所以一道题的票数之和会大于人数</template
+                  >
                 </p>
                 <!-- 纯前端重排，不改后端也不动票数：只是换个看的角度（选举时先看谁领先） -->
                 <el-button size="small" @click="tallySorted = !tallySorted">
@@ -478,6 +480,10 @@ const publishing = ref(false)
 const managerDialog = ref({ open: false, row: null })
 /** 票数页是不是按得票从多到少排。只是个看的习惯，换一场投票不用重设 */
 const tallySorted = ref(false)
+/** 这一整卷有没有多选题：没有就不提「票数之和会大于人数」，免得单选题看着奇怪 */
+const resultHasMultiQuestion = computed(() =>
+  (resultPoll.value?.questions || []).some((q) => q.multiple)
+)
 const ballots = ref({ total: 0, voted_count: 0, rows: [] })
 
 // ---------- 列表 ----------
