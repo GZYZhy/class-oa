@@ -40,7 +40,7 @@
                 :disabled="readonly || !writeinAllowed(block.candidates[slotIndex])"
                 maxlength="50"
                 :placeholder="writeinAllowed(block.candidates[slotIndex])
-                  ? '姓名（视作同意）'
+                  ? '姓名(非必填)'
                   : '须上方为×'"
               />
             </td>
