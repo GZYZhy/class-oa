@@ -2561,15 +2561,16 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `export_type` | string | 是 | 导出类型：excel_list / pdf_individual |
+| `export_type` | string | 是 | 导出类型：excel_list / pdf_individual / photo_zip |
 | `scope_type` | string | 是 | 范围类型：all / filtered / selected / id_range |
 | `scope_param` | object，可空 | 否 | 范围参数（JSON） |
 | `fields` | string[]，可空 | 否 | 导出字段列表（Excel 用） |
+| `photo_types` | string[]，可空 | 否 | 照片类型（photo_zip 用）：gaokao_photo / on_site_photo / id_photo |
 
 **响应**
 
 - `200` `ExportRequestResponse` — 成功
-  - 字段：`id`、`student_id`、`student_no`、`student_name`、`export_type`、`scope_type`、`scope_param`、`fields`、`file_original_name`、`status`、`reviewer_name`、`reviewer_no`、`reject_reason`、`reviewed_at`、`error_msg`、`created_at`
+  - 字段：`id`、`student_id`、`student_no`、`student_name`、`export_type`、`scope_type`、`scope_param`、`fields`、`photo_types`、`file_original_name`、`status`、`reviewer_name`、`reviewer_no`、`reject_reason`、`reviewed_at`、`expires_at`、`is_expired`、`error_msg`、`created_at`
 
 ### 我的导出申请
 
@@ -2631,7 +2632,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 **响应**
 
 - `200` `ExportRequestResponse` — 成功
-  - 字段：`id`、`student_id`、`student_no`、`student_name`、`export_type`、`scope_type`、`scope_param`、`fields`、`file_original_name`、`status`、`reviewer_name`、`reviewer_no`、`reject_reason`、`reviewed_at`、`error_msg`、`created_at`
+  - 字段：`id`、`student_id`、`student_no`、`student_name`、`export_type`、`scope_type`、`scope_param`、`fields`、`photo_types`、`file_original_name`、`status`、`reviewer_name`、`reviewer_no`、`reject_reason`、`reviewed_at`、`expires_at`、`is_expired`、`error_msg`、`created_at`
 
 ### 驳回导出申请
 
@@ -2652,7 +2653,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 **响应**
 
 - `200` `ExportRequestResponse` — 成功
-  - 字段：`id`、`student_id`、`student_no`、`student_name`、`export_type`、`scope_type`、`scope_param`、`fields`、`file_original_name`、`status`、`reviewer_name`、`reviewer_no`、`reject_reason`、`reviewed_at`、`error_msg`、`created_at`
+  - 字段：`id`、`student_id`、`student_no`、`student_name`、`export_type`、`scope_type`、`scope_param`、`fields`、`photo_types`、`file_original_name`、`status`、`reviewer_name`、`reviewer_no`、`reject_reason`、`reviewed_at`、`expires_at`、`is_expired`、`error_msg`、`created_at`
 
 ## 证明开具
 

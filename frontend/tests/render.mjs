@@ -6726,4 +6726,8 @@ console.log('\n▶ 学生信息导出：管理员自动批准')
   check(src.includes('row.is_expired') && src.includes('批准后 24 小时有效') &&
     reviewSrc.includes('row.is_expired') && reviewSrc.includes('已过期'),
   '导出批准 24 小时后列表显示已过期并隐藏下载')
+  check(src.includes("value=\"photo_zip\"") && src.includes('photo_types') &&
+    src.includes('学号_姓名_照片类型') && src.includes('PHOTO_TYPE_OPTIONS') &&
+    reviewSrc.includes('photo_zip'),
+  '导出支持照片 zip，可选多种照片并显示类型')
 }

@@ -8,10 +8,15 @@ from pydantic import BaseModel, Field
 
 class ExportRequestCreate(BaseModel):
     """创建导出申请"""
-    export_type: str = Field(..., description="导出类型：excel_list / pdf_individual")
+    export_type: str = Field(
+        ..., description="导出类型：excel_list / pdf_individual / photo_zip"
+    )
     scope_type: str = Field(..., description="范围类型：all / filtered / selected / id_range")
     scope_param: Optional[dict] = Field(default=None, description="范围参数（JSON）")
     fields: Optional[List[str]] = Field(default=None, description="导出字段列表（Excel 用）")
+    photo_types: Optional[List[str]] = Field(
+        default=None, description="照片类型列表（photo_zip 用）"
+    )
 
 
 class ExportRequestResponse(BaseModel):
@@ -24,6 +29,7 @@ class ExportRequestResponse(BaseModel):
     scope_type: str
     scope_param: Optional[dict] = None
     fields: Optional[List[str]] = None
+    photo_types: Optional[List[str]] = None
     file_original_name: Optional[str] = None
     status: str
     reviewer_name: Optional[str] = None

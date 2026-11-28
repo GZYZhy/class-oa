@@ -1228,10 +1228,14 @@
               <el-radio-group v-model="exportForm.export_type">
                 <el-radio value="excel_list">名单 Excel</el-radio>
                 <el-radio value="pdf_individual">个人信息表 PDF</el-radio>
+                <el-radio value="photo_zip">学生照片 zip</el-radio>
               </el-radio-group>
               <div style="font-size: 12px; color: var(--el-text-color-secondary); margin-top: 10px;">
                 <template v-if="exportForm.export_type === 'excel_list'">
                   一张 Excel 表，可选导出哪些列
+                </template>
+                <template v-else-if="exportForm.export_type === 'photo_zip'">
+                  选择照片类型，按「学号_姓名_照片类型」打包成 zip；缺失的照片自动跳过
                 </template>
                 <template v-else>
                   每人一份一页完整信息 PDF，打包成 zip 下载
@@ -1267,6 +1271,19 @@
                   style="flex: 1;"
                 />
               </div>
+            </el-form-item>
+
+            <el-form-item v-if="exportForm.export_type === 'photo_zip'" label="照片类型">
+              <el-checkbox-group v-model="exportForm.photo_types">
+                <el-checkbox
+                  v-for="p in PHOTO_TYPE_OPTIONS"
+                  :key="p.prop"
+                  :value="p.prop"
+                  :label="p.prop"
+                >
+                  {{ p.label }}
+                </el-checkbox>
+              </el-checkbox-group>
             </el-form-item>
 
             <!-- 仅 Excel 导出显示字段选择 -->
@@ -2532,8 +2549,15 @@ const exportForm = reactive({
   scope_type: 'all', // all / filtered / selected / id_range
   start_no: '',
   end_no: '',
-  fields: [] // 选中的字段（excel 用）
+  fields: [], // 选中的字段（excel 用）
+  photo_types: ['gaokao_photo', 'on_site_photo', 'id_photo']
 })
+
+const PHOTO_TYPE_OPTIONS = [
+  { prop: 'gaokao_photo', label: '高考照片' },
+  { prop: 'on_site_photo', label: '实地照片' },
+  { prop: 'id_photo', label: '自备证件照' }
+]
 
 // 字段分组（从后端拿）
 const fieldGroups = ref([])
@@ -2623,6 +2647,10 @@ async function handleSubmitExport() {
     ElMessage.warning('请至少选择一个导出字段')
     return
   }
+  if (exportForm.export_type === 'photo_zip' && !exportForm.photo_types.length) {
+    ElMessage.warning('请至少选择一种照片')
+    return
+  }
 
   submitting.value = true
   try {
@@ -2630,7 +2658,8 @@ async function handleSubmitExport() {
       export_type: exportForm.export_type,
       scope_type: exportForm.scope_type,
       scope_param: buildScopeParam(),
-      fields: exportForm.export_type === 'excel_list' ? exportForm.fields : null
+      fields: exportForm.export_type === 'excel_list' ? exportForm.fields : null,
+      photo_types: exportForm.export_type === 'photo_zip' ? exportForm.photo_types : null
     }
     await createExportRequest(body)
     ElMessageBox.alert(
@@ -2695,6 +2724,7 @@ function onExportDialogOpen() {
   exportForm.start_no = ''
   exportForm.end_no = ''
   exportForm.fields = defaultFields.value.length ? [...defaultFields.value] : []
+  exportForm.photo_types = PHOTO_TYPE_OPTIONS.map((p) => p.prop)
   exportTab.value = 'new'
 }
 
@@ -2720,7 +2750,11 @@ function statusLabel(status) {
 }
 
 function typeLabel(t) {
-  return { excel_list: '名单 Excel', pdf_individual: '个人信息表 PDF' }[t] || t
+  return {
+    excel_list: '名单 Excel',
+    pdf_individual: '个人信息表 PDF',
+    photo_zip: '学生照片 zip'
+  }[t] || t
 }
 
 /**

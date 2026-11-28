@@ -45,10 +45,13 @@ from ..services import (
 from ..schemas.student import COMMITTEE_VISIBLE_FIELDS
 from ..services.list_filters import created_between, keyword_like
 from ..services.export_service import (
+    ALL_PHOTO_FIELDS,
     DEFAULT_FIELDS,
     FIELD_MAP,
+    PHOTO_LABELS,
     generate_excel,
     generate_individual_pdfs,
+    generate_photo_zip,
     get_default_fields,
     get_field_groups,
     resolve_students,
@@ -62,7 +65,7 @@ EXPORT_DIR = Path(os.environ.get("EXPORT_DIR") or (BASE_DIR / "data" / "exports"
 EXPORT_DIR.mkdir(parents=True, exist_ok=True)
 
 # 学生照片目录（PDF 里要嵌入照片）
-PHOTOS_DIR = BASE_DIR / "data" / "photos"
+from ..services.student_import_service import PHOTO_DIR as PHOTOS_DIR
 
 # 审批人角色：只有管理员能批
 APPROVER_ROLES = ["admin"]
@@ -70,9 +73,10 @@ APPROVER_ROLES = ["admin"]
 # 导出类型常量
 TYPE_EXCEL = "excel_list"
 TYPE_PDF = "pdf_individual"
+TYPE_PHOTO = "photo_zip"
 
 # 允许的导出类型
-ALLOWED_TYPES = {TYPE_EXCEL, TYPE_PDF}
+ALLOWED_TYPES = {TYPE_EXCEL, TYPE_PDF, TYPE_PHOTO}
 ALLOWED_SCOPES = {"all", "filtered", "selected", "id_range"}
 
 
@@ -123,6 +127,7 @@ def _to_response(req: ExportRequest) -> ExportRequestResponse:
         scope_type=req.scope_type,
         scope_param=scope_param,
         fields=fields,
+        photo_types=fields if req.export_type == TYPE_PHOTO else None,
         file_original_name=req.file_original_name or None,
         status=req.status,
         reviewer_name=req.reviewer_name or None,
@@ -137,7 +142,11 @@ def _to_response(req: ExportRequest) -> ExportRequestResponse:
 
 
 def _display_name_for_type(export_type: str) -> str:
-    return {"excel_list": "学生名单", "pdf_individual": "个人信息表"}.get(export_type, "导出文件")
+    return {
+        "excel_list": "学生名单",
+        "pdf_individual": "个人信息表",
+        TYPE_PHOTO: "学生照片",
+    }.get(export_type, "导出文件")
 
 
 def _log_target(students: list[Student]) -> tuple[str, list[str]]:
@@ -161,6 +170,9 @@ def _log_detail(export_type: str, scope_type: str, count: int, fields: list[str]
     parts = [f"学生范围：{scope_label(scope_type, count)}"]
     if export_type == TYPE_PDF:
         parts.append("信息范围：全部")
+    elif export_type == TYPE_PHOTO:
+        labels = [PHOTO_LABELS.get(f, f) for f in (fields or ALL_PHOTO_FIELDS)]
+        parts.append("照片范围：" + "、".join(labels))
     else:
         labels = [FIELD_MAP.get(f, {}).get("label", f) for f in (fields or DEFAULT_FIELDS)]
         parts.append("信息范围：" + "、".join(labels))
@@ -197,6 +209,13 @@ def _generate_and_save(req: ExportRequest, db: Session) -> None:
 
         elif req.export_type == TYPE_PDF:
             content = generate_individual_pdfs(students, PHOTOS_DIR, token)
+            ext = "zip"
+            mime = "application/zip"
+
+        elif req.export_type == TYPE_PHOTO:
+            photo_types = json.loads(req.fields) if req.fields else ALL_PHOTO_FIELDS
+            photo_types = [p for p in photo_types if p in PHOTO_LABELS]
+            content = generate_photo_zip(students, PHOTOS_DIR, photo_types)
             ext = "zip"
             mime = "application/zip"
 
@@ -252,6 +271,13 @@ def create_request(
         raise HTTPException(status_code=400, detail="不支持的导出类型")
     if body.scope_type not in ALLOWED_SCOPES:
         raise HTTPException(status_code=400, detail="不支持的范围类型")
+    photo_types = list(dict.fromkeys(body.photo_types or []))
+    if body.export_type == TYPE_PHOTO:
+        if not photo_types:
+            raise HTTPException(status_code=400, detail="请至少选择一种照片")
+        invalid = [p for p in photo_types if p not in PHOTO_LABELS]
+        if invalid:
+            raise HTTPException(status_code=400, detail=f"不支持的照片类型：{'、'.join(invalid)}")
 
     # 找对应的学生记录（拿名字）
     student = db.query(Student).filter(Student.student_no == user.student_no).first()
@@ -264,7 +290,12 @@ def create_request(
         export_type=body.export_type,
         scope_type=body.scope_type,
         scope_param=json.dumps(body.scope_param or {}, ensure_ascii=False),
-        fields=json.dumps(body.fields or [], ensure_ascii=False) if body.export_type == TYPE_EXCEL else "",
+        fields=(
+            json.dumps(body.fields or [], ensure_ascii=False)
+            if body.export_type == TYPE_EXCEL
+            else json.dumps(photo_types, ensure_ascii=False)
+            if body.export_type == TYPE_PHOTO else ""
+        ),
         status="approved" if admin else "pending",
         reviewer_no=user.student_no if admin else "",
         reviewer_name=(user.display_name or user.student_no) if admin else "",
@@ -286,7 +317,12 @@ def create_request(
         db, user,
         "导出学生信息",
         log_target,
-        _log_detail(body.export_type, body.scope_type, len(students), body.fields),
+        _log_detail(
+            body.export_type,
+            body.scope_type,
+            len(students),
+            photo_types if body.export_type == TYPE_PHOTO else body.fields,
+        ),
         ip=ip,
         target_student_nos=target_nos,
     )
@@ -352,6 +388,13 @@ def request_detail(
             for f in raw_fields
         ]
         field_summary = "、".join(field.label for field in fields)
+    elif req.export_type == TYPE_PHOTO:
+        raw_fields = [f for f in raw_fields if f in PHOTO_LABELS] or ALL_PHOTO_FIELDS
+        fields = [
+            ExportDetailField(prop=f, label=PHOTO_LABELS[f])
+            for f in raw_fields
+        ]
+        field_summary = "、".join(field.label for field in fields)
     else:
         raw_fields = list(FIELD_MAP)
         fields = []
@@ -367,14 +410,21 @@ def request_detail(
     if not applicant_is_admin and any(
         student.student_no != req.student_no for student in students
     ):
-        candidates = [
-            (f, FIELD_MAP[f]["label"])
-            for f in raw_fields
-            if f not in COMMITTEE_VISIBLE_FIELDS
-        ]
-        # 个人信息表固定带三张照片，其中实地采集照片班委平时看不到
-        if req.export_type == TYPE_PDF:
-            candidates.append(("on_site_photo", "实地照片"))
+        if req.export_type == TYPE_PHOTO:
+            candidates = [
+                (f, PHOTO_LABELS[f])
+                for f in raw_fields
+                if f not in COMMITTEE_VISIBLE_FIELDS
+            ]
+        else:
+            candidates = [
+                (f, FIELD_MAP[f]["label"])
+                for f in raw_fields
+                if f not in COMMITTEE_VISIBLE_FIELDS
+            ]
+            # 个人信息表固定带三张照片，其中实地采集照片班委平时看不到
+            if req.export_type == TYPE_PDF:
+                candidates.append(("on_site_photo", "实地照片"))
         sensitive_fields = [
             ExportDetailField(prop=prop, label=label)
             for prop, label in candidates
