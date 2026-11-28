@@ -204,12 +204,14 @@ class PollBallotSubmissionResponse(BaseModel):
 
 
 class PollBallotCandidateResult(BaseModel):
-    candidate_id: int
+    candidate_id: int | None = None
     name: str
     agree: int = 0
     disagree: int = 0
     abstain: int = 0
     percent: int = 0
+    # 另选他人合成的行：没有 candidate_id，前端在名字后标 [另选]
+    is_writein: bool = False
 
 
 class PollBallotWriteinResult(BaseModel):

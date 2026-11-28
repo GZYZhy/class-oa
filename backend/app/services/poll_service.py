@@ -445,7 +445,8 @@ def ballot_result(db: Session, poll: Poll) -> dict:
         for c in candidates
     }
     writeins: dict[str, int] = {}
-    for submission in submissions:
+    # 整张无效的选票不进任何统计：候选人票数和另选他人票数都只数有效票
+    for submission in valid:
         for mark in ballot_marks_of(db, submission.id):
             cid = mark["candidate_id"]
             if cid in candidate_counts:
@@ -456,22 +457,36 @@ def ballot_result(db: Session, poll: Poll) -> dict:
                 name = mark["candidate_name"].strip()
                 writeins[name] = writeins.get(name, 0) + 1
 
+    rows = [
+        {
+            "candidate_id": c.id,
+            "name": c.name or "",
+            **candidate_counts[c.id],
+            "percent": (
+                round(candidate_counts[c.id]["agree"] * 100 / len(valid))
+                if valid else 0
+            ),
+            "is_writein": False,
+        }
+        for c in candidates
+    ]
+    # 另选他人也进结果表格，排在候选人之后，前端在名字后标 [另选]
+    for name, count in sorted(writeins.items(), key=lambda row: (-row[1], row[0])):
+        rows.append({
+            "candidate_id": None,
+            "name": name,
+            "agree": count,
+            "disagree": 0,
+            "abstain": 0,
+            "percent": round(count * 100 / len(valid)) if valid else 0,
+            "is_writein": True,
+        })
+
     return {
         "total_submissions": len(submissions),
         "valid_count": len(valid),
         "invalid_count": len(submissions) - len(valid),
-        "candidates": [
-            {
-                "candidate_id": c.id,
-                "name": c.name or "",
-                **candidate_counts[c.id],
-                "percent": (
-                    round(candidate_counts[c.id]["agree"] * 100 / len(valid))
-                    if valid else 0
-                ),
-            }
-            for c in candidates
-        ],
+        "candidates": rows,
         "writeins": [
             {"name": name, "count": count}
             for name, count in sorted(writeins.items(), key=lambda row: (-row[1], row[0]))
