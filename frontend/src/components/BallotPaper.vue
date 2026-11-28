@@ -23,7 +23,7 @@
                 v-model="marks[String(candidate.id)]"
                 size="small"
                 class="bp-symbols"
-                @change="validateOvervote"
+                @change="handleMarkChange(candidate)"
               >
                 <el-radio-button value="agree" title="同意">○</el-radio-button>
                 <el-radio-button value="disagree" title="不同意">×</el-radio-button>
@@ -34,27 +34,15 @@
           </tr>
           <tr v-if="block.slots.length" class="bp-writein-label">
             <th class="bp-label">另选他人</th>
-            <td v-for="slot in block.slots" :key="`name-${slot.order}`">
-              <div class="bp-writein">
-                <span class="bp-writein-no">{{ slot.order }}</span>
-                <el-input
-                  v-model="slot.name"
-                  :disabled="readonly"
-                  maxlength="50"
-                  placeholder="姓名"
-                />
-              </div>
-            </td>
-          </tr>
-          <tr v-if="block.slots.length">
-            <th class="bp-label">符号</th>
-            <td v-for="slot in block.slots" :key="`mark-${slot.order}`">
-              <el-select v-if="!readonly" v-model="slot.mark" style="width: 86px;">
-                <el-option label="不选" value="abstain" />
-                <el-option label="○ 同意" value="agree" />
-                <el-option label="× 不同意" value="disagree" />
-              </el-select>
-              <strong v-else class="bp-mark">{{ symbol(slot.mark) }}</strong>
+            <td v-for="(slot, slotIndex) in block.slots" :key="`name-${slot.order}`">
+              <el-input
+                v-model="slot.name"
+                :disabled="readonly || !writeinAllowed(block.candidates[slotIndex])"
+                maxlength="50"
+                :placeholder="writeinAllowed(block.candidates[slotIndex])
+                  ? '姓名（视作同意）'
+                  : '须上方候选人为不同意'"
+              />
             </td>
           </tr>
         </tbody>
@@ -99,7 +87,7 @@ const columnsPerBlock = computed(() =>
   Math.max(1, Math.min(20, ballot.value.columns_per_row || 12))
 )
 
-/** 候选人多时按配置列数均衡分块，每块重复四行（候选人/符号/另选/符号） */
+/** 候选人多时按配置列数均衡分块，每块重复三行（候选人/符号/另选） */
 const candidateBlocks = computed(() => {
   const total = candidates.value.length
   if (!total) return []
@@ -135,9 +123,9 @@ function reset() {
     marks[String(candidate.id)] = 'abstain'
   })
   writeinSlots.splice(0, writeinSlots.length)
-  // 另选栏固定等于候选人数，和纸质示例一致
+  // 另选栏固定等于候选人数，和纸质示例一致；不再单独选符号
   for (let order = 1; order <= candidates.value.length; order += 1) {
-    writeinSlots.push({ order, name: '', mark: 'abstain' })
+    writeinSlots.push({ order, name: '' })
   }
 
   const submitted = props.submission
@@ -147,10 +135,7 @@ function reset() {
         marks[String(mark.candidate_id)] = mark.mark
       } else if (mark.writein_order) {
         const slot = writeinSlots.find((row) => row.order === mark.writein_order)
-        if (slot) {
-          slot.name = mark.candidate_name || ''
-          slot.mark = mark.mark || 'abstain'
-        }
+        if (slot) slot.name = mark.candidate_name || ''
       }
     })
   }
@@ -162,9 +147,20 @@ function symbol(mark) {
   return { agree: '○', disagree: '×', abstain: '' }[mark] || ''
 }
 
+function writeinAllowed(candidate) {
+  return !!candidate && marks[String(candidate.id)] === 'disagree'
+}
+
+function effectiveWriteins() {
+  return writeinSlots.filter((slot) => {
+    const index = slot.order - 1
+    return writeinAllowed(candidates.value[index]) && slot.name.trim()
+  })
+}
+
 function agreeCount() {
   return candidates.value.filter((c) => marks[String(c.id)] === 'agree').length +
-    writeinSlots.filter((slot) => slot.mark === 'agree' && slot.name.trim()).length
+    effectiveWriteins().length
 }
 
 async function validateOvervote() {
@@ -174,12 +170,21 @@ async function validateOvervote() {
   }
 }
 
+function handleMarkChange(candidate) {
+  const index = candidates.value.findIndex((item) => item.id === candidate.id)
+  if (index >= 0 && !writeinAllowed(candidate)) {
+    const slot = writeinSlots[index]
+    if (slot) slot.name = ''
+  }
+  validateOvervote()
+}
+
 async function handleSubmit() {
   const invalidWritein = writeinSlots.find(
-    (slot) => slot.mark === 'agree' && !slot.name.trim()
+    (slot) => slot.name.trim() && !writeinAllowed(candidates.value[slot.order - 1])
   )
   if (invalidWritein) {
-    return ElMessage.warning(`第 ${invalidWritein.order} 个另选他人还没填姓名`)
+    return ElMessage.warning('只有上方候选人为不同意时，才能填写另选他人')
   }
   const count = agreeCount()
   const limit = ballot.value.max_winners || 1
@@ -209,14 +214,11 @@ async function handleSubmit() {
         candidate_id: candidate.id,
         mark: marks[String(candidate.id)] || 'abstain'
       })),
-      ...writeinSlots
-        .filter((slot) => slot.name.trim() || slot.mark !== 'abstain')
-        .map((slot) => ({
-          candidate_id: null,
-          candidate_name: slot.name.trim(),
-          mark: slot.mark,
-          writein_order: slot.order
-        }))
+      ...effectiveWriteins().map((slot) => ({
+        candidate_id: null,
+        candidate_name: slot.name.trim(),
+        writein_order: slot.order
+      }))
     ]
   })
 }
@@ -278,15 +280,6 @@ async function handleSubmit() {
 .bp-mark {
   font-size: 22px;
   font-weight: 500;
-}
-.bp-writein {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.bp-writein-no {
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
 }
 .bp-instructions {
   margin-top: 14px;

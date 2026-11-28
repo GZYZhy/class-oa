@@ -6763,6 +6763,10 @@ console.log('\n▶ 选票模式：创建、填写、统计与导出')
     paperSrc.includes('candidate_id: candidate.id') &&
     paperSrc.includes('endDateText'),
   '电子选票填写候选人符号、另选他人，日期显示截止日期')
+  check(paperSrc.includes('writeinAllowed') && paperSrc.includes('effectiveWriteins') &&
+    !paperSrc.includes('bp-writein-no') && !paperSrc.includes('slot.mark') &&
+    paperSrc.includes('须上方候选人为不同意'),
+  '另选他人无序号无符号，且须上方候选人为不同意才可填写')
   check(shareSrc.includes('<BallotPaper') && shareSrc.includes('handleBallotSubmit') &&
     shareSrc.includes('ballotResult.candidates'),
   '分享页可选票填写并展示统计')

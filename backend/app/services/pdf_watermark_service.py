@@ -36,6 +36,8 @@ TOKEN_SOURCE_LEAVE = "lea"
 # 电动车那两份（见模块头：名字差一个字母也是必须的，两份的 file_id 是同一个数）
 TOKEN_SOURCE_EV_APPLY = "evpa"
 TOKEN_SOURCE_EV_PROMISE = "evpc"
+# 选票 PDF：file_id 是 polls.id，和导出申请、请假等表各自编号会撞号
+TOKEN_SOURCE_POLL_BALLOT = "pvb"
 
 # 令牌正则：OA-WM:[来源:]文件ID:账号:时间戳
 # 来源那几个值都是字母开头，不可能和后面的数字抢位，
@@ -49,7 +51,7 @@ TOKEN_SOURCE_EV_PROMISE = "evpc"
 # 管理员在溯源页看到的还是「未检测到水印」。账号经百分号编码后不含 :，不会有歧义
 TOKEN_PATTERN = re.compile(
     rf"{TOKEN_PREFIX}(?:({TOKEN_SOURCE_ANNOUNCEMENT}|{TOKEN_SOURCE_EXPORT}|{TOKEN_SOURCE_LEAVE}"
-    rf"|{TOKEN_SOURCE_EV_APPLY}|{TOKEN_SOURCE_EV_PROMISE}):)?"
+    rf"|{TOKEN_SOURCE_EV_APPLY}|{TOKEN_SOURCE_EV_PROMISE}|{TOKEN_SOURCE_POLL_BALLOT}):)?"
     rf"(\d+):([^:]+):(\d+)"
 )
 
