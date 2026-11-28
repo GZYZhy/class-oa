@@ -273,6 +273,14 @@ def test_tally_report_pdf(b, tmp_path):
     # 报告里本来就有 reportlab 默认字体留下的片段（水印层空文本之类）
     assert "NotoSerifSC-SemiBold" not in {s["font"] for s in spans if s not in titles}
 
+    # 水印来源段必须和选票分开：两者 file_id 都是 polls.id，共用 pvb 的话
+    # 管理员把计票报告传去溯源，会被认成「选票」
+    from app.services.pdf_watermark_service import (
+        TOKEN_SOURCE_POLL_TALLY, extract_watermark, parse_watermark_token,
+    )
+    parsed = parse_watermark_token(extract_watermark(generated) or "")
+    assert parsed and parsed["source"] == TOKEN_SOURCE_POLL_TALLY
+
     # 第二个人再点生成：被挡下，不能出「同一场投票的第二份报告」
     r = b.client.post(url, json={**body, "title": "重新生成试试"})
     assert r.status_code == 400 and "只能生成一次" in r.json()["detail"]

@@ -275,7 +275,8 @@
                 </div>
               </template>
 
-              <template v-else-if="watermarkResult.source_type === 'poll'">
+              <!-- 选票和计票报告同一套展示，只有末尾那句说明按来源换词 -->
+              <template v-else-if="['poll', 'poll_tally'].includes(watermarkResult.source_type)">
                 <el-icon><CircleCheck /></el-icon>
                 检测到水印：{{ watermarkResult.file_title }}
                 <div class="extract-hint">
@@ -283,7 +284,8 @@
                   于 <strong>{{ formatDateTime(watermarkResult.accessed_at) }}</strong> 导出
                 </div>
                 <div class="extract-hint">
-                  选票 PDF 不写文件访问日志，水印记录的是导出人和导出时间
+                  {{ watermarkResult.source_type === 'poll_tally' ? '计票报告' : '选票' }} PDF
+                  不写文件访问日志，水印记录的是导出人和导出时间
                 </div>
               </template>
 

@@ -5481,8 +5481,9 @@ console.log('\n▶ 投票收集：双 Tab、七种题型、本人答卷与撤回
     !/can_manage \? '实时预览'/.test(voteListSrc) &&
     /function openMainAction\(row\) \{\s*openSharePage\(row\)/.test(voteListSrc),
   '投票：管理者的主按钮也进投票页，和普通参与者一致')
-  check(/command="tally"/.test(voteListSrc) && /command="roster"/.test(voteListSrc),
-  '实时票数 / 投票名单挪进管理下拉，管理入口没丢')
+  check(/command="status">实时状态</.test(voteListSrc) &&
+    !/command="tally"/.test(voteListSrc) && !/command="roster"/.test(voteListSrc),
+  '实时票数 / 投票名单合并成一个「实时状态」入口')
   check(/command="openSharePage"/.test(voteListSrc), '管理下拉仍保留去投票页的入口')
   check(/row\.can_manage \? '答卷详情' : collectionActionText\(row\)/.test(panelSrc) &&
     /function openMainAction/.test(panelSrc),

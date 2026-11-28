@@ -38,6 +38,9 @@ TOKEN_SOURCE_EV_APPLY = "evpa"
 TOKEN_SOURCE_EV_PROMISE = "evpc"
 # 选票 PDF：file_id 是 polls.id，和导出申请、请假等表各自编号会撞号
 TOKEN_SOURCE_POLL_BALLOT = "pvb"
+# 计票报告：file_id 同样是 polls.id（和选票同号），但溯源要分清是哪种 PDF ——
+# 共用 pvb 的话，管理员传上一份计票报告，溯源结果会写成「选票」
+TOKEN_SOURCE_POLL_TALLY = "pvt"
 
 # 令牌正则：OA-WM:[来源:]文件ID:账号:时间戳
 # 来源那几个值都是字母开头，不可能和后面的数字抢位，
@@ -51,7 +54,8 @@ TOKEN_SOURCE_POLL_BALLOT = "pvb"
 # 管理员在溯源页看到的还是「未检测到水印」。账号经百分号编码后不含 :，不会有歧义
 TOKEN_PATTERN = re.compile(
     rf"{TOKEN_PREFIX}(?:({TOKEN_SOURCE_ANNOUNCEMENT}|{TOKEN_SOURCE_EXPORT}|{TOKEN_SOURCE_LEAVE}"
-    rf"|{TOKEN_SOURCE_EV_APPLY}|{TOKEN_SOURCE_EV_PROMISE}|{TOKEN_SOURCE_POLL_BALLOT}):)?"
+    rf"|{TOKEN_SOURCE_EV_APPLY}|{TOKEN_SOURCE_EV_PROMISE}"
+    rf"|{TOKEN_SOURCE_POLL_BALLOT}|{TOKEN_SOURCE_POLL_TALLY}):)?"
     rf"(\d+):([^:]+):(\d+)"
 )
 
