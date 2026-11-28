@@ -4437,6 +4437,141 @@ console.log('\n▶ 材料预览小窗：图片能转正（手机拍的证明经�
   check(html.includes('向右旋转'), '向右旋转按钮带说明')
 }
 
+console.log('\n▶ 材料预览小窗：Word 能看个文字，不还原排版也不带字体')
+{
+  const src = readFileSync(`${ROOT}/src/components/FileViewer.vue`, 'utf8')
+
+  check(/\.docx\?\$/.test(src) && src.includes("return 'word'"), 'doc / docx 走 Word 分支')
+  check(src.includes('extractWordText'), '正文抽取交给 utils/docText')
+
+  const wordBranch = src.slice(src.indexOf("fileType === 'word'"), src.indexOf('<!-- 不支持的类型 -->'))
+  check(wordBranch.includes('只抽取了文字内容示意'), '明说了只抽文字，排版不在预览范围')
+  check(wordBranch.includes('v-loading="loadingWord"'), 'Word 分支也有加载遮罩')
+  check(!/@font-face/.test(src), '不内置任何字体（不引字体、不塞样式）')
+
+  const loadWord = src.slice(src.indexOf('async function loadWord()'))
+  const body = loadWord.slice(0, loadWord.indexOf('\n}'))
+  check(body.includes('inFlight.signal'), '取文件时递了取消信号')
+  check(body.includes('progress.value = { loaded, total }'), '取文件时报进度')
+  check(body.includes('wordTruncated'), '长文档只留前一段并提示后面还有')
+  check(/if \(!val\) \{[\s\S]{0,160}abortInFlight\(\)/.test(src), '关窗就把还在传的那份停掉')
+
+  // 不引第三方 docx / zip 库：docx 的解压交给浏览器自带的 DecompressionStream
+  const docTextSrc = readFileSync(`${ROOT}/src/utils/docText.js`, 'utf8')
+  check(docTextSrc.includes("DecompressionStream('deflate-raw')"), 'docx 用浏览器自带的 DecompressionStream 解包')
+  check(!/from '(docx|mammoth|jszip|pizzip)/.test(docTextSrc), '没引第三方 docx / zip 解析库')
+
+  const { html } = await render(
+    '/src/components/FileViewer.vue',
+    { ElDialog: ElDialogStub },
+    { modelValue: true, fileName: '班会材料.docx', fileUrl: '/x.docx' }
+  )
+  check(stripComments(html).includes('只抽取了文字内容示意'), 'Word 弹框里能看见「只抽文字」的说明')
+}
+
+console.log('\n▶ Word 文字抽取：docx 走 zip+XML，doc 走 CFB，坏了要说人话')
+{
+  const { extractWordText } = await server.ssrLoadModule('/src/utils/docText.js')
+  const { deflateRawSync } = await import('node:zlib')
+
+  /** 拼一个只含一个文件的 zip（deflate 压缩，和真 docx 一致） */
+  function makeZip(name, content) {
+    const raw = Buffer.from(content, 'utf8')
+    const packed = deflateRawSync(raw)
+    const nameBuf = Buffer.from(name, 'utf8')
+    const local = Buffer.alloc(30)
+    local.writeUInt32LE(0x04034b50, 0)
+    local.writeUInt16LE(20, 4)
+    local.writeUInt16LE(0x800, 6) // 名字是 UTF-8
+    local.writeUInt16LE(8, 8) // deflate
+    local.writeUInt32LE(packed.length, 18)
+    local.writeUInt32LE(raw.length, 22)
+    local.writeUInt16LE(nameBuf.length, 26)
+    const central = Buffer.alloc(46)
+    central.writeUInt32LE(0x02014b50, 0)
+    central.writeUInt16LE(20, 4)
+    central.writeUInt16LE(20, 6)
+    central.writeUInt16LE(0x800, 8)
+    central.writeUInt16LE(8, 10)
+    central.writeUInt32LE(packed.length, 20)
+    central.writeUInt32LE(raw.length, 24)
+    central.writeUInt16LE(nameBuf.length, 28)
+    const eocd = Buffer.alloc(22)
+    eocd.writeUInt32LE(0x06054b50, 0)
+    eocd.writeUInt16LE(1, 8)
+    eocd.writeUInt16LE(1, 10)
+    eocd.writeUInt32LE(central.length + nameBuf.length, 12)
+    eocd.writeUInt32LE(local.length + nameBuf.length + packed.length, 16)
+    return new Uint8Array(Buffer.concat([local, nameBuf, packed, central, nameBuf, eocd]))
+  }
+
+  const docx = makeZip('word/document.xml',
+    '<w:document><w:body>' +
+    '<w:p><w:r><w:t>第一次班会通知</w:t></w:r></w:p>' +
+    '<w:p><w:r><w:t>时间 &amp; 地点</w:t></w:r></w:p>' +
+    '</w:body></w:document>')
+  const paras = await extractWordText(docx, '通知.docx')
+  check(paras.length === 2 && paras[0] === '第一次班会通知', 'docx 按段落抽出正文')
+  check(paras[1] === '时间 & 地点', 'docx 里的 XML 实体还原成字符')
+  check((await extractWordText(makeZip('word/styles.xml', '<w:styles/>'), '空.docx').catch(() => null)) === null,
+    '没有正文的 docx 报错而不是显示一篇空白')
+
+  /** 拼一个最小 CFB（Word 97-2003 的容器），WordDocument 流放在 mini stream 里 */
+  function makeDoc(text) {
+    const S = 512
+    const content = Buffer.from(text, 'utf16le')
+    const hdr = Buffer.alloc(S)
+    Buffer.from('D0CF11E0A1B11AE1', 'hex').copy(hdr)
+    hdr.writeUInt16LE(0x3e, 24)
+    hdr.writeUInt16LE(3, 26)
+    hdr.writeUInt16LE(0xfffe, 28)
+    hdr.writeUInt16LE(9, 30)
+    hdr.writeUInt16LE(6, 32)
+    hdr.writeUInt32LE(1, 44) // FAT 扇区数
+    hdr.writeUInt32LE(1, 48) // 目录扇区
+    hdr.writeUInt32LE(4096, 56) // mini stream 阈值
+    hdr.writeUInt32LE(2, 60) // mini FAT
+    hdr.writeUInt32LE(1, 64)
+    hdr.writeUInt32LE(0xfffffffe, 68)
+    for (let i = 0; i < 109; i++) hdr.writeUInt32LE(i === 0 ? 0 : 0xffffffff, 76 + i * 4)
+
+    const fat = Buffer.alloc(S, 0xff)
+    ;[0xfffffffd, 0xfffffffe, 0xfffffffe, 0xfffffffe]
+      .forEach((v, i) => fat.writeUInt32LE(v, i * 4))
+
+    const entry = (name, type, start, size, child = 0xffffffff) => {
+      const e = Buffer.alloc(128)
+      const raw = Buffer.concat([Buffer.from(name, 'utf16le'), Buffer.alloc(2)])
+      raw.copy(e)
+      e.writeUInt16LE(raw.length, 64)
+      e.writeUInt8(type, 66)
+      e.writeUInt8(1, 67)
+      e.writeUInt32LE(0xffffffff, 68)
+      e.writeUInt32LE(0xffffffff, 72)
+      e.writeUInt32LE(child, 76)
+      e.writeUInt32LE(start, 116)
+      e.writeUInt32LE(size, 120)
+      return e
+    }
+    const dir = Buffer.alloc(S)
+    entry('Root Entry', 5, 3, S, 1).copy(dir, 0)
+    entry('WordDocument', 2, 0, content.length).copy(dir, 128)
+    const minifat = Buffer.alloc(S, 0xff)
+    minifat.writeUInt32LE(0xfffffffe, 0)
+    const mini = Buffer.alloc(S)
+    content.copy(mini)
+    return new Uint8Array(Buffer.concat([hdr, fat, dir, minifat, mini]))
+  }
+
+  const docParas = await extractWordText(makeDoc('张三的请假申请\n因病请假三天'), '请假.doc')
+  check(docParas.length === 1 && docParas[0].includes('张三的请假申请'),
+    '.doc 能从 WordDocument 流里扫出正文')
+  check(!/[\ufffd]/.test(docParas[0]), '.doc 里的中文没被拆成乱码')
+
+  const badDoc = await extractWordText(new Uint8Array([1, 2, 3]), 'x.doc').catch((e) => e.message)
+  check(badDoc === '不是有效的 Word 文档', '损坏的 doc 给一句人话，而不是静默空白')
+}
+
 console.log('\n▶ 弱网首屏：图表库按需且不挡首页，图标不整包进产物')
 {
   const iconNames = new Set(Object.keys(Icons))
