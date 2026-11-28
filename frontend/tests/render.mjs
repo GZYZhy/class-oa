@@ -3371,6 +3371,13 @@ console.log('\n▶ 投票能暂停：暂停不是结束')
     && /createBallotReport/.test(voteApi) && /downloadBallotReport/.test(voteApi),
   '计票报告按钮按 report_generated_at 在「生成 / 下载」之间切换')
 
+  // 域外账号也能当监票人/计票人：本场表决人在投票名单里，域外账号得单独拉
+  check((voteSrc.match(/<el-option-group[^>]*label="域外账号">/g) || []).length === 2,
+    '监票人、计票人两个下拉都带上「域外账号」这一组')
+  check(/getBallotReportSigners/.test(voteSrc)
+    && /export function getBallotReportSigners[\s\S]{0,120}?\/ballot-report\/signers/.test(voteApi),
+  '域外签字人名单走单独接口，不和投票名单混在一起')
+
   check(/export function lockPoll[\s\S]{0,200}?\/lock`[\s\S]{0,60}?method: 'post'/.test(voteApi)
     && /export function unlockPoll[\s\S]{0,200}?\/unlock`[\s\S]{0,60}?method: 'post'/.test(voteApi),
     'lockPoll / unlockPoll 都是 POST')

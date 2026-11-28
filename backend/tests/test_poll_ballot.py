@@ -312,6 +312,90 @@ def test_tally_report_file_missing(b, tmp_path):
     assert b.client.post(url, json=body).status_code == 400
 
 
+def test_tally_report_external_signer(b, tmp_path):
+    """监票人/计票人可以是域外账号（老师等协助人员）
+
+    域外账号没有 Student 行、也不在表决名单里，但监票人常是他们，所以：
+    - 名单接口单独列他们，并标出有没有签字图；
+    - 有签字图就印在落款，且**图与姓名同一行、整块靠右**；
+    - 没签字图也照样能选，落款留手写横线。
+    """
+    import pymupdf
+
+    report_path = tmp_path / "tally_reports"
+    ext, ext2 = "demo_teacher", "demo_teacher2"
+    name, name2 = "示例老师", "示例老师二"
+
+    poll = _create(b)
+    ids = {c["name"]: c["id"] for c in poll["ballot"]["candidates"]}
+    voter = _client(b, PEOPLE[0][0])
+    assert _submit(voter, poll["id"], [
+        {"candidate_id": ids["候选人甲"], "mark": "agree"},
+        {"candidate_id": ids["候选人乙"], "mark": "abstain"},
+        {"candidate_id": ids["候选人丙"], "mark": "disagree"},
+    ]).status_code == 200
+    voter.close()
+    assert b.client.post(f"/api/polls/{poll['id']}/close").status_code == 200
+
+    # 一个有签字图，一个没有
+    r = b.client.post("/api/admin/external-users", data={
+        "login_name": ext, "display_name": name, "password": "extpass123", "role": "admin",
+    }, files={"sign_photo": ("sign.png", PNG, "image/png")})
+    assert r.status_code < 300, r.text
+    r = b.client.post("/api/admin/external-users", data={
+        "login_name": ext2, "display_name": name2, "password": "extpass123", "role": "committee",
+    })
+    assert r.status_code < 300, r.text
+
+    signers_url = f"/api/polls/{poll['id']}/ballot-report/signers"
+    rows = b.client.get(signers_url).json()
+    assert {row["student_no"] for row in rows} == {ext, ext2}
+    by_no = {row["student_no"]: row for row in rows}
+    assert by_no[ext]["has_sign_photo"] is True
+    assert by_no[ext2]["has_sign_photo"] is False
+    assert by_no[ext]["name"] == name and by_no[ext]["is_external"] is True
+
+    # 对这场没有管理权的人拿不到名单（越权一律 404）
+    outsider = _client(b, PEOPLE[0][0])
+    assert outsider.get(signers_url).status_code == 404
+    outsider.close()
+
+    url = f"/api/polls/{poll['id']}/ballot-report"
+    body = {"attendees_expected": 6, "attendees_present": 5}
+    r = b.client.post(url, json={
+        **body, "supervisor_no": ext, "counter_no": ext2,
+    })
+    assert r.status_code == 200, r.text
+    assert (report_path / f"{poll['id']}.pdf").read_bytes() == r.content
+
+    page = pymupdf.open(stream=r.content, filetype="pdf")[0]
+    text = "".join(page.get_text().split())
+    # 两个域外账号都印上了姓名（一个带图、一个只有手写横线）
+    assert f"监票人：{name}" in text
+    assert f"计票人：{name2}" in text
+
+    # 图与姓名同一行：两块的垂直区间有重叠，且都落在页面右半边
+    blocks = page.get_text("dict")["blocks"]
+    images = [bl for bl in blocks if bl["type"] == 1]
+    names = [
+        bl for bl in blocks
+        if bl["type"] == 0 and name in "".join(
+            span["text"] for line in bl["lines"] for span in line["spans"]
+        )
+    ]
+    assert images and names
+    img_box, name_box = images[0]["bbox"], names[0]["bbox"]
+    assert min(img_box[3], name_box[3]) - max(img_box[1], name_box[1]) > 0, "图与姓名不在同一行"
+    assert img_box[0] > page.rect.width / 2, "落款没有靠右"
+
+    # 选了没签字的域外账号也要在日志里说明「未上传签字」
+    detail = b.rows(
+        "SELECT detail FROM operation_logs WHERE action = '生成计票报告' ORDER BY id DESC LIMIT 1"
+    )[0][0]
+    assert f"监票人 {name}（印签字）" in detail
+    assert f"计票人 {name2}（未上传签字）" in detail
+
+
 def test_percent_rounds_half_up(b):
     """同意率正好 .5 个百分点时要四舍五入向上
 

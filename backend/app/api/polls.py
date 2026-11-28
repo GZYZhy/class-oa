@@ -70,7 +70,7 @@ from ..services.ballot_pdf_service import (
     generate_tally_report_pdf,
     tally_report_path,
 )
-from ..services.student_photo_service import sign_photo_path
+from ..services.student_photo_service import sign_photo_path, user_sign_photo_path
 from ..services.poll_service import (
     STATUS_CLOSED,
     STATUS_LOCKED,
@@ -1311,23 +1311,34 @@ def export_ballots_pdf(
 
 
 def _report_signer(db: Session, poll: Poll, student_no: str, label: str) -> tuple[str, Path | None]:
-    """把「监票人/计票人」的学号换成（姓名, 签字图路径）
+    """把「监票人/计票人」的账号换成（姓名, 签字图路径）
 
-    三条口径：
+    四条口径：
 
-    1. **只能是本场有权表决的人**。名单以外的人不签这场报告；顺带也挡住了
+    1. **在册学生只能是本场有权表决的人**。名单以外的学生不签这场报告；顺带也挡住了
        「拿任意学号套出别人的签字图」这种玩法 —— 名单里的人，发起人本来就在
        投票名单里看得见。
-    2. **没传过签字就留空**，不报错：报告照出，落款处打印出来手写补签。
-    3. 学号为空返回 ("", None)，即「不签」。
+    2. **域外账号（老师、协助人员）同样能签**。他们没有 Student 行、也不在表决
+       名单里，监票人却常是他们；签字图存在 users.sign_photo，按 is_external 分流。
+    3. **没传过签字就留空**，不报错：报告照出，落款处打印出来手写补签。
+    4. 学号为空返回 ("", None)，即「不签」。
 
     签字图是敏感件，所以调用方把「谁被印上了签字」写进操作日志。
     """
     no = (student_no or "").strip()
     if not no:
         return "", None
+    account = db.query(User).filter(User.student_no == no).first()
+    if account is not None and account.is_external:
+        path = user_sign_photo_path(account)
+        if path is not None and not path.exists():
+            path = None
+        return (display_name(db, account) or no), path
     if not is_target(db, poll.id, no):
-        raise HTTPException(status_code=400, detail=f"{label}必须是本场有权表决的同学")
+        raise HTTPException(
+            status_code=400,
+            detail=f"{label}必须是本场有权表决的同学，或域外账号",
+        )
     student = db.query(Student).filter(Student.student_no == no).first()
     if not student:
         raise HTTPException(status_code=400, detail=f"{label}不在学生名单里")
@@ -1336,6 +1347,43 @@ def _report_signer(db: Session, poll: Poll, student_no: str, label: str) -> tupl
         # 库里记着有签字但文件没了：当作没签，别让整份报告生不出来
         path = None
     return (student.name or no), path
+
+
+@router.get(
+    "/{poll_id}/ballot-report/signers",
+    summary="能当监票人/计票人的域外账号（发起人/管理员）",
+)
+def tally_report_external_signers(
+    poll_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """可签这份报告的**域外账号**名单，本场表决人前端从投票名单里取
+
+    只列域外账号：在册学生已经在「投票名单」那个下拉里了，两边合起来才是完整的
+    可选范围（`_report_signer` 也只认这两类）。域外账号没有 Student 行，前端拿不到
+    他们，所以单开一个接口。
+
+    `has_sign_photo` 给前端标一句「没上传签字，落款会留手写横线」，不隐藏 ——
+    监票人本人是谁比有没有图更重要。
+    """
+    _load_manageable(db, poll_id, user, is_admin(user))
+    rows = (
+        db.query(User)
+        .filter(User.is_external == True)  # noqa: E712 —— SQLAlchemy 的 == 是有意的
+        .order_by(User.student_no)
+        .all()
+    )
+    result = []
+    for row in rows:
+        path = user_sign_photo_path(row)
+        result.append({
+            "student_no": row.student_no,
+            "name": display_name(db, row) or row.student_no,
+            "is_external": True,
+            "has_sign_photo": bool(path and path.exists()),
+        })
+    return result
 
 
 @router.post(
