@@ -129,11 +129,11 @@
           </div>
           <div class="sr-weekend">
             <div>
-              <p class="sr-label">六日加班日程</p>
+              <p class="sr-label">周末加班日程</p>
               <strong>{{ report.weekend_events }} 个</strong>
             </div>
             <div>
-              <p class="sr-label">六日加班时长</p>
+              <p class="sr-label">周末加班时长</p>
               <strong>{{ weekendText }}</strong>
             </div>
             <span class="sr-offhours-note">周六、周日</span>
@@ -423,10 +423,10 @@ watch(range, () => {
 }
 .sr-offhours,
 .sr-weekend {
-  display: flex;
-  align-items: flex-end;
-  gap: 24px;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: end;
+  gap: 6px 24px;
   margin-top: 14px;
   padding: 12px;
   border-radius: 8px;
@@ -440,7 +440,8 @@ watch(range, () => {
   font-size: 15px;
 }
 .sr-offhours-note {
-  margin-left: auto;
+  grid-column: 1 / -1;
+  margin-top: 2px;
   color: var(--el-text-color-secondary);
   font-size: 12px;
 }
