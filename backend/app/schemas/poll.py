@@ -154,7 +154,7 @@ class PollQuestionResponse(BaseModel):
 class PollBallotMarkIn(BaseModel):
     candidate_id: int | None = Field(None, description="候选人 ID；另选他人为空")
     candidate_name: str = Field("", max_length=50, description="另选他人姓名")
-    mark: str = Field(..., description="agree / disagree / abstain")
+    mark: str | None = Field(None, description="agree / disagree / abstain；另选他人不需要")
     writein_order: int | None = Field(None, ge=1, description="另选他人顺序")
 
 

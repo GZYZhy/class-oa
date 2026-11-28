@@ -275,6 +275,18 @@
                 </div>
               </template>
 
+              <template v-else-if="watermarkResult.source_type === 'poll'">
+                <el-icon><CircleCheck /></el-icon>
+                检测到水印：{{ watermarkResult.file_title }}
+                <div class="extract-hint">
+                  导出人 <strong>{{ watermarkResult.user_name || watermarkResult.user_no }}</strong>
+                  于 <strong>{{ formatDateTime(watermarkResult.accessed_at) }}</strong> 导出
+                </div>
+                <div class="extract-hint">
+                  选票 PDF 不写文件访问日志，水印记录的是导出人和导出时间
+                </div>
+              </template>
+
               <template v-else>
                 <el-icon><CircleCheck /></el-icon>
                 检测到水印：

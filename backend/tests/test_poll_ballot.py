@@ -81,8 +81,8 @@ def test_ballot_create_and_valid_invalid_submission(b):
     r = _submit(c4, poll["id"], [
         {"candidate_id": candidates["候选人甲"], "mark": "agree"},
         {"candidate_id": candidates["候选人乙"], "mark": "agree"},
-        {"candidate_id": candidates["候选人丙"], "mark": "agree"},
-        {"candidate_id": None, "candidate_name": "另选人", "mark": "agree", "writein_order": 1},
+        {"candidate_id": candidates["候选人丙"], "mark": "disagree"},
+        {"candidate_id": None, "candidate_name": "另选人", "writein_order": 3},
     ])
     assert r.status_code == 200, r.text
     assert r.json()["my_ballot"]["is_valid"] is False
@@ -97,7 +97,27 @@ def test_ballot_create_and_valid_invalid_submission(b):
     assert stats["writeins"] == [{"name": "另选人", "count": 1}]
     by_name = {row["name"]: row for row in stats["candidates"]}
     assert by_name["候选人甲"]["agree"] == 2
-    assert by_name["候选人丙"]["agree"] == 1
+    assert by_name["候选人丙"]["agree"] == 0
+    assert by_name["候选人丙"]["disagree"] == 2
+
+
+def test_writein_requires_opposing_candidate_above(b):
+    poll = _create(b)
+    candidates = {c["name"]: c["id"] for c in poll["ballot"]["candidates"]}
+    voter = _client(b, PEOPLE[1][0])
+    r = _submit(voter, poll["id"], [
+        {"candidate_id": candidates["候选人甲"], "mark": "agree"},
+        {"candidate_id": candidates["候选人乙"], "mark": "agree"},
+        {"candidate_id": candidates["候选人丙"], "mark": "disagree"},
+        # 栏位 1 对应候选人甲；他不是“不同意”，这个另选要被忽略
+        {"candidate_id": None, "candidate_name": "无效另选人", "writein_order": 1},
+    ])
+    assert r.status_code == 200, r.text
+    assert r.json()["my_ballot"]["agree_count"] == 2
+    assert r.json()["my_ballot"]["is_valid"] is True
+    marks = r.json()["my_ballot"]["marks"]
+    assert not any(m["candidate_name"] == "无效另选人" for m in marks)
+    voter.close()
 
 
 def test_named_ballot_can_be_viewed_but_anonymous_cannot(b):
@@ -152,6 +172,15 @@ def test_ballot_pdf_zip_named_and_anonymous(b):
         assert page.rect.width > page.rect.height, "选票 PDF 应为横版"
         end = datetime.fromisoformat(poll["end_at"])
         assert f"{end.year}年{end.month}月{end.day}日" in text
+        assert "导出自投票" in text
+        assert "第1张/共1张" in text
+        from app.services.pdf_watermark_service import (
+            TOKEN_SOURCE_POLL_BALLOT, extract_watermark, parse_watermark_token,
+        )
+        token = extract_watermark(pdf)
+        parsed = parse_watermark_token(token or "")
+        assert parsed and parsed["source"] == TOKEN_SOURCE_POLL_BALLOT
+        assert parsed["user_no"] == ADMIN
 
     anonymous = _create(b, anonymous=True)
     ac = {c["name"]: c["id"] for c in anonymous["ballot"]["candidates"]}

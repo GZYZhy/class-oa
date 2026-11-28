@@ -51,7 +51,15 @@ from ..schemas import (
     PollBallotSubmitIn,
     PollBallotResultResponse,
 )
-from ..services import account_name, log_operation, notify, recipients, settle_topic
+from ..services import (
+    TOKEN_SOURCE_POLL_BALLOT,
+    account_name,
+    log_operation,
+    make_watermark_token,
+    notify,
+    recipients,
+    settle_topic,
+)
 from ..services.list_filters import keyword_like
 from ..services.ballot_pdf_service import generate_ballot_zip
 from ..services.poll_service import (
@@ -982,6 +990,148 @@ def submit_ballot(
     by_id = {candidate.id: candidate for candidate in candidates}
 
     candidate_marks: dict[int, str] = {}
+    writeins: dict[int, str] = {}
+    for row in data.marks:
+        if row.candidate_id is not None:
+            mark = (row.mark or "").strip()
+            if mark not in ("agree", "disagree", "abstain"):
+                raise HTTPException(status_code=400, detail="选票符号不合法")
+            candidate = by_id.get(row.candidate_id)
+            if not candidate:
+                raise HTTPException(status_code=400, detail="选票里包含未知候选人")
+            if candidate.id in candidate_marks:
+                raise HTTPException(status_code=400, detail="同一候选人不能重复填写符号")
+            candidate_marks[candidate.id] = mark
+        else:
+            name = (row.candidate_name or "").strip()
+            if not name:
+                raise HTTPException(status_code=400, detail="另选他人姓名不能为空")
+            order = row.writein_order
+            # 另选栏与候选人一一对应（第 N 格对应第 N 名候选人）
+            if order is None or not 1 <= order <= len(candidates):
+                raise HTTPException(status_code=400, detail="另选他人栏位不合法")
+            if order in writeins:
+                raise HTTPException(status_code=400, detail="另选他人栏位不能重复")
+            writeins[order] = name
+
+    # 没填的候选人按弃权处理，保证每张票的版式完整
+    for candidate in candidates:
+        candidate_marks.setdefault(candidate.id, "abstain")
+
+    # 只有对应候选人的符号是「不同意」，这一格的另选才有效；
+    # 有效的另选视作对另选人投同意，无效的另选部分直接不计数也不落库。
+    ordered_candidates = sorted(candidates, key=lambda item: (item.sort or 0, item.id))
+    valid_writeins: dict[int, str] = {}
+    for order, name in writeins.items():
+        target = ordered_candidates[order - 1]
+        if candidate_marks.get(target.id) == "disagree":
+            valid_writeins[order] = name
+
+    agree_count = sum(1 for mark in candidate_marks.values() if mark == "agree")
+    agree_count += len(valid_writeins)
+    is_valid = agree_count <= (config.max_winners or 1)
+    invalid_reason = "" if is_valid else "同意人数超过应选人数"
+
+    submission = PollBallotSubmission(
+        poll_id=poll_id,
+        student_no=user.student_no,
+        student_name=account_name(db, user),
+        ballot_date=(data.ballot_date or "").strip()[:50],
+        submitted_at=datetime.now(),
+        is_valid=is_valid,
+        invalid_reason=invalid_reason,
+        agree_count=agree_count,
+    )
+    db.add(submission)
+    try:
+        db.flush()
+        db.add_all([
+            PollBallotMark(
+                poll_id=poll_id,
+                submission_id=submission.id,
+                candidate_id=candidate_id,
+                candidate_name=by_id[candidate_id].name,
+                mark=mark,
+            )
+            for candidate_id, mark in candidate_marks.items()
+        ])
+        db.add_all([
+            PollBallotMark(
+                poll_id=poll_id,
+                submission_id=submission.id,
+                candidate_id=None,
+                candidate_name=name,
+                mark="agree",
+                writein_order=order,
+            )
+            for order, name in valid_writeins.items()
+        ])
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="你已经投过票了，不能重复投票")
+
+    settle_topic(db, f"poll:{poll.id}", student_no=user.student_no)
+
+    # 投满只通知发起人，不自动结束；并发下可能多人同时看到「满了」，
+    # full_notified_at 保证只发一次
+    if poll.full_notified_at is None:
+        target_count = (
+            db.query(PollTarget).filter(PollTarget.poll_id == poll.id).count()
+        )
+        if target_count and voted_count(db, poll.id) >= target_count:
+            poll.full_notified_at = datetime.now()
+            notify(
+                db,
+                background,
+                recipients(db, only_no=poll.creator_no),
+                f"投票已满：{poll.title}",
+                f"{target_count} 位表决人已全部投票；投票不会自动结束，可以继续查看或手动结束。",
+                level="active",
+                page=share_path("vote", poll_share_token(poll.id)),
+                topic=f"poll:{poll.id}",
+            )
+            db.commit()
+
+    # 投票本身**不写操作日志**：一次投票一人一条，几十条会把日志淹掉。
+    # 「谁投了什么」由 ballots 接口负责（记名时），那里才是该看的地方
+    return detail(db, poll, user.student_no, admin)
+
+
+@router.post(
+    "/{poll_id}/ballot",
+    response_model=PollDetailResponse,
+    summary="提交电子选票（选票模式）",
+)
+def submit_ballot(
+    poll_id: int,
+    data: PollBallotSubmitIn,
+    background: BackgroundTasks,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """一人一张，提交后不能改；超过应选人数仍保存，但标记为无效票"""
+    admin = is_admin(user)
+    poll = _load_visible(db, poll_id, user, admin)
+    if poll.mode != "ballot":
+        raise HTTPException(status_code=400, detail="这不是选票模式的投票")
+    status = poll_status(poll)
+    if status == STATUS_LOCKED:
+        raise HTTPException(status_code=400, detail="投票已暂停，等发起人解锁后才能继续投")
+    if status != STATUS_OPEN:
+        raise HTTPException(status_code=400, detail="投票还没开始或已经结束")
+    if not is_target(db, poll_id, user.student_no):
+        raise HTTPException(status_code=400, detail="你不在本次投票的表决范围内")
+    if has_voted(db, poll_id, user.student_no):
+        raise HTTPException(status_code=400, detail="你已经投过票了，不能重复投票")
+
+    config = ballot_config(db, poll_id)
+    candidates = ballot_candidates(db, poll_id)
+    if not config or not candidates:
+        raise HTTPException(status_code=400, detail="这场选票还没有配置候选人")
+    by_id = {candidate.id: candidate for candidate in candidates}
+
+    candidate_marks: dict[int, str] = {}
     writeins: dict[int, tuple[str, str]] = {}
     for row in data.marks:
         mark = (row.mark or "").strip()
@@ -1116,8 +1266,15 @@ def export_ballots_pdf(
     )
     if not config or not submissions:
         raise HTTPException(status_code=400, detail="还没有可导出的选票")
+    exported_at = datetime.now()
+    token = make_watermark_token(
+        poll.id, user.student_no, timestamp=int(exported_at.timestamp()),
+        source=TOKEN_SOURCE_POLL_BALLOT,
+    )
     content = generate_ballot_zip(
-        poll, config, candidates, submissions, bool(poll.anonymous)
+        poll, config, candidates, submissions, bool(poll.anonymous),
+        exported_at=exported_at,
+        watermark_token=token,
     )
     filename = f"{poll.title or '选票'}_选票.zip"
     return Response(

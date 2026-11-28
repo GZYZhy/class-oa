@@ -24,6 +24,7 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 from ..models import Poll, PollBallotCandidate, PollBallotConfig, PollBallotSubmission
 from ..config import BASE_DIR
 from ..utils.pdf_kit import _font
+from .pdf_watermark_service import add_invisible_watermark
 
 MARK_TEXT = {"agree": "○", "disagree": "×", "abstain": ""}
 MAX_COLUMNS_PER_BLOCK = 12
@@ -130,14 +131,14 @@ def _ballot_tables(
     styles: dict,
     page_width: float,
 ) -> list[Table]:
-    """一张表里同时放候选人、符号、另选他人和符号，保持连续边框。
+    """候选人、符号和另选他人放在同一张表里，保持连续边框。
 
-    候选人多时按均衡列宽分块；每块里的另选栏与这块候选栏一一对应。
+    另选他人不再显示序号，也没有独立符号行：对应候选人为不同意时，
+    这一格的姓名本身视作同意另选人。
     """
     max_cols = max(1, min(20, config.columns_per_row or MAX_COLUMNS_PER_BLOCK))
     label_w = 64
     by_order = {order: name for order, name, _mark in writeins}
-    by_mark = {order: mark for order, _name, mark in writeins}
     tables = []
     start = 0
     for size in _block_sizes(len(candidates), max_cols):
@@ -146,20 +147,16 @@ def _ballot_tables(
         header = [Paragraph("候选人", styles["label"])]
         symbols = [Paragraph("符号", styles["label"])]
         writein_names = [Paragraph("另选他人", styles["label"])]
-        writein_symbols = [Paragraph("符号", styles["label"])]
         for offset, candidate in enumerate(chunk, start=start + 1):
             header.append(Paragraph(candidate.name or "", styles["cell"]))
             symbols.append(
                 Paragraph(MARK_TEXT.get(marks.get(candidate.id, "abstain"), ""), styles["cell"])
             )
             writein_names.append(Paragraph(by_order.get(offset, ""), styles["cell"]))
-            writein_symbols.append(
-                Paragraph(MARK_TEXT.get(by_mark.get(offset, "abstain"), ""), styles["cell"])
-            )
         table = Table(
-            [header, symbols, writein_names, writein_symbols],
+            [header, symbols, writein_names],
             colWidths=[label_w] + [col_w] * size,
-            rowHeights=[30, 28, 30, 28],
+            rowHeights=[30, 28, 30],
         )
         table.setStyle(TableStyle([
             ("GRID", (0, 0), (-1, -1), 0.8, colors.black),
@@ -178,6 +175,11 @@ def generate_ballot_pdf(
     config: PollBallotConfig,
     candidates: Iterable[PollBallotCandidate],
     submission: PollBallotSubmission | None = None,
+    *,
+    exported_at: datetime | None = None,
+    index: int = 1,
+    total: int = 1,
+    watermark_token: str | None = None,
 ) -> bytes:
     """生成一张选票 PDF；submission 为空时是空白模板"""
     candidates = list(candidates)
@@ -230,8 +232,25 @@ def generate_ballot_pdf(
         date_text = "　　年　　月　　日"
     story.append(Paragraph(date_text, styles["date"]))
 
-    doc.build(story)
-    return buf.getvalue()
+    exported_at = exported_at or datetime.now()
+    footer = (
+        f"导出自投票“{poll.title or '未命名投票'}”，"
+        f"导出时间 {exported_at:%Y-%m-%d %H:%M}，"
+        f"第{index}张/共{total}张"
+    )
+
+    def _draw_footer(canvas, doc_obj):
+        canvas.saveState()
+        canvas.setFont(_ballot_font(), 8)
+        canvas.setFillColor(colors.HexColor("#666666"))
+        canvas.drawCentredString(page_w / 2, 7 * mm, footer)
+        canvas.restoreState()
+
+    doc.build(story, onFirstPage=_draw_footer, onLaterPages=_draw_footer)
+    pdf = buf.getvalue()
+    if watermark_token:
+        pdf = add_invisible_watermark(pdf, watermark_token)
+    return pdf
 
 
 def generate_ballot_zip(
@@ -240,13 +259,23 @@ def generate_ballot_zip(
     candidates: list[PollBallotCandidate],
     submissions: list[PollBallotSubmission],
     anonymous: bool,
+    *,
+    exported_at: datetime | None = None,
+    watermark_token: str | None = None,
 ) -> bytes:
     """打包已提交选票；记名按学号_姓名_选票，不记名按选票_序号"""
     buf = io.BytesIO()
+    exported_at = exported_at or datetime.now()
     ordered = sorted(submissions, key=lambda row: (row.submitted_at or datetime.min, row.id))
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         for index, submission in enumerate(ordered, start=1):
-            pdf = generate_ballot_pdf(poll, config, candidates, submission)
+            pdf = generate_ballot_pdf(
+                poll, config, candidates, submission,
+                exported_at=exported_at,
+                index=index,
+                total=len(ordered),
+                watermark_token=watermark_token,
+            )
             if anonymous:
                 name = f"选票_{index:04d}.pdf"
             else:
