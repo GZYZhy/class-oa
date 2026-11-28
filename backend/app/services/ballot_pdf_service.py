@@ -14,15 +14,43 @@ from typing import Iterable
 
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
-from reportlab.lib.pagesizes import A4
+from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from ..models import Poll, PollBallotCandidate, PollBallotConfig, PollBallotSubmission
+from ..config import BASE_DIR
 from ..utils.pdf_kit import _font
 
 MARK_TEXT = {"agree": "○", "disagree": "×", "abstain": ""}
+MAX_COLUMNS_PER_BLOCK = 12
+
+
+def _block_sizes(total: int, max_cols: int) -> list[int]:
+    """候选人多时平均分块，避免出现 10+2 这种第二行被拉得很宽的情况"""
+    if total <= 0:
+        return []
+    blocks = (total + max_cols - 1) // max_cols
+    base, extra = divmod(total, blocks)
+    return [base + 1] * extra + [base] * (blocks - extra)
+FANGSONG_FONT = "FangSong"
+FANGSONG_PATH = BASE_DIR / "assets" / "fonts" / "ZhuqueFangsong-Regular.ttf"
+_fangsong_registered = False
+
+
+def _ballot_font() -> str:
+    """优先仿宋；字体文件缺失时退回项目已有的宋体，别让导出直接挂掉"""
+    global _fangsong_registered
+    if _fangsong_registered:
+        return FANGSONG_FONT
+    if FANGSONG_PATH.exists():
+        pdfmetrics.registerFont(TTFont(FANGSONG_FONT, str(FANGSONG_PATH)))
+        _fangsong_registered = True
+        return FANGSONG_FONT
+    return _font()
 
 
 def _safe_name(value: str) -> str:
@@ -30,7 +58,7 @@ def _safe_name(value: str) -> str:
 
 
 def _styles():
-    font = _font()
+    font = _ballot_font()
     return {
         "org": ParagraphStyle(
             "org", fontName=font, fontSize=13, leading=19, alignment=TA_CENTER,
@@ -102,11 +130,13 @@ def _candidate_table(
     page_width: float,
 ):
     """候选人表；超过每行列数时按块拆开"""
-    max_cols = max(1, min(20, config.columns_per_row or 8))
+    max_cols = max(1, min(20, config.columns_per_row or MAX_COLUMNS_PER_BLOCK))
     label_w = 64
     tables = []
-    for start in range(0, len(candidates), max_cols):
-        chunk = candidates[start:start + max_cols]
+    start = 0
+    for size in _block_sizes(len(candidates), max_cols):
+        chunk = candidates[start:start + size]
+        start += size
         col_w = (page_width - label_w) / len(chunk)
         header = [Paragraph("候选人", styles["label"])]
         symbols = [Paragraph("符号", styles["label"])]
@@ -128,32 +158,41 @@ def _candidate_table(
     return tables
 
 
-def _writein_table(writeins: list[tuple[int, str, str]], slots: int, styles: dict, page_width: float):
-    """另选他人：姓名 + 符号两行"""
-    slots = max(0, min(20, slots or 0))
+def _writein_tables(
+    writeins: list[tuple[int, str, str]], slots: int, styles: dict, page_width: float,
+) -> list[Table]:
+    """另选他人：姓名 + 符号两行；人多时按列拆块，避免一格挤成一团"""
+    slots = max(0, min(100, slots or 0))
     if not slots:
-        return None
+        return []
     label_w = 64
-    col_w = (page_width - label_w) / slots
-    names = [Paragraph("另选他人", styles["label"])]
-    marks = [Paragraph("符号", styles["label"])]
+    max_cols = MAX_COLUMNS_PER_BLOCK
     by_order = {order: name for order, name, _mark in writeins}
     by_mark = {order: mark for order, _name, mark in writeins}
-    for order in range(1, slots + 1):
-        names.append(Paragraph(by_order.get(order, ""), styles["cell"]))
-        marks.append(Paragraph(MARK_TEXT.get(by_mark.get(order, "abstain"), ""), styles["cell"]))
-    table = Table(
-        [names, marks],
-        colWidths=[label_w] + [col_w] * slots,
-        rowHeights=[30, 28],
-    )
-    table.setStyle(TableStyle([
-        ("GRID", (0, 0), (-1, -1), 0.8, colors.black),
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
-        ("BACKGROUND", (0, 0), (0, -1), colors.Color(0.97, 0.97, 0.97)),
-    ]))
-    return table
+    tables = []
+    start = 1
+    for count in _block_sizes(slots, max_cols):
+        end = start + count - 1
+        col_w = (page_width - label_w) / count
+        names = [Paragraph("另选他人", styles["label"])]
+        symbols = [Paragraph("符号", styles["label"])]
+        for order in range(start, end + 1):
+            names.append(Paragraph(by_order.get(order, ""), styles["cell"]))
+            symbols.append(Paragraph(MARK_TEXT.get(by_mark.get(order, "abstain"), ""), styles["cell"]))
+        table = Table(
+            [names, symbols],
+            colWidths=[label_w] + [col_w] * count,
+            rowHeights=[30, 28],
+        )
+        table.setStyle(TableStyle([
+            ("GRID", (0, 0), (-1, -1), 0.8, colors.black),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+            ("BACKGROUND", (0, 0), (0, -1), colors.Color(0.97, 0.97, 0.97)),
+        ]))
+        tables.append(table)
+        start = end + 1
+    return tables
 
 
 def generate_ballot_pdf(
@@ -165,12 +204,11 @@ def generate_ballot_pdf(
     """生成一张选票 PDF；submission 为空时是空白模板"""
     candidates = list(candidates)
     styles = _styles()
-    font = _font()
     buf = io.BytesIO()
-    page_w, page_h = A4
-    margin = 18 * mm
+    page_w, page_h = landscape(A4)
+    margin = 14 * mm
     doc = SimpleDocTemplate(
-        buf, pagesize=A4,
+        buf, pagesize=landscape(A4),
         leftMargin=margin, rightMargin=margin,
         topMargin=margin, bottomMargin=margin,
         title=f"{poll.title or '选票'}",
@@ -195,8 +233,8 @@ def generate_ballot_pdf(
         story.append(table)
         story.append(Spacer(1, 4))
 
-    writein_table = _writein_table(writeins, config.writein_slots or 0, styles, usable)
-    if writein_table is not None:
+    # 另选他人栏数与候选人数量一致：示例选票有多少候选人就有多少另选栏
+    for writein_table in _writein_tables(writeins, len(candidates), styles, usable):
         story.append(writein_table)
         story.append(Spacer(1, 4))
 
@@ -210,12 +248,13 @@ def generate_ballot_pdf(
                 story.append(Paragraph(line, styles["body"]))
 
     story.append(Spacer(1, 18))
-    date_text = ""
-    if submission and submission.ballot_date:
-        date_text = submission.ballot_date
-    elif submission and submission.submitted_at:
-        date_text = submission.submitted_at.strftime("%Y年%m月%d日")
-    story.append(Paragraph(date_text or "　　年　　月　　日", styles["date"]))
+    # 选票日期统一用投票截止日期，不再由填票人自填
+    end_at = poll.end_at
+    if end_at:
+        date_text = f"{end_at.year}年{end_at.month}月{end_at.day}日"
+    else:
+        date_text = "　　年　　月　　日"
+    story.append(Paragraph(date_text, styles["date"]))
 
     doc.build(story)
     return buf.getvalue()

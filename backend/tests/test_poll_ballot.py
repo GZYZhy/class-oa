@@ -40,7 +40,6 @@ def _create(b, anonymous=False):
             "subtitle": "候选人按姓氏笔画为序排列",
             "instructions": "1.应选 2 名。\\n2.同意的画○。",
             "max_winners": 2,
-            "writein_slots": 1,
             "columns_per_row": 8,
             "candidates": [
                 {"name": "候选人甲"},
@@ -53,11 +52,8 @@ def _create(b, anonymous=False):
     return r.json()
 
 
-def _submit(client, pid, marks, date="2026年11月28日"):
-    return client.post(f"/api/polls/{pid}/ballot", json={
-        "ballot_date": date,
-        "marks": marks,
-    })
+def _submit(client, pid, marks):
+    return client.post(f"/api/polls/{pid}/ballot", json={"marks": marks})
 
 
 def test_ballot_create_and_valid_invalid_submission(b):
@@ -152,6 +148,10 @@ def test_ballot_pdf_zip_named_and_anonymous(b):
         assert "测试党支部委员会委员选票" in text
         assert "候选人甲" in text
         assert "○" in text
+        page = pymupdf.open(stream=pdf, filetype="pdf")[0]
+        assert page.rect.width > page.rect.height, "选票 PDF 应为横版"
+        end = datetime.fromisoformat(poll["end_at"])
+        assert f"{end.year}年{end.month}月{end.day}日" in text
 
     anonymous = _create(b, anonymous=True)
     ac = {c["name"]: c["id"] for c in anonymous["ballot"]["candidates"]}

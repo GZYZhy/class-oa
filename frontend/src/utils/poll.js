@@ -153,7 +153,7 @@ export function blankBallot() {
     instructions: '',
     max_winners: 1,
     writein_slots: 1,
-    columns_per_row: 8,
+    columns_per_row: 12,
     candidates: [{ name: '' }]
   }
 }
