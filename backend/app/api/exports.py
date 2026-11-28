@@ -367,10 +367,17 @@ def request_detail(
     if not applicant_is_admin and any(
         student.student_no != req.student_no for student in students
     ):
-        sensitive_fields = [
-            ExportDetailField(prop=f, label=FIELD_MAP[f]["label"])
+        candidates = [
+            (f, FIELD_MAP[f]["label"])
             for f in raw_fields
             if f not in COMMITTEE_VISIBLE_FIELDS
+        ]
+        # 个人信息表固定带三张照片，其中实地采集照片班委平时看不到
+        if req.export_type == TYPE_PDF:
+            candidates.append(("on_site_photo", "实地照片"))
+        sensitive_fields = [
+            ExportDetailField(prop=prop, label=label)
+            for prop, label in candidates
         ]
     sensitive_notice = ""
     if sensitive_fields:
