@@ -525,7 +525,10 @@ def test_ballot_pdf_zip_named_and_anonymous(b):
         assert page.rect.width > page.rect.height, "选票 PDF 应为横版"
         end = datetime.fromisoformat(poll["end_at"])
         assert f"{end.year}年{end.month}月{end.day}日" in text
-        assert "导出自投票" in text
+        from app.config import settings as _settings
+        site = _settings.site_name.strip() or _settings.app_name
+        assert f"导出自“{site}”" in text
+        assert "导出自投票" not in text, "页脚只写站点大标题，不再写投票名"
         assert "第1张/共1张" in text
         assert "投票人姓名：学生02" in text
         from app.services.pdf_watermark_service import (
