@@ -219,13 +219,13 @@ const ballotResult = ref(null)
 const tallySorted = ref(false)
 
 /**
- * 这一页是不是「结果页」：投票已结束、发起人已把结果发布出来，且我不是有管理权的人
- * （有管理权的人看结果回「投票管理」，这一页对他们不算结果页）。
- * 是结果页就只摆统计 —— 自己的答卷和统计挤在一页，重点会被冲淡，
- * 要看自己那张回执去管理端明细里翻。
+ * 这一页是不是「结果页」：在范围内 + 结果已发布（后端 results_visible 已经把
+ * 「投票结束 + 发起人发布」算好了，有管理权的人恒为 true）。
+ * 是结果页就只摆统计 —— 谁打开都一样，含发起人/管理员；自己的答卷和统计挤在
+ * 一页重点会被冲淡，要看自己那张回执去管理端明细里翻。
  */
 const resultsOnPage = computed(() =>
-  !!(poll.value?.in_scope && poll.value?.results_visible && !poll.value?.can_manage)
+  !!(poll.value?.in_scope && poll.value?.results_visible)
 )
 
 /**
@@ -298,7 +298,7 @@ async function load() {
     poll.value = data
     justVoted.value = false
     ballotResult.value = null
-    if (data.mode === 'ballot' && data.results_visible && !data.can_manage) {
+    if (data.mode === 'ballot' && data.results_visible) {
       try {
         ballotResult.value = await getBallotResult(data.id)
       } catch {
@@ -344,7 +344,7 @@ async function handleBallotSubmit(payload) {
     ElMessage.success('选票已提交')
     justVoted.value = true
     poll.value = await getPollShareInfo(token.value)
-    if (poll.value.mode === 'ballot' && poll.value.results_visible && !poll.value.can_manage) {
+    if (poll.value.mode === 'ballot' && poll.value.results_visible) {
       ballotResult.value = await getBallotResult(poll.value.id)
     }
     applyShareMeta({ ...cardOf(poll.value), index: true })

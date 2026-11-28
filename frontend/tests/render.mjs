@@ -4045,6 +4045,16 @@ console.log('\n▶ 选项字母单占一格：名字的起点才对得齐')
     !publishedBallot.includes('bp-mark') && !publishedBallot.includes('bp-table') &&
     !publishedBallot.includes('以下是你当时提交的选票'),
   '结果发布后选票页只摆统计，本人那张选票不再回显')
+  // 发起人/管理员自己打开同一链接，看到的也是统计而不是自己的答卷
+  const publishedAsManager = stripComments((await renderShare({
+    status: 'closed', can_vote: false, has_voted: true, results_visible: true,
+    can_manage: true, voted_count: 3,
+    questions: VOTE_SHARE.questions.map((q) => ({ ...q, my_choices: [0], tallies: [2, 1] }))
+  })).html)
+  check(publishedAsManager.includes('投票结果') &&
+    !publishedAsManager.includes('vb-picked') &&
+    !publishedAsManager.includes('以下是你当时的选择'),
+  '结果发布后发起人/管理员在分享页也只摆统计，不回显自己的答卷')
 }
 
 console.log('\n▶ 审核页：受理环节 —— 没受理审批按钮是灰的，受理过才敢批')
@@ -6919,9 +6929,10 @@ console.log('\n▶ 选票模式：创建、填写、统计与导出')
   '学生分享页的选票摘要只在结果发布后出现')
   check(shareSrc.includes('resultsOnPage && poll.questions?.length') &&
     shareSrc.includes('const resultsOnPage = computed') &&
-    shareSrc.includes('!poll.value?.can_manage') &&
+    shareSrc.includes('poll.value?.in_scope && poll.value?.results_visible') &&
+    !shareSrc.includes('!poll.value?.can_manage') &&
     !shareSrc.includes('投票管理」里查看'),
-  '有管理权的人在填写页同样看不到统计，也不额外挂指引')
+  '结果发布后分享页对所有人（含发起人/管理员）都摆统计，不额外挂指引')
   check(voteSrc.includes('同意率按有权表决人数') &&
     shareSrc.includes('同意率按有权表决人数') &&
     voteSrc.includes('ballotResult.target_count') &&
