@@ -312,3 +312,31 @@ def test_review_list_filters_by_person_and_date(lb, label, path, table, sql, mod
     # 两个条件是「并且」：学生甲在 4 月没提过任何申请
     assert found(keyword="学生甲", start="2026-04-01") == set(), \
         f"{label}：姓名和日期一起用时是并且"
+
+
+def test_leave_optional_columns_null_from_db(lb):
+    """可选列在库里是 NULL 时，请假列表照样出参，给空串而不是 500
+
+    上面那张表是裸 SQL 塞的，本来就会留下 NULL；但那时告警是一条笼统的
+    「Internal Server Error」，看不出是哪一列。这里明确钉住：补列前的老行、
+    绕过 ORM 直接写库的脚本都会留下 NULL（Column 的 default 只管 ORM 那一层），
+    一行 NULL 不该让整个列表打不开。
+    """
+    sid = _sid(lb, S1)
+    # 只写必填列：出行方式、去向、驳回/补正理由、两级签字这些全都留在 NULL
+    lb.run(
+        "INSERT INTO leave_requests (student_id, student_no, student_name, leave_type, "
+        " start_at, end_at, reason, status, created_at) "
+        "VALUES (?, ?, ?, '事假', ?, ?, '家里有事', 'pending', ?)",
+        sid, S1, S1_NAME, EARLY, LATE, EARLY,
+    )
+
+    r = lb.client.get("/api/leaves")
+    assert r.status_code == 200, r.text
+    row = r.json()[0]
+    for key in (
+        "travel_mode", "travel_detail", "destination", "destination_phone",
+        "reject_reason", "correction_reason", "advisor_opinion",
+        "advisor_sign_name", "college_opinion", "college_sign_no",
+    ):
+        assert row[key] == "", f"{key}：库里是 NULL，出参应该是空串"
