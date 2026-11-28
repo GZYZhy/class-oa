@@ -31,7 +31,7 @@ from reportlab.platypus import (
 
 from ..models import Poll, PollBallotCandidate, PollBallotConfig, PollBallotSubmission
 from ..config import BASE_DIR
-from ..utils.pdf_kit import _font
+from ..utils.pdf_kit import _font, _title_font
 from .pdf_watermark_service import add_invisible_watermark
 
 MARK_TEXT = {"agree": "○", "disagree": "×", "abstain": ""}
@@ -70,13 +70,15 @@ def _safe_name(value: str) -> str:
 
 def _styles():
     font = _ballot_font()
+    # 只有标题换思源宋体，其余（含机构名、正文、落款）仍是仿宋
+    title_font = _title_font()
     return {
         "org": ParagraphStyle(
             "org", fontName=font, fontSize=13, leading=19, alignment=TA_CENTER,
             spaceAfter=2,
         ),
         "title": ParagraphStyle(
-            "title", fontName=font, fontSize=18, leading=25, alignment=TA_CENTER,
+            "title", fontName=title_font, fontSize=18, leading=25, alignment=TA_CENTER,
             spaceAfter=2,
         ),
         "subtitle": ParagraphStyle(
@@ -344,8 +346,9 @@ def _report_styles() -> dict:
     """
     font = _ballot_font()
     return {
+        # 计票报告的标题同样用思源宋体，正文（问候语、正文、表格、落款）保持仿宋
         "title": ParagraphStyle(
-            "r-title", fontName=font, fontSize=22, leading=34,
+            "r-title", fontName=_title_font(), fontSize=22, leading=34,
             alignment=TA_CENTER, spaceAfter=20,
         ),
         "greet": ParagraphStyle("r-greet", fontName=font, fontSize=12, leading=24),

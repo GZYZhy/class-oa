@@ -9,8 +9,9 @@
    （export_service 生成学生信息表跑的也是它）。
 
 模板的排版数值（列宽、行高、行距、单元格内缩进）全部量自那份 docx，见下面的常量；表外内容
-（标题、学院、三行备注）照模板复刻。字体用 assets/fonts/NotoSerifSC-Regular.ttf，reportlab 会把它**子集嵌入**
-PDF，于是拿到 PDF 的机器不装宋体也不会变方块。
+（标题、学院、三行备注）照模板复刻。字体用 assets/fonts/ZhuqueFangsong-Regular.ttf（仿宋），reportlab
+会把它**子集嵌入** PDF，于是拿到 PDF 的机器不装仿宋也不会变方块；仿宋缺的生僻字由宋体顶上，
+两套字体逐字符等宽，所以换字体不动任何一行的高度与折行（见 pdf_kit.FONT_NAME）。
 
 **reportlab 那几条脾气**（连续空格被折叠、没有避头尾、段内 `<img>` 不计行高、横向溢出是静默的）
 和对付它们的机件都在 utils/pdf_kit.py —— 那是这个文件与电动车那两份**共用**的一份，
@@ -39,7 +40,6 @@ from .pdf_kit import (  # noqa: F401
     LINE_H,
     MIN_SIGN_W,
     SHRINK,
-    _BoldParagraph,
     _c,
     _CANNOT_START,
     _date_cn,
@@ -53,6 +53,7 @@ from .pdf_kit import (  # noqa: F401
     _sign_tag,
     _sp,
     _style,
+    _title_style,
     _w,
 )
 
@@ -315,7 +316,9 @@ def generate_leave_pdf(
     水印不在这里加（接口层调 pdf_watermark_service.add_invisible_watermark）。
     """
     story = [
-        _BoldParagraph(f"{settings.school}{TITLE_SUFFIX}", _style(TITLE_SIZE, 18, TA_CENTER)),
+        # 标题用更粗的宋体 SemiBold，字重比正文重一档；
+        # 现在有了真正的 SemiBold 字重，描边去掉 —— 它本身就比正文重，再描就黑成一片了
+        _Paragraph(f"{settings.school}{TITLE_SUFFIX}", _title_style(TITLE_SIZE, 18)),
         _p(f"学院：{settings.college}"),
         _build_table(
             student, leave,

@@ -260,6 +260,19 @@ def test_tally_report_pdf(b, tmp_path):
     generated = r.content
     assert (report_path / f"{poll['id']}.pdf").read_bytes() == generated
 
+    # 报告只有标题用思源宋体，正文仍是仿宋（标题纯中文，换字体不挪位置；
+    # 正文含 ASCII，标题字体的 ASCII 是比例宽度，换过去会重新折行 —— 见 pdf_kit.TITLE_FONT_NAME）
+    import pymupdf
+
+    page = pymupdf.open(stream=generated, filetype="pdf")[0]
+    spans = [s for bl in page.get_text("dict")["blocks"]
+             for line in bl.get("lines", []) for s in line["spans"]]
+    titles = [s for s in spans if round(s["size"], 1) == 22.0]  # 标题是全篇唯一的 22pt
+    assert titles and all(s["font"] == "NotoSerifSC-SemiBold" for s in titles), "计票报告标题该是思源宋体"
+    # 正文里不许再出现标题字体（标题以外的字体集合里没有它）；不钉死「只有仿宋」——
+    # 报告里本来就有 reportlab 默认字体留下的片段（水印层空文本之类）
+    assert "NotoSerifSC-SemiBold" not in {s["font"] for s in spans if s not in titles}
+
     # 第二个人再点生成：被挡下，不能出「同一场投票的第二份报告」
     r = b.client.post(url, json={**body, "title": "重新生成试试"})
     assert r.status_code == 400 and "只能生成一次" in r.json()["detail"]

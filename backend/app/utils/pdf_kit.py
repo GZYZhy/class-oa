@@ -22,6 +22,7 @@ leave_pdf 里几百处 `_p(...)` 才不用每处补参数。**别的文档别沾
 """
 
 import logging
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -41,11 +42,29 @@ logger = logging.getLogger(__name__)
 
 # ---------- 字体 ----------
 
-FONT_NAME = "ZhuqueFangsong"
+# 正文一律朱雀仿宋。两份模板（请假审批表、电动车那两份）原件里本来就是仿宋/宋体混排，
+# 换字体只改字形，**不改任何版式数值**：这两套字体同属 GB2312 体系，逐字符等宽
+# （全角 1em、半角 0.5em，实测连 ASCII、全角空格、标点都一模一样），所以换行位置、
+# 行高、缩进、签字行的余量算术全都不用动。
+FONT_NAME = "FangSong"
+# 朱雀仿宋带全套 GB18030，理论上不缺字；姓名里的生僻字（堃、喆、玥、赟…）也都在里面。
+# 缺字时把那几个字单独换成宋体（也逐字符等宽，所以混排同样不动版式）。
+# 找不到补字字体时就不补 —— 生僻字会印成空格，但表照常出得来。
+SUPPLEMENT_NAME = "NotoSerifSC-Regular"
 # 找不到字体文件时的兜底：reportlab 内置的中文 CID 字体，**不嵌入**（换机器可能变方块）。
 # 正常走不到这儿 —— assets/fonts 随镜像走（backend/Dockerfile 是 COPY . .）
 FALLBACK_FONT = "STSong-Light"
 FONT_PATH = BASE_DIR / "assets" / "fonts" / "ZhuqueFangsong-Regular.ttf"
+SUPPLEMENT_PATH = BASE_DIR / "assets" / "fonts" / "NotoSerifSC-Regular.ttf"
+
+# 思源宋体：**只给标题用**（请假表、电动车那两份的抬头行，计票单 / 计票报告的标题）。
+#
+# 为什么正文不能跟着换：标题字体的 ASCII 是**比例宽度**（数字 0.62em、字母 0.56em 上下），
+# 不像仿宋/宋体那样钉在 0.5em —— 请假表里的「2026年10月17日」用 12pt 排，仿宋 84pt 宽、
+# 标题字体 95.5pt。学号、电话、身份证、车次全是 ASCII，真换过去这些格子会重新折行、缩字号，
+# 行高和版面就跟着变了。标题行是纯中文（全角 1em，两套字体一样），所以换过去一行都不动。
+TITLE_FONT_NAME = "NotoSerifSC-SemiBold"
+TITLE_FONT_PATH = BASE_DIR / "assets" / "fonts" / "NotoSerifSC-SemiBold.ttf"
 
 # _p() / _style() 的默认字号与行距，见模块头上那段说明
 BODY = 12.0
@@ -57,6 +76,19 @@ LINE_H = 15.6
 FRAME_PAD = 6
 
 _font_cache: str | None = None
+_title_cache: str | None = None
+# 各字体自己的 cmap：只用来判断「这个字有没有字形」
+_main_cmap: set[int] = set()
+_title_cmap: set[int] = set()
+_supp_cmap: set[int] = set()
+_supp_name: str | None = None
+
+
+def _cmap(name: str) -> set[int]:
+    """字体里真有字形的码位集合。**排除 .notdef** —— 缺字时 cmap 里也会有它"""
+    face = pdfmetrics.getFont(name).face
+    return {code for code, glyph in (getattr(face, "charToGlyph", {}) or {}).items()
+            if glyph != ".notdef"}
 
 
 def _font() -> str:
@@ -66,6 +98,7 @@ def _font() -> str:
         if FONT_PATH.exists():
             # 必须是纯 TTF：TTFont 不认 .ttc（微软那个 simsun.ttc 是字体集）
             pdfmetrics.registerFont(TTFont(FONT_NAME, str(FONT_PATH)))
+            _main_cmap.update(_cmap(FONT_NAME))
             _font_cache = FONT_NAME
         else:
             pdfmetrics.registerFont(UnicodeCIDFont(FALLBACK_FONT))
@@ -73,6 +106,91 @@ def _font() -> str:
                            FONT_PATH, FALLBACK_FONT)
             _font_cache = FALLBACK_FONT
     return _font_cache
+
+
+def _title_font() -> str:
+    """注册标题用的思源宋体（进程内一次），返回字体名
+
+    字体文件不在就退回正文那套仿宋 —— 标题字形差一点可以接受，出不了 PDF 不行。
+    """
+    global _title_cache
+    if _title_cache is None:
+        if TITLE_FONT_PATH.exists():
+            try:
+                pdfmetrics.registerFont(TTFont(TITLE_FONT_NAME, str(TITLE_FONT_PATH)))
+                _title_cmap.update(_cmap(TITLE_FONT_NAME))
+                _title_cache = TITLE_FONT_NAME
+            except Exception:  # 字体文件坏了同理：退回公文字体，别让整份材料生不出来
+                logger.warning("标题字体 %s 注册失败，标题退回公文字体", TITLE_FONT_PATH)
+                _title_cache = _font()
+        else:
+            logger.warning("找不到标题字体 %s，标题退回公文字体", TITLE_FONT_PATH)
+            _title_cache = _font()
+    return _title_cache
+
+
+def _title_style(size: float, leading: float, align=TA_CENTER, **kw) -> ParagraphStyle:
+    """标题样式：字号 / 行距照旧，只把字体换成思源宋体（见 TITLE_FONT_NAME 那段）"""
+    return _style(size, leading, align, fontName=_title_font(), **kw)
+
+
+def _supplement() -> str | None:
+    """注册补字字体（仿宋缺的那几个生僻字由它顶），没有字体文件就是 None"""
+    global _supp_name
+    if _font() != FONT_NAME:  # 主字体都没找到、用的是 CID 兜底：补字没有意义
+        return None
+    if _supp_name is None and SUPPLEMENT_PATH.exists():
+        try:
+            pdfmetrics.registerFont(TTFont(SUPPLEMENT_NAME, str(SUPPLEMENT_PATH)))
+            _supp_cmap.update(_cmap(SUPPLEMENT_NAME))
+            _supp_name = SUPPLEMENT_NAME
+        except Exception:  # 字体文件坏了也不许让整张表生不出来
+            logger.warning("补字字体 %s 注册失败，生僻字会缺字", SUPPLEMENT_PATH)
+    return _supp_name
+
+
+# 段落里已有的排版标签（<br/>、<img .../>）：补字只能动标签外面的文字
+_TAG_RE = re.compile(r"<[^<>]*>")
+
+
+def _mix(text: str, main_cmap: set[int] | None = None) -> str:
+    """把主字体里没有的字用内联 ``<font name="NotoSerifSC-Regular">`` 包起来，其余一个字不动
+
+    为什么要包：朱雀仿宋也会缺极少数罕用字，学生姓名、事由里的生僻字（堃、喆、玥…）
+    它没有字形，直接排会印成空白 —— 那比字体不统一严重得多（名字缺字 = 单据作废）。
+
+    为什么可以包：两套字体逐字符等宽（见上面 FONT_NAME 那段），单字换字体不改变任何
+    一行的总宽，所以折行位置、缩进、签字行余量都不会跟着变。段落里若一个缺字都没有
+    （绝大多数情况），返回的就是原串，reportlab 那边连 frags 都不会多切一份。
+
+    *main_cmap* 是「这段文字的主字体字表」，默认正文那套仿宋；标题行传标题字体的（见 _Paragraph）。
+    """
+    supp = _supplement()
+    if supp is None or not text:
+        return text
+    main = _main_cmap if main_cmap is None else main_cmap
+
+    def swap(part: str) -> str:
+        """一段纯文字：缺字的连续片段包一层 <font>，其余原样"""
+        if not part:
+            return part
+        chunks: list[tuple[bool, str]] = []
+        for ch in part:
+            missing = ord(ch) not in main and ord(ch) in _supp_cmap
+            if chunks and chunks[-1][0] == missing:
+                chunks[-1] = (missing, chunks[-1][1] + ch)
+            else:
+                chunks.append((missing, ch))
+        return "".join(f'<font name="{supp}">{s}</font>' if missing else s
+                       for missing, s in chunks)
+
+    out, pos = [], 0
+    for match in _TAG_RE.finditer(text):
+        out.append(swap(text[pos:match.start()]))
+        out.append(match.group())      # 标签原样穿过去，别包进 <font>
+        pos = match.end()
+    out.append(swap(text[pos:]))
+    return "".join(out)
 
 
 def _sp(n: int) -> str:
@@ -89,10 +207,13 @@ def _sp(n: int) -> str:
 
 
 def _style(size: float = BODY, leading: float = LINE_H, align=TA_LEFT, *, name: str = "pdfkit",
-           **kw) -> ParagraphStyle:
-    """一个段落样式。*name* 只是给人看的：ParagraphStyle 不进全局 stylesheet，重名无害"""
+           fontName: str | None = None, **kw) -> ParagraphStyle:
+    """一个段落样式。*name* 只是给人看的：ParagraphStyle 不进全局 stylesheet，重名无害
+
+    *fontName* 不给就是正文那套仿宋；标题行传标题字体（见 _title_style）。
+    """
     return ParagraphStyle(
-        name, fontName=_font(), fontSize=size, leading=leading, alignment=align,
+        name, fontName=fontName or _font(), fontSize=size, leading=leading, alignment=align,
         spaceBefore=0, spaceAfter=0, **kw,
     )
 
@@ -126,6 +247,15 @@ class _Paragraph(Paragraph):
     只动真有问题的段落，别的段落一个字都不会挪。**推标点要是让这一段落多占一行，就不推** ——
     标点自己占个行首只是不好看，整张表多出一页是真不能用（见下面 wrap 里那段注释）。
     """
+
+    def __init__(self, text, style=None, *args, **kw):
+        # 生僻字在这就把字体换成补字字体（见 _mix），wrap / draw 一个字都不用改。
+        # 标题行是思源宋体，它自己的字表跟仿宋不一样，缺字得按**它的** cmap 判；比字体名
+        # 而不是比 _title_font() —— 后者在字体文件缺失时会返回仿宋，那样正文段落会被误判成标题。
+        # `and _title_cmap`：表是空的（没注册成功）就当普通段落处理，空表会把每个字都判成缺字
+        title_cmap = _title_cmap if (
+            _title_cmap and style is not None and style.fontName == TITLE_FONT_NAME) else None
+        super().__init__(_mix(text, title_cmap), style, *args, **kw)
 
     def wrap(self, availWidth, availHeight):
         width, height = Paragraph.wrap(self, availWidth, availHeight)
@@ -172,24 +302,12 @@ def _c(text: str | None) -> Paragraph | str:
     return _p(text, align=TA_CENTER) if text else ""
 
 
-class _BoldParagraph(Paragraph):
-    """标题的假粗体：同一行往右挪 0.35pt 描两遍，笔画就厚了一圈
-
-    模板里的标题是加粗的，不这样处理 PDF 上的标题会比原样细一圈。reportlab 也不是不能真描边
-    （``2 Tr``），但那个操作符只挂在 textobject 上、段落内部又自己建 textobject，
-    插不进手 —— 描两遍只要三行，也不改任何度量。
-    """
-
-    def draw(self):
-        super().draw()
-        self.canv.saveState()
-        self.canv.translate(0.35, 0)
-        super().draw()
-        self.canv.restoreState()
-
-
 def _w(text: str, size: float = BODY) -> float:
-    """一段文字的精确宽度。**用这个反算余量，不要字面数空格**"""
+    """一段文字的精确宽度。**用这个反算余量，不要字面数空格**
+
+    仿宋与补字字体逐字符等宽，所以这里按主字体量出来的宽度 = 段落里混排后实际占的宽度；
+    缺字（两套字体都没有的字形）那边也一致 —— TTFont 对没映射的码位给的都是 1em。
+    """
     return pdfmetrics.stringWidth(text, _font(), size)
 
 
