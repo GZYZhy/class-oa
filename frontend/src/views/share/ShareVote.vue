@@ -151,6 +151,7 @@
           <p class="sv-hint">
             已投 {{ poll.voted_count }} 人，当前收到选票 {{ ballotResult.total_submissions }} 张，
             有效 {{ ballotResult.valid_count }} 张，无效 {{ ballotResult.invalid_count }} 张。
+            同意率按有权表决人数（{{ ballotResult.target_count }} 人）计算。
           </p>
           <el-table :data="ballotResult.candidates" size="small" border>
             <el-table-column label="候选人" min-width="120">

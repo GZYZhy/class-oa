@@ -3339,10 +3339,12 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 返回有效/无效票数、候选人同意/不同意/弃权、同意率和另选他人汇总。结果未发布时普通参与者不可见。
 
+同意率（`percent`）= 同意票数 ÷ **有权表决人数**（`target_count`，即表决范围人数）：选票是「应选 N 名」的选举，得票要对全体有表决权的人成立才算数，按有效票数算会把「来投票的人少」藏起来。无效票不进分子。
+
 **响应**
 
 - `200` `PollBallotResultResponse` — 成功
-  - 字段：`total_submissions`、`valid_count`、`invalid_count`、`candidates[]`、`writeins[]`、`results_pending`
+  - 字段：`total_submissions`、`valid_count`、`invalid_count`、`target_count`、`candidates[]`、`writeins[]`、`results_pending`
 
 ### 导出全部选票 PDF（发起人/管理员）
 

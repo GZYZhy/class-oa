@@ -6827,6 +6827,11 @@ console.log('\n▶ 选票模式：创建、填写、统计与导出')
   check(shareSrc.includes('poll.results_visible && ballotResult') &&
     shareSrc.includes('当前收到选票'),
   '学生分享页的选票摘要只在结果发布后出现')
+  check(voteSrc.includes('同意率按有权表决人数') &&
+    shareSrc.includes('同意率按有权表决人数') &&
+    voteSrc.includes('ballotResult.target_count') &&
+    shareSrc.includes('ballotResult.target_count'),
+  '两端都写明同意率的分母是表决范围人数，不让人把它当成得票率')
   check(apiSrc.includes("`/polls/${id}/ballot`") &&
     apiSrc.includes("`/polls/${id}/ballot-result`") &&
     apiSrc.includes("`/polls/${id}/ballots/pdf`"),

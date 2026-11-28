@@ -113,6 +113,9 @@ def test_ballot_create_and_valid_invalid_submission(b):
     assert stats["total_submissions"] == 2
     assert stats["valid_count"] == 1
     assert stats["invalid_count"] == 1
+    # 同意率的分母是表决范围人数（管理员 + 5 人），不是有效票数
+    assert stats["target_count"] == 6
+    assert {row["name"]: row for row in stats["candidates"]}["候选人甲"]["percent"] == 17
     # 整张无效的那票不进统计：它的另选人也不算
     assert stats["writeins"] == []
     by_name = {row["name"]: row for row in stats["candidates"]}
@@ -141,6 +144,28 @@ def test_writein_requires_opposing_candidate_above(b):
     voter.close()
 
 
+def test_agree_rate_is_against_whole_scope(b):
+    """同意率 = 同意票数 / 有权表决人数：只来一两个人投票时不会显示成 100%"""
+    poll = _create(b)
+    candidates = {c["name"]: c["id"] for c in poll["ballot"]["candidates"]}
+    voter = _client(b, PEOPLE[0][0])
+    assert _submit(voter, poll["id"], [
+        {"candidate_id": candidates["候选人甲"], "mark": "agree"},
+        {"candidate_id": candidates["候选人乙"], "mark": "agree"},
+        {"candidate_id": candidates["候选人丙"], "mark": "abstain"},
+    ]).status_code == 200
+    voter.close()
+
+    assert b.client.post(f"/api/polls/{poll['id']}/close").status_code == 200
+    stats = b.client.get(f"/api/polls/{poll['id']}/ballot-result").json()
+    assert stats["valid_count"] == 1
+    assert stats["target_count"] == 6, "分母是表决范围人数（管理员 + 5 人）"
+    rows = {row["name"]: row for row in stats["candidates"]}
+    assert rows["候选人甲"]["agree"] == 1
+    assert rows["候选人甲"]["percent"] == 17  # 1 / 6 = 16.7%
+    assert rows["候选人丙"]["percent"] == 0
+
+
 def test_writein_joins_result_table_with_mark(b):
     """有效另选人计入统计，并作为 [另选] 行出现在结果表格里"""
     poll = _create(b)
@@ -163,7 +188,8 @@ def test_writein_joins_result_table_with_mark(b):
     assert rows["张三"]["is_writein"] is True
     assert rows["张三"]["agree"] == 1
     assert rows["张三"]["disagree"] == 0
-    assert rows["张三"]["percent"] == 100
+    # 1 票 / 6 个有权表决的人
+    assert rows["张三"]["percent"] == 17
     assert rows["候选人甲"]["is_writein"] is False
     # 另选行排在候选人之后
     assert [row["name"] for row in stats["candidates"]][-1] == "张三"
