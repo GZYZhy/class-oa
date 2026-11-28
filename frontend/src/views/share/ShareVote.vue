@@ -73,32 +73,24 @@
             title="投票已提交"
           />
           <template v-if="poll.mode === 'ballot'">
+            <!-- 只读态的说明：不记名只留一句「已提交」，记名把本人选票回显出来 -->
             <el-alert
-              v-if="poll.has_voted && poll.anonymous"
-              type="success"
+              v-if="ballotNotice"
+              :type="ballotNotice.type"
               :closable="false"
               show-icon
               class="sv-alert"
-              title="选票已提交"
-              description="不记名选票提交后不再提供查看。"
+              :title="ballotNotice.title"
+              :description="ballotNotice.description"
             />
             <BallotPaper
-              v-else-if="!poll.has_voted || poll.my_ballot"
+              v-if="!poll.has_voted || poll.my_ballot"
               :poll="poll"
               :submission="poll.my_ballot"
               :readonly="!poll.can_vote"
               :submitting="submitting"
               @submit="handleBallotSubmit"
               @close="router.push('/vote')"
-            />
-            <el-alert
-              v-else
-              type="info"
-              :closable="false"
-              show-icon
-              class="sv-alert"
-              title="暂时不能填写选票"
-              :description="poll.status === 'closed' ? '投票已经结束' : '当前不在可填写状态'"
             />
           </template>
           <VoteBallot
@@ -229,6 +221,38 @@ const justVoted = ref(false)
 const ballotResult = ref(null)
 /** 结果是否按得票从多到少排；只是看的习惯，换一场不用重设 */
 const tallySorted = ref(false)
+
+/**
+ * 选票只读态的说明句：能填时什么都不说，不能填时按「投没投过 + 记名与否」决定说哪句。
+ * 不记名票后端根本不下发本人选票，所以这里只给一句「已提交」，不假装回显。
+ */
+const ballotNotice = computed(() => {
+  const p = poll.value
+  if (!p || p.mode !== 'ballot' || p.can_vote) return null
+  // 刚交完由顶部那条「选票已提交」负责，别重复挂
+  if (justVoted.value) return null
+  const closed = p.status === 'closed'
+  if (p.has_voted && p.anonymous) {
+    return {
+      type: closed ? 'info' : 'success',
+      title: closed ? '投票已结束' : '选票已提交',
+      description: '不记名选票提交后不再提供查看。'
+    }
+  }
+  if (p.has_voted) {
+    return {
+      type: 'info',
+      title: closed ? '投票已结束，以下是你当时提交的选票' : '你已经提交过选票，不能改票',
+      description: ''
+    }
+  }
+  const title = {
+    pending: '投票还没开始，到时间后才能填写',
+    locked: '投票已暂停，等发起人解锁后才能继续',
+    closed: '投票已结束，你没有提交选票'
+  }[p.status] || '当前不能填写选票'
+  return { type: 'info', title, description: '' }
+})
 
 const loginHref = computed(() => `#/login?redirect=${encodeURIComponent(route.fullPath)}`)
 

@@ -8,13 +8,14 @@
   <div class="vb">
     <!-- 状态、记名方式、范围和时间都在分享页头部，这里不再重复一遍 -->
 
+    <!-- 不能投了就是只读回显：投过的说清楚「这是你的记录」，没投过的说明白「你没参与」 -->
     <el-alert
       v-if="!canVote && poll.has_voted"
-      type="success"
+      :type="closed ? 'info' : 'success'"
       :closable="false"
       show-icon
       class="vb-alert"
-      title="你已经投过票了"
+      :title="closed ? '投票已结束，以下是你当时的选择' : '你已经投过票了'"
     />
     <el-alert
       v-else-if="!canVote"
@@ -22,7 +23,7 @@
       :closable="false"
       show-icon
       class="vb-alert"
-      :title="blockReason"
+      :title="closed ? '投票已结束，你没有参与本次投票' : blockReason"
     />
 
     <p v-if="canVote" class="vb-hint">
@@ -112,6 +113,7 @@ const draft = reactive({})
 
 const canVote = computed(() => !props.readonly && !!props.poll?.can_vote)
 const blockReason = computed(() => voteBlockReason(props.poll))
+const closed = computed(() => props.poll?.status === 'closed')
 
 function fill(detail) {
   Object.keys(draft).forEach((key) => delete draft[key])
