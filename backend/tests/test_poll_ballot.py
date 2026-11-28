@@ -196,3 +196,43 @@ def test_ballot_pdf_zip_named_and_anonymous(b):
         import pymupdf
         anonymous_text = pymupdf.open(stream=zf.read("选票_0001.pdf"), filetype="pdf")[0].get_text()
         assert "投票人姓名" not in anonymous_text
+
+
+def test_ballot_pdf_five_per_row_and_breaks_pages(b):
+    """一行最多 5 名候选人：40 人拆成 8 张表；一张纸放不下时换页"""
+    names = [f"候选人{index:02d}" for index in range(1, 41)]
+    now = datetime.now()
+    r = b.client.post("/api/polls", json={
+        "title": "四十人选举",
+        "anonymous": False,
+        "mode": "ballot",
+        "start_at": (now - timedelta(hours=1)).strftime("%Y-%m-%d %H:%M"),
+        "end_at": (now + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M"),
+        "targets": [ADMIN] + [no for no, _ps in PEOPLE],
+        "ballot": {
+            "ballot_title": "四十人选举选票",
+            "max_winners": 1,
+            "candidates": [{"name": name} for name in names],
+        },
+    })
+    assert r.status_code == 200, r.text
+    poll = r.json()
+    assert len(poll["ballot"]["candidates"]) == 40
+
+    voter = _client(b, PEOPLE[0][0])
+    assert _submit(voter, poll["id"], [
+        {"candidate_id": poll["ballot"]["candidates"][0]["id"], "mark": "agree"},
+    ]).status_code == 200
+    voter.close()
+
+    r = b.client.get(f"/api/polls/{poll['id']}/ballots/pdf")
+    assert r.status_code == 200, r.text
+    with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
+        import pymupdf
+        doc = pymupdf.open(stream=zf.read(zf.namelist()[0]), filetype="pdf")
+        assert doc.page_count >= 2, "候选人很多时允许换页"
+        text = "".join(page.get_text() for page in doc)
+        # 8 张表共 8 个「另选他人」行标签，说明每行不超过 5 人
+        assert text.count("另选他人") == 8
+        for name in names:
+            assert name in text

@@ -294,14 +294,6 @@
               :disabled="startedLocked"
             />
           </el-form-item>
-          <el-form-item label="每行候选人数">
-            <el-input-number
-              v-model="form.ballot.columns_per_row"
-              :min="1"
-              :max="20"
-              :disabled="startedLocked"
-            />
-          </el-form-item>
           <el-form-item label="填票说明">
             <el-input
               v-model="form.ballot.instructions"
