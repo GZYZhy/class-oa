@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class LeaveRequestCreate(BaseModel):
@@ -16,6 +16,17 @@ class LeaveRequestCreate(BaseModel):
     travel_detail: str = Field("", max_length=200, description="行程（车次等）")
     destination: str = Field("", max_length=200, description="去向地址")
     destination_phone: str = Field("", max_length=20, description="去向联系电话")
+
+
+# 这些列在库里允许为 NULL，语义上「NULL 和空串一样 = 没填」：补列前的老行是
+# 空串，而绕过 ORM 直接写库的脚本（Column 的 default 只管 ORM 那一层）留下的是
+# NULL。出参统一归一成空串 —— 一行 NULL 不该把整个列表打成 500
+_BLANK_IF_NONE = (
+    "travel_mode", "travel_detail", "destination", "destination_phone",
+    "reject_reason", "correction_reason",
+    "advisor_opinion", "advisor_sign_no", "advisor_sign_name",
+    "college_opinion", "college_sign_no", "college_sign_name",
+)
 
 
 class LeaveRequestResponse(BaseModel):
@@ -56,6 +67,12 @@ class LeaveRequestResponse(BaseModel):
     college_sign_no: str = ""
     college_sign_name: str = ""
     has_college_sign: bool = False
+
+    @field_validator(*_BLANK_IF_NONE, mode="before")
+    @classmethod
+    def _blank_if_none(cls, value):
+        """库里是 NULL 就当空串出参（见 _BLANK_IF_NONE 的注释）"""
+        return "" if value is None else value
 
     class Config:
         from_attributes = True
