@@ -6990,6 +6990,37 @@ console.log('\n▶ 日程关联内容：编辑入口与空状态')
   check(editor.includes('原参与范围和权限'), '关联编辑提示核对参与范围与权限')
 }
 
+console.log('\n▶ 纯文本预览：txt 原样显示，md 按 Markdown 渲染')
+{
+  const src = readFileSync(`${ROOT}/src/components/FileViewer.vue`, 'utf8')
+  check(/\.\(txt\|md\|markdown\)\$/.test(src) && src.includes("return 'text'"), 'txt / md 走 text 分支')
+  check(src.includes('decodeText'), '解码交给 utils/plainText')
+  check(src.includes('renderMarkdown'), 'md 复用公用 Markdown 渲染器（内部过 DOMPurify）')
+
+  const branch = src.slice(src.indexOf("fileType === 'text'"), src.indexOf('<!-- 不支持的类型 -->'))
+  check(branch.includes('plain-text'), 'txt 用 <pre> 原样显示')
+  check(branch.includes('v-html="markdownHtml"'), 'md 走 v-html，内容只从 computed 出来')
+  check(src.includes('PLAIN_MAX_CHARS'), '长文本只留前一段并提示下载')
+
+  const { decodeText } = await server.ssrLoadModule('/src/utils/plainText.js')
+  check(decodeText(new TextEncoder().encode('第一次班会通知')) === '第一次班会通知', 'UTF-8 直接解')
+  // GBK 的「中文」是 D6 D0 CE C4：UTF-8 严格解会失败，才走到 GBK 那一支
+  check(decodeText(new Uint8Array([0xd6, 0xd0, 0xce, 0xc4])) === '中文', 'GBK 编码的文本能认出来')
+  check(decodeText(new Uint8Array([0xef, 0xbb, 0xbf, 0x41])) === 'A', 'UTF-8 BOM 被剥掉')
+  check(decodeText(new Uint8Array([0xff, 0xfe, 0x41, 0x00])) === 'A', 'UTF-16LE 带 BOM 能解')
+  check(decodeText(new Uint8Array(0)) === '', '空文件不抛错')
+
+  const binMsg = (() => {
+    try {
+      decodeText(new Uint8Array([1, 0, 2, 0, 3, 0, 4, 0, 5, 0]))
+      return ''
+    } catch (e) {
+      return e.message
+    }
+  })()
+  check(binMsg === '这不是文本文件，没法预览', '二进制文件给一句人话')
+}
+
 await server.close()
 
 console.log(`\n${'='.repeat(46)}`)
