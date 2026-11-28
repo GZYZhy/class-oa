@@ -37,6 +37,16 @@
         </div>
       </el-alert>
 
+      <div class="rc-title">
+        <p class="rc-tip">本次点名标题（可不填）</p>
+        <el-input
+          v-model="title"
+          maxlength="200"
+          clearable
+          placeholder="例如：晚自习点名"
+        />
+      </div>
+
       <div class="rc-scope-btns">
         <el-button size="large" :disabled="!counts.male" @click="startCall('男生')">
           <el-icon><Male /></el-icon>男生（{{ counts.male }}）
@@ -131,6 +141,7 @@ const loading = ref(false)
 const step = ref('scope')
 const scope = ref('全班')
 const baseScope = ref('全班')
+const title = ref('')
 const roster = ref([])   // 能参与点名的名单（open 时一次性拉回，已滤掉在校状态非正常的）
 const excluded = ref([]) // 被滤掉的人，只用来在第一步提示一句
 const queue = ref([])    // 本次要点的人（不含请假的）
@@ -178,6 +189,7 @@ function reset() {
   step.value = 'scope'
   scope.value = '全班'
   baseScope.value = '全班'
+  title.value = ''
   roster.value = []   // 一并清掉，否则拉取失败时会拿着上一轮的人数误报
   excluded.value = []
   queue.value = []
@@ -278,7 +290,11 @@ async function reportResult() {
         status: 'leave'
       }))
     ]
-    await createAttendance({ scope: scope.value, records })
+    await createAttendance({
+      scope: scope.value,
+      remark: title.value.trim(),
+      records
+    })
     emit('saved')
   } catch (e) {
     ElMessage.error(e?.response?.data?.detail || '点名结果保存失败')
@@ -375,6 +391,14 @@ defineExpose({ open })
 .rc-excluded-item {
   margin-right: 10px;
   white-space: nowrap;
+}
+
+.rc-title {
+  margin-bottom: 16px;
+}
+
+.rc-title .rc-tip {
+  margin-bottom: 8px;
 }
 
 .rc-scope-btns {

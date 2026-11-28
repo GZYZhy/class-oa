@@ -5419,6 +5419,9 @@ console.log('\n▶ 标题行与搜索：投票、学生、考勤、成绩、审�
   check(rollCallSrc.includes('function retryAbsent') && rollCallSrc.includes('function retryAll') &&
     rollCallSrc.includes("=== 'leave' ? 'leave' : 'present'"),
   '补点只带无应答人员，全部补点沿用原范围，请假按请假状态上报')
+  check(rollCallSrc.includes('v-model="title"') && rollCallSrc.includes('maxlength="200"') &&
+    rollCallSrc.includes("remark: title.value.trim()"),
+  '开始点名页可以填本次标题，空标题也照常提交')
   const checkinDetailSrc = src('/src/components/CheckinDetailDialog.vue')
   check(checkinDetailSrc.includes('label="迟到" value="late"'),
     '签到结算后的明细也能手动标记迟到')
