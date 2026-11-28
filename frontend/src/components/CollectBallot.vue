@@ -189,8 +189,7 @@ function uploadHint(question) {
   if (question.qtype === 'image') {
     return `JPG / PNG / WebP，单张 ≤${IMAGE_MAX_MB}MB，自动压缩`
   }
-  // 图片还是走图片题更好：图片题会压缩、有缩略图预览；附件题选了图片不压，原样上传
-  return `视频 / 音频 / 文档 / 压缩包，单个 ≤${FILE_MAX_MB}MB；图片请用「图片」题`
+  return `图片 / 视频 / 音频 / 文档 / 压缩包，单个 ≤${FILE_MAX_MB}MB`
 }
 
 function resetDraft() {

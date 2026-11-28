@@ -5255,7 +5255,6 @@ console.log('\n▶ 投票收集：双 Tab、七种题型、本人答卷与撤回
   check(ballotText.includes('提交这份答卷'), '整卷一个提交按钮')
   check(ballotText.includes('必答') && ballotText.includes('选答'), '必答/选答分别标出')
   check(ballotText.includes('发起人允许撤回'), '允许撤回时提前告诉答题人')
-  check(ballotText.includes('图片请用「图片」题'), '附件题顺带说明图片该走图片题')
 
   // 附件题在安卓微信里曾经只能从相册挑图：模板里共用一个 input、点之前改 accept，
   // X5 内核不认运行时改的值，附件题于是还带着图片题那一串 accept。现在是每次点
@@ -5266,6 +5265,12 @@ console.log('\n▶ 投票收集：双 Tab、七种题型、本人答卷与撤回
     '选文件每次新建一个 input，只有图片题设 accept')
   check(!/accept=/.test(fillBallotSrc) && !/fileInput/.test(fillBallotSrc),
     '附件题不设 accept，安卓微信才会弹出系统文件选择器')
+  // heic/heif 刻意不进图片题：iPhone 从相册选图时 iOS 自己就转成 JPEG 了，
+  // 只有文件管理器直挑的原文件才是 .heic，那种浏览器解不开、前端转码得引 wasm
+  const collectionSvc = src('/../backend/app/services/collection_service.py')
+  const imageSuffixLine = (collectionSvc.match(/^IMAGE_SUFFIXES = .*$/m) || [''])[0]
+  check(imageSuffixLine.includes('".jpg"') && !/heic|heif/.test(imageSuffixLine),
+    '图片题只收 JPG/PNG/WEBP，不收 heic（iOS 选图时已经转成 JPEG）')
 
   // ---------- 答卷详情：管理员删除、实时刷新 ----------
   const { html: respHtml } = await render(
