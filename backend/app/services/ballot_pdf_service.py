@@ -19,7 +19,9 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.lib.units import mm
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import (
+    KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle,
+)
 
 from ..models import Poll, PollBallotCandidate, PollBallotConfig, PollBallotSubmission
 from ..config import BASE_DIR
@@ -27,7 +29,8 @@ from ..utils.pdf_kit import _font
 from .pdf_watermark_service import add_invisible_watermark
 
 MARK_TEXT = {"agree": "○", "disagree": "×", "abstain": ""}
-MAX_COLUMNS_PER_BLOCK = 12
+# 一行最多 5 名候选人，多了另起一张表；一张纸放不下时整块换页
+MAX_COLUMNS_PER_BLOCK = 5
 
 
 def _block_sizes(total: int, max_cols: int) -> list[int]:
@@ -130,7 +133,6 @@ def _ballot_tables(
     candidates: list[PollBallotCandidate],
     marks: dict[int, str],
     writeins: list[tuple[int, str, str]],
-    config: PollBallotConfig,
     styles: dict,
     page_width: float,
 ) -> list[Table]:
@@ -139,7 +141,8 @@ def _ballot_tables(
     另选他人不再显示序号，也没有独立符号行：对应候选人为不同意时，
     这一格的姓名本身视作同意另选人。
     """
-    max_cols = max(1, min(20, config.columns_per_row or MAX_COLUMNS_PER_BLOCK))
+    # 版式固定按 5 列分块，不再走配置里的 columns_per_row
+    max_cols = MAX_COLUMNS_PER_BLOCK
     label_w = 64
     by_order = {order: name for order, name, _mark in writeins}
     tables = []
@@ -220,10 +223,10 @@ def generate_ballot_pdf(
         story.append(Spacer(1, 6))
 
     marks, writeins = _mark_map(submission)
-    # 候选人与另选他人放在同一张表里，中间不再出现第二张表的间隙
-    for table in _ballot_tables(candidates, marks, writeins, config, styles, usable):
-        story.append(table)
-        story.append(Spacer(1, 4))
+    # 候选人与另选他人放在同一张表里，中间不再出现第二张表的间隙；
+    # 一张表连在一起，当前页放不下就整块换到下一页
+    for table in _ballot_tables(candidates, marks, writeins, styles, usable):
+        story.append(KeepTogether([table, Spacer(1, 4)]))
 
     instructions = (config.instructions or "").strip()
     if instructions:

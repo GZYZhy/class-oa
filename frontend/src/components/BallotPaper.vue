@@ -83,11 +83,13 @@ const instructions = computed(() =>
 )
 const writeinSlots = reactive([])
 const marks = reactive({})
+/** 一行最多 5 名候选人，多了另起一张表，保证每格的符号按钮不折行 */
+const MAX_COLUMNS_PER_BLOCK = 5
 const columnsPerBlock = computed(() =>
-  Math.max(1, Math.min(20, ballot.value.columns_per_row || 12))
+  Math.max(1, Math.min(MAX_COLUMNS_PER_BLOCK, candidates.value.length))
 )
 
-/** 候选人多时按配置列数均衡分块，每块重复三行（候选人/符号/另选） */
+/** 候选人多时均衡分块，每块重复三行（候选人/符号/另选） */
 const candidateBlocks = computed(() => {
   const total = candidates.value.length
   if (!total) return []
@@ -253,7 +255,8 @@ async function handleSubmit() {
   width: 100%;
   border-collapse: collapse;
   table-layout: fixed;
-  min-width: 560px;
+  /* 一行最多 5 人：留够宽度，让 ○/×/空 三个按钮横着排不折行 */
+  min-width: 680px;
 }
 .bp-table + .bp-table {
   margin-top: 8px;
@@ -276,6 +279,11 @@ async function handleSubmit() {
 }
 .bp-symbols {
   display: inline-flex;
+  flex-wrap: nowrap;
+}
+.bp-symbols :deep(.el-radio-button__inner) {
+  padding: 5px 9px;
+  white-space: nowrap;
 }
 .bp-mark {
   font-size: 22px;

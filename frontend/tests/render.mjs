@@ -6767,6 +6767,12 @@ console.log('\n▶ 选票模式：创建、填写、统计与导出')
     !paperSrc.includes('bp-writein-no') && !paperSrc.includes('slot.mark') &&
     paperSrc.includes('须上方候选人为不同意'),
   '另选他人无序号无符号，且须上方候选人为不同意才可填写')
+  check(paperSrc.includes('MAX_COLUMNS_PER_BLOCK = 5') &&
+    !paperSrc.includes('columns_per_row') && !createSrc.includes('每行候选人数'),
+  '选票一行最多 5 名候选人，多了另起一张表，不再配置每行人数')
+  check(!readFileSync(`${ROOT}src/utils/poll.js`, 'utf8').includes('钢笔') &&
+    readFileSync(`${ROOT}src/utils/poll.js`, 'utf8').includes('表示赞成的人数（含另选他人）'),
+  '默认说明不再要求笔种，有效性按表示赞成人数判定')
   check(shareSrc.includes('<BallotPaper') && shareSrc.includes('handleBallotSubmit') &&
     shareSrc.includes('ballotResult.candidates'),
   '分享页可选票填写并展示统计')
