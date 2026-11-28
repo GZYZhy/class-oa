@@ -1,11 +1,16 @@
 """电子选票 PDF：一张 A4，按纸质选票版式绘制候选人、符号、另选他人和说明。
 
 现场只有填好的电子选票需要导出；空白模板后续可以复用同一个绘制函数。
+
+另有一份**计票报告**（`generate_tally_report_pdf`）：投票结束后由发起人/管理员生成，
+是一张竖版 A4 的公文式正文 + 得票情况表 + 监票人/计票人落款。它和选票不是同一版式，
+但字号、字体、水印、页脚这些基础设施是共用的，所以放在同一个模块里。
 """
 
 from __future__ import annotations
 
 import io
+import os
 import re
 import zipfile
 from datetime import datetime
@@ -16,11 +21,12 @@ from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.lib.units import mm
 from reportlab.platypus import (
-    KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle,
+    Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle,
 )
 
 from ..models import Poll, PollBallotCandidate, PollBallotConfig, PollBallotSubmission
@@ -300,3 +306,273 @@ def generate_ballot_zip(
                 name = f"{submission.student_no}_{submission.student_name}_选票.pdf"
             zf.writestr(_safe_name(name), pdf)
     return buf.getvalue()
+
+
+# ---------- 计票报告 ----------
+
+# 计票报告存档目录：每场只有一份，生成时写进这个目录，之后「下载」读的就是它。
+# 放 data/ 下面是因为 docker-compose 把 data 挂成了卷 —— 重建容器不会把签好字的
+# 报告弄丢；备份也只打包 data 一个目录。
+# 目录吃环境变量（照 LEAVE_DIR / EXPORT_DIR 的先例）：接口测试一起后端就会写文件，
+# 不给它一个临时目录，测试产物会落进真实数据目录，事后没人清得掉
+TALLY_REPORT_DIR = Path(
+    os.environ.get("TALLY_REPORT_DIR") or BASE_DIR / "data" / "tally_reports"
+)
+
+
+def tally_report_path(poll_id: int) -> Path:
+    """某场投票的计票报告存档路径（一份，文件名就是 poll_id）"""
+    return TALLY_REPORT_DIR / f"{poll_id}.pdf"
+
+
+# 签字图的框：宽 120pt 够写三四个字，高 34pt 不至于把两行落款撑得太开。
+# 框是「最大」不是「固定」——图按等比缩放，宽扁的签字不会变形
+SIGN_BOX = (120, 34)
+# 落款那一列多宽：比签字框稍宽，姓名长短不同也能左对齐
+SIGN_COL_W = 200
+# SimpleDocTemplate 给正文框默认留的内边距（左右各一份，共占 12pt 可用宽度）
+FRAME_PAD = 6
+# 没有可印的签字时，落款处印这条横线给人手写
+SIGN_UNDERLINE = "＿" * 7
+
+
+def _report_styles() -> dict:
+    """公文式正文：标题 22pt、正文 12pt 行距 24pt、首行缩进两个字
+
+    首行缩进用 absolute 的 firstLineIndent=24（两个 12pt 字），不用全角空格 ——
+    reportlab 对段首空格的处理跟浏览器不一样，用空格会缩得忽多忽少。
+    """
+    font = _ballot_font()
+    return {
+        "title": ParagraphStyle(
+            "r-title", fontName=font, fontSize=22, leading=34,
+            alignment=TA_CENTER, spaceAfter=20,
+        ),
+        "greet": ParagraphStyle("r-greet", fontName=font, fontSize=12, leading=24),
+        "body": ParagraphStyle(
+            "r-body", fontName=font, fontSize=12, leading=24,
+            firstLineIndent=24, spaceAfter=2,
+        ),
+        "head": ParagraphStyle(
+            "r-head", fontName=font, fontSize=11, leading=16, alignment=TA_CENTER,
+        ),
+        "cell": ParagraphStyle(
+            "r-cell", fontName=font, fontSize=11, leading=16, alignment=TA_CENTER,
+        ),
+        "sign": ParagraphStyle("r-sign", fontName=font, fontSize=12, leading=26),
+        "date": ParagraphStyle(
+            "r-date", fontName=font, fontSize=12, leading=24, alignment=TA_RIGHT,
+        ),
+    }
+
+
+def _vote_table(rows: list[dict], styles: dict, usable: float) -> Table:
+    """得票情况表：和页面上的票数表同一份数据、同样的列
+
+    另选他人的行没有 candidate_id，名字后标「（另选）」区分 —— 纸面上没法像网页那样
+    挂个 tag，只能写进名字里。
+    """
+    data = [[
+        Paragraph(text, styles["head"])
+        for text in ("候选人", "同意", "不同意", "弃权", "同意率")
+    ]]
+    for row in rows:
+        name = row.get("name") or ""
+        if row.get("is_writein"):
+            name = f"{name}（另选）"
+        data.append([
+            Paragraph(name, styles["cell"]),
+            Paragraph(str(row.get("agree", 0)), styles["cell"]),
+            Paragraph(str(row.get("disagree", 0)), styles["cell"]),
+            Paragraph(str(row.get("abstain", 0)), styles["cell"]),
+            Paragraph(f'{row.get("percent", 0)}%', styles["cell"]),
+        ])
+    table = Table(
+        data,
+        colWidths=[usable * 0.4] + [usable * 0.15] * 4,
+        hAlign="CENTER",
+        repeatRows=1,  # 候选人多到要换页时，表头跟着翻到下一页
+    )
+    table.setStyle(TableStyle([
+        ("GRID", (0, 0), (-1, -1), 0.8, colors.black),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("BACKGROUND", (0, 0), (-1, 0), colors.Color(0.94, 0.94, 0.94)),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    return table
+
+
+def _sign_flowable(sign: Path | None) -> Image | None:
+    """签字图缩到 SIGN_BOX 以内；读不出图就当没签（宁可留空也不能让报告生不出来）"""
+    if sign is None:
+        return None
+    try:
+        px_w, px_h = ImageReader(str(sign)).getSize()
+    except Exception:  # noqa: BLE001 —— 坏图/半截文件都可能，统一按「没签」处理
+        return None
+    if not px_w or not px_h:
+        return None
+    scale = min(SIGN_BOX[0] / px_w, SIGN_BOX[1] / px_h)
+    return Image(str(sign), width=px_w * scale, height=px_h * scale)
+
+
+def _signature_blocks(
+    supervisor_name: str,
+    supervisor_sign: Path | None,
+    counter_name: str,
+    counter_sign: Path | None,
+    styles: dict,
+) -> Table:
+    """落款两行：签字图**压在姓名上方**，没有图就留一条空白手签
+
+    为什么不把图塞进「监票人：张三」这一行（试过）：行内图的基线对齐跟行距是两套
+    坐标，图比行距高时会盖住姓名，还看不出是图的错。分两行最稳 —— 图一行、姓名一行，
+    图上留多少空间由它自己定。
+    """
+    rows = []
+    for label, name, sign in (
+        ("监票人：", supervisor_name, supervisor_sign),
+        ("计票人：", counter_name, counter_sign),
+    ):
+        image = _sign_flowable(sign)
+        if image is not None:
+            # 印了签字图上的人，姓名单列一行，签谁的一目了然
+            rows.append([image])
+            rows.append([Paragraph(label + name, styles["sign"])])
+        elif name:
+            # 选了人但没传过签字：印姓名 + 横线，现场补签
+            rows.append([Paragraph(label + name + "　" + SIGN_UNDERLINE, styles["sign"])])
+        else:
+            rows.append([Paragraph(label + SIGN_UNDERLINE, styles["sign"])])
+    table = Table(rows, colWidths=[SIGN_COL_W], hAlign="RIGHT")
+    table.setStyle(TableStyle([
+        ("ALIGN", (0, 0), (-1, -1), "LEFT"),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 0),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+        ("TOPPADDING", (0, 0), (-1, -1), 2),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+    ]))
+    return table
+
+
+def _title_paragraph(text: str, styles: dict, usable: float) -> Paragraph:
+    """报告标题：长标题自动缩字号，别让最后只剩一个字掉到第二行
+
+    22pt 放不下就依次试 20/18/16，实在还放不下才允许折行 —— 折行本身没问题，
+    难看的是一行末尾只剩一个「告」。
+    """
+    for size in (22, 20, 18, 16):
+        if pdfmetrics.stringWidth(text, styles["title"].fontName, size) <= usable:
+            if size != styles["title"].fontSize:
+                style = ParagraphStyle(
+                    "r-title-fit", parent=styles["title"], fontSize=size, leading=size * 1.5,
+                )
+                return Paragraph(text, style)
+            return Paragraph(text, styles["title"])
+    return Paragraph(text, styles["title"])
+
+
+def generate_tally_report_pdf(
+    poll: Poll,
+    result: dict,
+    *,
+    title: str = "计票报告",
+    attendees_expected: int,
+    attendees_present: int,
+    supervisor_name: str = "",
+    supervisor_sign: Path | None = None,
+    counter_name: str = "",
+    counter_sign: Path | None = None,
+    exported_at: datetime | None = None,
+    watermark_token: str | None = None,
+) -> bytes:
+    """生成一张「计票报告」PDF（竖版 A4）
+
+    数字的口径（`result` 就是 ballot_result 的返回值，别在这里重新数一遍票）：
+
+    - **发出选票 = 实到会人数**：纸质流程是到场的人一人一张，所以发出多少由「实到」
+      决定，不是由名单人数决定 —— 名单 35 人、实到 30 人时发出的是 30 张。
+    - **收回选票 = 平台实际提交张数**（含无效票），所以 收回 = 有效 + 无效。
+    - **应到 / 实到由生成时手填**（会议实况系统无从得知），接口那边已经校验
+      实到 ≤ 应到 且 收回 ≤ 实到，所以正文里那句「收回选票数少于发出选票数」
+      可以放心按比较结果写：相等时写「一致」，不能硬写「少于」。
+    """
+    styles = _report_styles()
+    exported_at = exported_at or datetime.now()
+
+    issued = max(attendees_present, 0)
+    returned = int(result.get("total_submissions", 0))
+    valid = int(result.get("valid_count", 0))
+    invalid = int(result.get("invalid_count", 0))
+    if returned < issued:
+        compare_text = "收回选票数少于发出选票数，本次投票符合规定，投票有效。"
+    elif returned == issued:
+        compare_text = "收回选票数与发出选票数一致，本次投票符合规定，投票有效。"
+    else:
+        # 正常走不到（接口拦过），手改库时至少别印出一句自相矛盾的「少于」
+        compare_text = "收回选票数多于发出选票数，请核对发放与收回记录。"
+
+    buf = io.BytesIO()
+    page_w, page_h = A4
+    margin_x, margin_y = 22 * mm, 20 * mm
+    doc = SimpleDocTemplate(
+        buf, pagesize=A4,
+        leftMargin=margin_x, rightMargin=margin_x,
+        topMargin=margin_y, bottomMargin=margin_y,
+        title=(title or "计票报告"),
+        author="class-oa",
+    )
+    # 排版可用宽度要减掉 SimpleDocTemplate 给正文框默认留的 6pt 内边距：
+    # 只按「页宽 - 左右页边距」算会让标题判断差 12pt，正好卡掉一个字
+    usable = page_w - 2 * margin_x - 2 * FRAME_PAD
+
+    story = [
+        _title_paragraph((title or "计票报告").strip(), styles, usable),
+        Paragraph("各位同志：", styles["greet"]),
+        Paragraph(
+            "根据本次表决办法规定，监票人、计票人在会议主持人的组织下，"
+            "对本次投票进行了监票、计票工作。",
+            styles["body"],
+        ),
+        Paragraph(
+            f"本次应到会 {attendees_expected}\u00a0人，实到会 {attendees_present}\u00a0人；"
+            f"本次共发出选票 {issued}\u00a0张，收回选票 {returned}\u00a0张。{compare_text}",
+            styles["body"],
+        ),
+        Paragraph(
+            f"经清点核对：有效票 {valid}\u00a0张，无效票 {invalid}\u00a0张。",
+            styles["body"],
+        ),
+        Paragraph("得票情况如下：", styles["body"]),
+        Spacer(1, 8),
+        _vote_table(list(result.get("candidates") or []), styles, usable),
+        Spacer(1, 14),
+        Paragraph("以上计票结果已经监票人、计票人共同核对无误。", styles["body"]),
+        Paragraph("特此报告。", styles["body"]),
+        Spacer(1, 24),
+        _signature_blocks(supervisor_name, supervisor_sign, counter_name, counter_sign, styles),
+        Paragraph(
+            f"{exported_at.year}年{exported_at.month}月{exported_at.day}日",
+            styles["date"],
+        ),
+    ]
+
+    footer = (
+        f"计票报告 · 导出自投票“{poll.title or '未命名投票'}”，"
+        f"导出时间 {exported_at:%Y-%m-%d %H:%M}"
+    )
+
+    def _draw_footer(canvas, doc_obj):
+        canvas.saveState()
+        canvas.setFont(_ballot_font(), 8)
+        canvas.setFillColor(colors.HexColor("#666666"))
+        canvas.drawCentredString(page_w / 2, 9 * mm, footer)
+        canvas.restoreState()
+
+    doc.build(story, onFirstPage=_draw_footer, onLaterPages=_draw_footer)
+    pdf = buf.getvalue()
+    if watermark_token:
+        pdf = add_invisible_watermark(pdf, watermark_token)
+    return pdf

@@ -6,9 +6,11 @@ import zipfile
 import httpx
 import pytest
 
+from conftest import png_bytes
 from test_polls import ADMIN, ADMIN_PW, PEOPLE, _world
 
 PW = "initpass123"
+PNG = png_bytes()
 
 
 @pytest.fixture
@@ -193,6 +195,121 @@ def test_writein_joins_result_table_with_mark(b):
     assert rows["候选人甲"]["is_writein"] is False
     # 另选行排在候选人之后
     assert [row["name"] for row in stats["candidates"]][-1] == "张三"
+
+
+def test_tally_report_pdf(b, tmp_path):
+    """计票报告：进行中不给生成、人数自洽、监票人限本场、每场只生成一次、之后只能下载"""
+    # 报告是落盘存档的（目录由 conftest 的 TALLY_REPORT_DIR 指到 tmp_path）
+    report_path = tmp_path / "tally_reports"
+
+    poll = _create(b)
+    ids = {c["name"]: c["id"] for c in poll["ballot"]["candidates"]}
+    voter = _client(b, PEOPLE[0][0])
+    assert _submit(voter, poll["id"], [
+        {"candidate_id": ids["候选人甲"], "mark": "agree"},
+        {"candidate_id": ids["候选人乙"], "mark": "agree"},
+        {"candidate_id": ids["候选人丙"], "mark": "disagree"},
+    ]).status_code == 200
+    voter.close()
+
+    url = f"/api/polls/{poll['id']}/ballot-report"
+    body = {"title": "支部委员会选举计票报告", "attendees_expected": 6, "attendees_present": 5}
+
+    # 还在收票：报告里的数字还会变，不许生成
+    r = b.client.post(url, json=body)
+    assert r.status_code == 400 and "结束" in r.json()["detail"]
+    assert b.client.post(f"/api/polls/{poll['id']}/close").status_code == 200
+
+    # 实到会多于应到会：多半是填反了
+    r = b.client.post(url, json={**body, "attendees_expected": 4})
+    assert r.status_code == 400 and "应到" in r.json()["detail"]
+    # 实到会少于已收回的票数：报告会自相矛盾
+    r = b.client.post(url, json={**body, "attendees_present": 0})
+    assert r.status_code == 400 and "实到" in r.json()["detail"]
+    # 监票人不在本场名单里
+    r = b.client.post(url, json={**body, "supervisor_no": "2099000001"})
+    assert r.status_code == 400 and "监票人" in r.json()["detail"]
+    # 计票人同样被这份名单卡住
+    r = b.client.post(url, json={**body, "counter_no": "2099000001"})
+    assert r.status_code == 400 and "计票人" in r.json()["detail"]
+
+    # 对这场投票没有管理权的人：生成和下载都不给（越权一律 404，不说「有这场投票」）
+    outsider = _client(b, PEOPLE[0][0])
+    assert outsider.post(url, json=body).status_code == 404
+    assert outsider.get(url).status_code == 404
+    outsider.close()
+
+    # 没生成过就想下载：400 说清楚
+    r = b.client.get(url)
+    assert r.status_code == 400 and "还没生成" in r.json()["detail"]
+
+    # 上传监票人的签字，让落款处真印上图
+    sid = b.rows("SELECT id FROM students WHERE student_no = ?", PEOPLE[1][0])[0][0]
+    up = b.client.post(
+        f"/api/sign-photos/image/{sid}",
+        files={"file": ("sign.png", PNG, "image/png")},
+    )
+    assert up.status_code < 300, up.text
+
+    r = b.client.post(url, json={
+        **body, "supervisor_no": PEOPLE[1][0], "counter_no": PEOPLE[2][0],
+    })
+    assert r.status_code == 200, r.text
+    assert r.headers["content-type"] == "application/pdf"
+    assert r.content[:4] == b"%PDF"
+    generated = r.content
+    assert (report_path / f"{poll['id']}.pdf").read_bytes() == generated
+
+    # 第二个人再点生成：被挡下，不能出「同一场投票的第二份报告」
+    r = b.client.post(url, json={**body, "title": "重新生成试试"})
+    assert r.status_code == 400 and "只能生成一次" in r.json()["detail"]
+
+    # 下载拿到的就是当初生成的那一份（不是重新排版出来的）
+    r = b.client.get(url)
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "application/pdf"
+    assert r.content == generated
+
+    # 结果接口带上生成记录，前端靠它把按钮切成「下载」
+    stats = b.client.get(f"/api/polls/{poll['id']}/ballot-result").json()
+    assert stats["report_generated_at"]
+    assert stats["report_generated_by"] == "甲"  # 管理员账号的姓名，不是学号
+
+    # 谁被印上了签字、谁下载过，都要留痕
+    actions = {a for (a,) in b.rows(
+        "SELECT action FROM operation_logs WHERE action LIKE '%计票报告'"
+    )}
+    assert {"生成计票报告", "下载计票报告"} <= actions
+    detail = b.rows(
+        "SELECT detail FROM operation_logs WHERE action = '生成计票报告' ORDER BY id DESC LIMIT 1"
+    )[0][0]
+    assert "监票人" in detail and "计票人" in detail
+
+
+def test_tally_report_file_missing(b, tmp_path):
+    """报告文件被人删了：下载直接报错，不偷偷重生成（「一次」不能这么绕过去）"""
+    report_path = tmp_path / "tally_reports"
+
+    poll = _create(b)
+    ids = {c["name"]: c["id"] for c in poll["ballot"]["candidates"]}
+    voter = _client(b, PEOPLE[0][0])
+    assert _submit(voter, poll["id"], [
+        {"candidate_id": ids["候选人甲"], "mark": "agree"},
+        {"candidate_id": ids["候选人乙"], "mark": "abstain"},
+        {"candidate_id": ids["候选人丙"], "mark": "disagree"},
+    ]).status_code == 200
+    voter.close()
+    assert b.client.post(f"/api/polls/{poll['id']}/close").status_code == 200
+
+    url = f"/api/polls/{poll['id']}/ballot-report"
+    body = {"attendees_expected": 6, "attendees_present": 5}
+    assert b.client.post(url, json=body).status_code == 200
+    (report_path / f"{poll['id']}.pdf").unlink()
+
+    r = b.client.get(url)
+    assert r.status_code == 400 and "丢失" in r.json()["detail"]
+    # 也不能靠「再生成一次」把文件补回来
+    assert b.client.post(url, json=body).status_code == 400
 
 
 def test_percent_rounds_half_up(b):

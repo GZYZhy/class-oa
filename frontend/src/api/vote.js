@@ -163,3 +163,22 @@ export function downloadBallotPdf(id) {
     responseType: 'blob'
   })
 }
+
+/** 选票模式：生成计票报告 PDF（每场仅一次，投票结束后） */
+export function createBallotReport(id, data) {
+  return request({
+    url: `/polls/${id}/ballot-report`,
+    method: 'post',
+    data,
+    responseType: 'blob'
+  })
+}
+
+/** 选票模式：下载已生成的计票报告（生成过才有） */
+export function downloadBallotReport(id) {
+  return request({
+    url: `/polls/${id}/ballot-report`,
+    method: 'get',
+    responseType: 'blob'
+  })
+}

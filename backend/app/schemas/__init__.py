@@ -162,6 +162,7 @@ from .poll import (
     PollRosterItem,
     PollRosterResponse,
     PollShareResponse,
+    PollTallyReportIn,
     PollUpdate,
     PollVoteIn,
 )
@@ -403,6 +404,7 @@ __all__ = [
     "PollUpdate",
     "PollRemindResponse",
     "PollCloseResponse",
+    "PollTallyReportIn",
     "CollectionCreate",
     "CollectionUpdate",
     "CollectionQuestionIn",

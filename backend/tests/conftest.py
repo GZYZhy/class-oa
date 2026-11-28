@@ -167,6 +167,8 @@ def backend(tmp_path):
                 "FEEDBACK_DIR": str(tmp_path / "feedbacks"),
                 "REMARK_ATTACH_DIR": str(tmp_path / "remark_attachments"),
                 "EXPORT_DIR": str(tmp_path / "exports"),
+                # 计票报告：生成一次就落盘存档，不隔离同样会写进真实 data 目录
+                "TALLY_REPORT_DIR": str(tmp_path / "tally_reports"),
                 # 签到照片同理：学生一签到就写进 CHECKIN_DIR，测试必须另起目录
                 "CHECKIN_DIR": str(tmp_path / "checkins"),
                 # 固定成生产容器的时区：带时区的时间会换算成「本地墙上时间」，
