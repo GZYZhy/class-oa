@@ -5411,6 +5411,14 @@ console.log('\n▶ 标题行与搜索：投票、学生、考勤、成绩、审�
   const rollCallSrc = src('/src/components/RollCallDialog.vue')
   check(!rollCallSrc.includes('value="late"'),
     '点名界面不提供迟到，保证只能事后手动标记')
+  check(rollCallSrc.includes("mark('leave')") && rollCallSrc.includes('L = 请假'),
+    '点名时可以标记请假，并提供 L 快捷键')
+  check(rollCallSrc.includes('重点无应答') && rollCallSrc.includes('重点全部') &&
+    !rollCallSrc.includes('再点一次'),
+  '结束后可以重点无应答或重点全部，不再回到选范围')
+  check(rollCallSrc.includes('function retryAbsent') && rollCallSrc.includes('function retryAll') &&
+    rollCallSrc.includes("=== 'leave' ? 'leave' : 'present'"),
+  '补点只带无应答人员，全部补点沿用原范围，请假按请假状态上报')
   const checkinDetailSrc = src('/src/components/CheckinDetailDialog.vue')
   check(checkinDetailSrc.includes('label="迟到" value="late"'),
     '签到结算后的明细也能手动标记迟到')

@@ -66,6 +66,7 @@
 
       <div class="rc-actions">
         <el-button size="large" type="danger" plain @click="mark(false)">无应答</el-button>
+        <el-button size="large" type="warning" plain @click="mark('leave')">请假</el-button>
         <el-button size="large" :disabled="!answers.length" @click="undo">
           <el-icon><RefreshLeft /></el-icon>回退
         </el-button>
@@ -73,7 +74,7 @@
       </div>
 
       <!-- 手机上没键盘，靠媒体查询隐藏 -->
-      <p class="rc-keys">Enter / 空格 = 到 · ← = 无应答 · Backspace = 回退</p>
+      <p class="rc-keys">Enter / 空格 = 到 · ← = 无应答 · L = 请假 · Backspace = 回退</p>
     </div>
 
     <!-- 第三步：汇总。应到 = 逐个点到的人 + 本范围内请假的人，
@@ -86,7 +87,7 @@
       <template v-else>
         <p class="rc-tip">
           {{ scope }}应到 {{ scopeTotal }} 人，实到 {{ presentCount }} 人，请假
-          {{ leaveInScope.length }} 人，<strong :class="absentList.length ? 'rc-absent-count' : ''"
+          {{ leaveCount }} 人，<strong :class="absentList.length ? 'rc-absent-count' : ''"
             >无应答 {{ absentList.length }} 人</strong
           >
         </p>
@@ -103,7 +104,8 @@
       <el-button v-if="step === 'scope'" @click="visible = false">取消</el-button>
       <el-button v-else-if="step === 'calling'" @click="handleCancel">取消点名</el-button>
       <template v-else>
-        <el-button @click="backToScope">再点一次</el-button>
+        <el-button :disabled="!absentList.length" @click="retryAbsent">重点无应答</el-button>
+        <el-button @click="retryAll">重点全部</el-button>
         <el-button type="primary" @click="visible = false">完成</el-button>
       </template>
     </template>
@@ -128,6 +130,7 @@ const loading = ref(false)
 // scope=选范围，calling=逐个点名，result=汇总
 const step = ref('scope')
 const scope = ref('全班')
+const baseScope = ref('全班')
 const roster = ref([])   // 能参与点名的名单（open 时一次性拉回，已滤掉在校状态非正常的）
 const excluded = ref([]) // 被滤掉的人，只用来在第一步提示一句
 const queue = ref([])    // 本次要点的人（不含请假的）
@@ -161,6 +164,9 @@ const absentList = computed(() =>
 
 /** 点到的人里答「到」的；请假的不算在内（他们压根没被叫） */
 const presentCount = computed(() => answers.value.filter((a) => a === true).length)
+const leaveCount = computed(
+  () => leaveInScope.value.length + answers.value.filter((a) => a === 'leave').length
+)
 
 function open() {
   reset()
@@ -171,6 +177,7 @@ function open() {
 function reset() {
   step.value = 'scope'
   scope.value = '全班'
+  baseScope.value = '全班'
   roster.value = []   // 一并清掉，否则拉取失败时会拿着上一轮的人数误报
   excluded.value = []
   queue.value = []
@@ -210,6 +217,7 @@ async function fetchRoster() {
 
 function startCall(picked) {
   scope.value = picked
+  baseScope.value = picked
   const inScope = pickByScope(roster.value, picked)
 
   // 请假的人不在场（也就不该被叫到），从队列里剔掉，但留在应到人数里。
@@ -229,10 +237,12 @@ function startCall(picked) {
   step.value = 'calling'
 }
 
-/** 记一个人的结果；记满自动进汇总 */
+/** 记一个人的结果；记满自动进汇总。'leave' 也占一个进度位 */
 function mark(answered) {
   if (!currentStudent.value) return
-  answers.value.push(answered)
+  answers.value.push(
+    answered === 'leave' ? 'leave' : answered === false ? false : true
+  )
   if (answers.value.length >= queue.value.length) finish()
 }
 
@@ -258,7 +268,9 @@ async function reportResult() {
       ...queue.value.map((s, i) => ({
         student_no: s.student_no,
         name: s.name,
-        status: answers.value[i] === false ? 'absent' : 'present'
+        status: answers.value[i] === false
+          ? 'absent'
+          : answers.value[i] === 'leave' ? 'leave' : 'present'
       })),
       ...leaveInScope.value.map((s) => ({
         student_no: s.student_no,
@@ -273,12 +285,21 @@ async function reportResult() {
   }
 }
 
-function backToScope() {
-  step.value = 'scope'
-  queue.value = []
+/** 汇总后重开一轮：只点刚才无应答的人 */
+function retryAbsent() {
+  const absent = [...absentList.value]
+  if (!absent.length) return
+  scope.value = `${baseScope.value}（重点无应答）`
+  queue.value = absent
   answers.value = []
   leaveInScope.value = []
-  scopeTotal.value = 0
+  scopeTotal.value = absent.length
+  step.value = 'calling'
+}
+
+/** 汇总后按原范围重新点全部（已批准请假仍自动记请假） */
+function retryAll() {
+  startCall(baseScope.value)
 }
 
 // 点了半天再关掉等于白点，先问一句
@@ -317,6 +338,9 @@ function handleKeydown(e) {
   } else if (e.key === 'ArrowLeft') {
     e.preventDefault()
     mark(false)
+  } else if (e.key === 'l' || e.key === 'L') {
+    e.preventDefault()
+    mark('leave')
   } else if (e.key === 'Backspace') {
     e.preventDefault()
     undo()
@@ -403,6 +427,7 @@ defineExpose({ open })
 .rc-actions {
   display: flex;
   justify-content: center;
+  flex-wrap: wrap;
   gap: 10px;
   margin-top: 22px;
 }
