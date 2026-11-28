@@ -182,6 +182,36 @@
       width="720px"
       @closed="stopPolling"
     >
+      <!-- 标题右边挂一个倒计时小圆圈：数字是距下一轮自动刷新的秒数，点一下立刻刷 -->
+      <template #header="{ titleId, titleClass }">
+        <div class="vt-head">
+          <span
+            :id="titleId"
+            :class="[titleClass, 'vt-head-title']"
+          >{{ resultPoll.title || '投票' }}</span>
+          <!-- 绿色圆环当进度条：每过一秒退一格，退完刷一轮再满上 -->
+          <button
+            v-if="pollLeft > 0"
+            type="button"
+            class="vt-timer"
+            :title="`${pollLeft} 秒后自动刷新，点击立即刷新`"
+            @click="refreshPollNow"
+          >
+            <svg class="vt-timer-ring" viewBox="0 0 24 24" aria-hidden="true">
+              <circle class="vt-timer-track" cx="12" cy="12" :r="RING_R" />
+              <circle
+                :class="['vt-timer-bar', { 'vt-timer-bar--jump': ringJump }]"
+                cx="12"
+                cy="12"
+                :r="RING_R"
+                :stroke-dasharray="RING_C"
+                :stroke-dashoffset="ringOffset"
+              />
+            </svg>
+            <span class="vt-timer-num">{{ pollLeft }}</span>
+          </button>
+        </div>
+      </template>
       <!-- 票数标签页和投票名单标签页都在这个弹窗里，名单里是「谁投了谁没投」，盖一层 -->
       <Watermark :text="watermarkText" />
       <div v-loading="resultLoading" class="vt-body">
@@ -690,6 +720,10 @@ function openSharePage(row) {
 /** 管理入口：谁投了谁没投（主按钮已经不走这里了） */
 async function openDetail(row, tab = 'tally') {
   resultPoll.value = { ...row, questions: [] } // 先占位，标题立刻就有
+  // 换一场投票时先把上一场的票数和名单清掉：刷新失败会留着旧数据兜底，
+  // 不清就会把上一场的表格摆在新弹窗里
+  ballotResult.value = null
+  ballots.value = { total: 0, voted_count: 0, rows: [] }
   return loadResult(row.id, tab)
 }
 
@@ -707,25 +741,35 @@ async function loadResult(id, tab = 'tally') {
   }
 }
 
+/** 两次拿到的数据一样就别赋值：整体换新引用会让 v-if 块卸载重建、表格重排，肉眼就是闪一下 */
+function sameData(a, b) {
+  return JSON.stringify(a) === JSON.stringify(b)
+}
+
 /** 重取详情（和名单）。轮询时 silent，别把偶发的网络抖动刷成一片红 */
 async function refreshResult(silent = false) {
   const id = resultPoll.value.id
   if (!id) return
   try {
     const detail = await getPoll(id)
-    resultPoll.value = detail
-    applyPollShareMeta(detail)
-    ballotResult.value = null
+    // 三份数据都取齐了再一起落，中途不把 ballotResult 置空 ——
+    // 那个 null 会让摘要行、票数表格、导出按钮整块先消失再出现，看着像弹窗被重开了
+    let ballotRes = null
     if (detail.mode === 'ballot' && detail.results_visible) {
-      try {
-        ballotResult.value = await getBallotResult(id)
-      } catch {
-        // 统计接口失败不影响名单
-      }
+      // 统计接口偶发失败就留着上一份，别把票数表格清空
+      ballotRes = await getBallotResult(id).catch(() => ballotResult.value)
     }
-    ballots.value = detail.can_manage
-      ? await getBallots(id)
+    // 名单接口抖一下就留上一份，别因为一个接口失败把整轮都丢了
+    const roster = detail.can_manage
+      ? await getBallots(id).catch(() => ballots.value)
       : { total: 0, voted_count: 0, rows: [] }
+
+    if (!sameData(resultPoll.value, detail)) {
+      resultPoll.value = detail
+      applyPollShareMeta(detail)
+    }
+    if (!sameData(ballotResult.value, ballotRes)) ballotResult.value = ballotRes
+    if (!sameData(ballots.value, roster)) ballots.value = roster
   } catch (e) {
     if (!silent) throw e
   }
@@ -735,11 +779,66 @@ async function refreshResult(silent = false) {
 // 已结束的不用再轮询，票数不会再变了
 let timer = null
 
+/** 自动刷新的间隔：标题右边的小圆圈每秒减一，数到 1 刷一轮再回到 5 */
+const POLL_SECONDS = 5
+/** 剩余秒数；0 表示不刷新（已结束、或结果还对管理端不可见），圆圈也随之隐藏 */
+const pollLeft = ref(0)
+/** 圆环半径与周长（描边 3，落在 24 见方的圆里正好） */
+const RING_R = 9.5
+const RING_C = 2 * Math.PI * RING_R
+/** 数字 5 是满环、数到 1 正好退干净 —— 所以分母是 4 段而不是 5 段，
+ *  按 5 段算的话停在 1 时环上还剩五分之一，看着像没走完 */
+const ringOffset = computed(
+  () => RING_C * ((POLL_SECONDS - pollLeft.value) / (POLL_SECONDS - 1))
+)
+/** 刷完把环填满的那一下不要动画：那是新的一轮开始，不该看着它慢慢长回去 */
+const ringJump = ref(false)
+watch(pollLeft, (next, prev) => {
+  if (next <= prev) return
+  ringJump.value = true
+  // 等这一帧的样式算完再撤掉，早了会被合并进同一帧、又动起来
+  setTimeout(() => {
+    ringJump.value = false
+  }, 50)
+})
+
+/** 手上正有要花时间的活儿时不自动刷新（点圆圈手动刷还是照常响应） */
+function pollBusy() {
+  return exportingBallot.value || reporting.value ||
+    ballotViewer.value.visible || reportDialog.value.open
+}
+
 function startPolling() {
   stopPolling()
-  if (resultPoll.value.results_visible && resultPoll.value.status !== 'closed') {
-    timer = setInterval(() => refreshResult(true), 5000)
+  // 弹窗已经关了就别再起：刷新是异步的，回来时可能弹窗早关了，
+  // 这时候再 start 出一个定时器就成了关不掉的泄漏
+  if (!resultVisible.value) {
+    pollLeft.value = 0
+    return
   }
+  if (!(resultPoll.value.results_visible && resultPoll.value.status !== 'closed')) {
+    pollLeft.value = 0
+    return
+  }
+  pollLeft.value = POLL_SECONDS
+  timer = setInterval(() => {
+    pollLeft.value -= 1
+    if (pollLeft.value > 0) return
+    pollLeft.value = POLL_SECONDS
+    // 导出 PDF、翻看单张选票、正在填计票报告 —— 这几个都要人盯着数据慢慢操作，
+    // 中途把名单/票数换掉会打断手上的事（按钮重渲染、子弹窗跟着重建），这一轮先跳过
+    if (pollBusy()) return
+    // 刷完再决定要不要继续：这一轮里投票可能刚好结束，结束了就不该再刷
+    refreshResult(true).then(startPolling)
+  }, 1000)
+}
+
+/** 点小圆圈：不等倒计时，立刻刷一轮 */
+async function refreshPollNow() {
+  if (!pollLeft.value) return
+  pollLeft.value = POLL_SECONDS
+  await refreshResult(true)
+  startPolling()
 }
 
 function stopPolling() {
@@ -747,6 +846,7 @@ function stopPolling() {
     clearInterval(timer)
     timer = null
   }
+  pollLeft.value = 0
 }
 
 /** 未投的人数。冻结的账号投不了票、催票也会跳过，所以这里也要排除掉 ——
@@ -1278,6 +1378,80 @@ watch(
 .vt-pager {
   margin-top: 14px;
   justify-content: flex-end;
+}
+
+/* 标题行：标题 + 倒计时圆圈。右侧留出关闭按钮的位置 */
+.vt-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding-right: 28px;
+}
+
+/* 标题过长就省略，别把圆环和关闭按钮挤出去 */
+.vt-head-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 倒计时圆环：数字压在中间，绿色描边每秒退一格，退完刷一轮再满上 */
+.vt-timer {
+  position: relative;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--el-text-color-regular);
+  cursor: pointer;
+}
+
+.vt-timer-ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  /* 从 12 点开始退，不然起点在 3 点方向看着别扭 */
+  transform: rotate(-90deg);
+}
+
+.vt-timer-track {
+  fill: none;
+  stroke: var(--el-border-color-lighter);
+  stroke-width: 3;
+}
+
+.vt-timer-bar {
+  fill: none;
+  stroke: var(--el-color-success);
+  stroke-width: 3;
+  stroke-linecap: round;
+  /* 每秒走一格是跳变，补一段过渡才像进度条在退 */
+  transition: stroke-dashoffset 1s linear;
+}
+
+/* 刷新后环直接满上，不走那 1 秒的「长回去」过程 */
+.vt-timer-bar--jump {
+  transition: none;
+}
+
+.vt-timer-num {
+  position: relative;
+  font-size: 11px;
+  line-height: 24px;
+}
+
+.vt-timer:hover .vt-timer-bar {
+  stroke: var(--el-color-success-dark-2);
+}
+
+.vt-timer:hover .vt-timer-num {
+  color: var(--el-color-success-dark-2);
 }
 
 /* 弹窗里的长内容限高滚动 */
