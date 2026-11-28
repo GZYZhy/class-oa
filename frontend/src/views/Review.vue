@@ -1281,7 +1281,7 @@ function reviewParams(status, keyword, range) {
 
 // —— 信息修改申请 ——
 const changeList = ref([])
-const changeStatus = ref('pending')
+const changeStatus = ref('')
 const changeKeyword = ref('')
 const changeRange = ref(null)
 
@@ -1914,7 +1914,7 @@ function handleRevokeCertificate(row) {
 
 // —— 签字查看申请（仅管理员审批）——
 const signList = ref([])
-const signStatus = ref('pending')
+const signStatus = ref('')
 const signKeyword = ref('')
 const signRange = ref(null)
 const signViewerVisible = ref(false)
@@ -1996,7 +1996,7 @@ function handleRejectSign(row) {
 
 // —— 完整档案查看申请（仅管理员审批）——
 const archiveList = ref([])
-const archiveStatus = ref('pending')
+const archiveStatus = ref('')
 const archiveKeyword = ref('')
 const archiveRange = ref(null)
 
@@ -2101,7 +2101,7 @@ async function doUploadCertResult() {
 
 // —— 导出申请 ——
 const exportList = ref([])
-const exportStatus = ref('pending')
+const exportStatus = ref('')
 const exportKeyword = ref('')
 const exportRange = ref(null)
 const exportLoading = ref(false)
@@ -2250,7 +2250,7 @@ async function handleDownloadExport(row) {
 
 // —— 意见反馈 ——
 const feedbackList = ref([])
-const feedbackStatus = ref('unread')
+const feedbackStatus = ref('')
 const feedbackKeyword = ref('')
 const feedbackRange = ref(null)
 const feedbackDetailVisible = ref(false)

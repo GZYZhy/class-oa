@@ -6731,3 +6731,13 @@ console.log('\n▶ 学生信息导出：管理员自动批准')
     reviewSrc.includes('photo_zip'),
   '导出支持照片 zip，可选多种照片并显示类型')
 }
+
+console.log('\n▶ 审核审批：各 tab 默认停在「全部」')
+{
+  const src = readFileSync(`${ROOT}src/views/Review.vue`, 'utf8')
+  for (const name of ['changeStatus', 'leaveStatus', 'evPassStatus', 'certificateStatus',
+    'signStatus', 'archiveStatus', 'exportStatus', 'feedbackStatus']) {
+    check(new RegExp(`const ${name} = ref\\(''\\)`).test(src),
+      `${name} 默认全部，而不是待审核/未读`)
+  }
+}
