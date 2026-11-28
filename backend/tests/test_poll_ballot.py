@@ -273,6 +273,17 @@ def test_tally_report_pdf(b, tmp_path):
     # 报告里本来就有 reportlab 默认字体留下的片段（水印层空文本之类）
     assert "NotoSerifSC-SemiBold" not in {s["font"] for s in spans if s not in titles}
 
+    # 正文文案与数字排版：去掉所有空白再比对（PDF 折行处会有换行符）
+    flat = "".join(page.get_text().split())
+    assert "受大会委托，我作为监票人，现在向各位报告计票情况。" in flat
+    assert "根据相关规定，监票人、计票人在会议主持人的组织下" in flat
+    # 应到 6 / 实到 5 / 发出 5 / 收回 1：到会率 83.3%，占发出总数 20%
+    assert "本次应到会6人，实到会5人" in flat
+    assert "到会率83.3%" in flat
+    assert "共发出选票5张，收回选票1张" in flat
+    assert "收回选票数占发出总数的20%" in flat
+    assert "符合规定" not in flat, "结论句已改成「本次投票有效」，别再带回旧措辞"
+
     # 水印来源段必须和选票分开：两者 file_id 都是 polls.id，共用 pvb 的话
     # 管理员把计票报告传去溯源，会被认成「选票」
     from app.services.pdf_watermark_service import (
