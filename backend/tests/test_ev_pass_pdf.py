@@ -21,8 +21,8 @@ from PIL import Image
 
 from app.config import settings
 from app.utils.ev_pass_pdf import (
-    PASS_BATCH_TEXT, PASS_COL_W, PASS_CONTENT_W, PASS_GRID_W, PASS_MARGIN_LR,
-    PROMISE_BODY_SIZE, _line_height,
+    PASS_BATCH_TEXT, PASS_COL_W, PASS_CONTENT_W, PASS_GRID_W, PASS_MARGIN_LR, PASS_TITLE,
+    PROMISE_BODY_SIZE, PROMISE_TITLE, _line_height,
 )
 
 # 签字框的声明宽度（4.5cm ≈ 127.6pt），给 1pt 余量。上限这么宽是为了抓
@@ -454,3 +454,20 @@ def test_empty_config_prints_blank_not_none(kind):
     text = _flat(page)
     for junk in ("None", "nan", "{{"):
         assert junk not in text, f"{kind} 印出了「{junk}」"
+
+
+@pytest.mark.parametrize("kind,title", [("pass", PASS_TITLE), ("promise", PROMISE_TITLE)])
+def test_only_the_title_is_zhongsong(kind, title):
+    """两份材料只有标题是思源宋体，正文一律仿宋
+
+    标题是纯中文（全角等宽，换字体不挪位置），正文含车牌 / 学号这些 ASCII，
+    而标题字体的 ASCII 是比例宽度，换过去会重新折行、行高跟着变（见 pdf_kit.TITLE_FONT_NAME）。
+    """
+    student, req = _sample()
+    page = (_pass_page(student, req) if kind == "pass" else _promise_page(student, req))[0]
+    spans = _spans(page)
+
+    titles = [s for s in spans if title in s["text"]]
+    assert titles and all(s["font"] == "NotoSerifSC-SemiBold" for s in titles), "标题该是思源宋体"
+    others = {s["font"] for s in spans if title not in s["text"]}
+    assert others == {"ZhuqueFangsong-Regular"}, f"正文里混进了别的字体：{others}"

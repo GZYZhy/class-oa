@@ -8,10 +8,10 @@
 行高、行距、首行缩进都写在下面的常量里。改之前先看一眼它们各自上边那句说明 ——
 那份模板是别人在 Word 里一格一格摆出来的，数值看着零碎，但动一个整块版面就走样。
 
-**字体**：模板里混用了「思源宋体」「黑体」「仿宋」「等线」四种，仓库里只有
-assets/fonts/ZhuqueFangsong-Regular.ttf 这一份能嵌入的中文字体（见 pdf_kit），PDF 一律用它 ——
-**字形会比原 Word 细一点，字号与版面位置不变**。要真复刻字形得把那些字体也打进镜像
-（授权 + 体积），不值得。
+**字体**：模板里混用了「思源宋体」「黑体」「仿宋」「等线」四种，仓库里现在有
+朱雀仿宋与思源宋体两份能嵌入的中文字体（见 pdf_kit），PDF 正文一律用朱雀仿宋 —— 与模板里
+正文那一档字形对得上；仿宋没有的生僻字由宋体补上。两套字体逐字符等宽，所以字号、列宽、
+行高、折行位置都与换字体前一致。
 
 reportlab 那几条脾气（连续空格被折叠、没有避头尾、段内 <img> 不计行高、横向溢出是静默的）
 与对付它们的机件都在 utils/pdf_kit.py，这个文件只管这两份文档自己的版式数值。
@@ -28,7 +28,9 @@ from reportlab.lib.units import cm
 from reportlab.platypus import SimpleDocTemplate, Spacer, Table, TableStyle
 
 from ..config import settings
-from .pdf_kit import FRAME_PAD, _date_cn, _height, _Paragraph, _sign_line, _sp, _style
+from .pdf_kit import (
+    FRAME_PAD, _date_cn, _height, _Paragraph, _sign_line, _sp, _style, _title_font,
+)
 
 # 单倍行距下一个字号占多高。**两份模板的 docGrid（linePitch=312tw）都没起作用** ——
 # 把原 Word 渲成图量过：表格内 15pt 的行距是 17.2pt、承诺书正文 14pt 是 16.6pt，
@@ -41,7 +43,7 @@ def _line_height(size: float) -> float:
 
     1.2 是从那两张参照图实测的行距反推的近似值（实测 1.15~1.19）。真实值随字体走，
     而模板里混用了四种字体（思源宋体 / 黑体 / 仿宋 / 等线），逐个复刻没意义 ——
-    PDF 反正一律用朱雀仿宋。它决定的是「一行文字占多高」，差一点只影响行与行的松紧，
+    PDF 正文反正一律用仿宋。它决定的是「一行文字占多高」，差一点只影响行与行的松紧，
     版面结构与内容一个字都不会变。
     """
     return size * LINE_FACTOR
@@ -186,7 +188,7 @@ def generate_pass_pdf(student, req, *, committee_sign: Path | None = None) -> by
     水印不在这里加（接口层调 pdf_watermark_service.add_invisible_watermark）。
     """
     story = [
-        _ep(PASS_TITLE, PASS_TITLE_SIZE, align=TA_CENTER),
+        _ep(PASS_TITLE, PASS_TITLE_SIZE, align=TA_CENTER, fontName=_title_font()),
         _build_table(student, req),
         _blank(PASS_BLANK_SIZE),          # 原模板里那个 sz=32 的空段
         _ep(PASS_BATCH_TEXT, PASS_TAIL_SIZE, align=TA_RIGHT),
@@ -241,7 +243,7 @@ def generate_promise_pdf(student, req, *, applicant_sign: Path | None = None) ->
     """
     major = settings.major or getattr(student, "major", "") or ""
     story = [
-        _ep(PROMISE_TITLE, PROMISE_TITLE_SIZE, align=TA_CENTER),
+        _ep(PROMISE_TITLE, PROMISE_TITLE_SIZE, align=TA_CENTER, fontName=_title_font()),
         _blank(PROMISE_TITLE_SIZE),          # 原模板 P1：标题下空一行（16pt 的字）
         _ep(f"{settings.school}安稳部：", PROMISE_BODY_SIZE),
         _blank(PROMISE_BODY_SIZE),           # 原模板 P3：抬头下空一行

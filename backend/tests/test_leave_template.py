@@ -71,19 +71,44 @@ def _x(page, text: str) -> float:
 
 # ---------- 生成模板放哪儿 ----------
 
-def test_leave_font_lives_in_the_repo():
+def _font_of(page, text: str) -> str:
+    """某段文字用的字体名（内嵌子集的 PS 名，如 NotoSerifSC-SemiBold / ZhuqueFangsong-Regular）"""
+    for span in (s for b in page.get_text("dict")["blocks"]
+                 for line in b.get("lines", []) for s in line["spans"]):
+        if text in span["text"]:
+            return span["font"]
+    raise AssertionError(f"PDF 里找不到「{text}」")
+
+
+def test_title_uses_zhongsong_and_body_stays_fangsong():
+    """标题是思源宋体，正文仍是仿宋
+
+    标题行是纯中文（全角 1em，两套字体一样宽），所以换成标题字体一个字都不会挪；
+    正文里有学号、电话、日期这些 ASCII，标题字体的 ASCII 是比例宽度，换过去会重新折行
+    —— 理由写在 pdf_kit.TITLE_FONT_NAME 那段，别「顺手统一一下字体」。
+    """
+    student, leave = _sample()
+    page = _doc(student, leave)[0]
+
+    assert _font_of(page, "学生请假审批表") == "NotoSerifSC-SemiBold"
+    assert _font_of(page, "学生姓名") == "ZhuqueFangsong-Regular"
+
+
+def test_fonts_live_in_the_repo():
     """字体必须在仓库里跟着 git 走，不能指望运行环境自己装
 
-    reportlab 靠它排中文（生成出的 PDF 里是子集嵌入的 AAAAAA+NotoSerifSC-Regular，换机器不变方块）。
-    放到数据卷或让运维往系统里装字体，等于把「印得出来」押在部署细节上。
+    reportlab 靠它们排中文（生成出的 PDF 里是子集嵌入的 AAAAAA+ZhuqueFangsong-Regular 等等，
+    换机器不变方块）。放到数据卷或让运维往系统里装字体，等于把「印得出来」押在部署细节上。
     """
     from app.utils.leave_pdf import FONT_PATH
+    from app.utils.pdf_kit import TITLE_FONT_PATH
 
-    assert FONT_PATH.exists(), f"字体不见了：{FONT_PATH}"
-    assert FONT_PATH.resolve().parent == (BACKEND / "assets" / "fonts").resolve()
-    # 必须是纯 TTF —— reportlab 的 TTFont 不认 .ttc（微软那个 simsun.ttc 是字体集）
-    assert FONT_PATH.read_bytes()[:4] in (b"\x00\x01\x00\x00", b"true", b"OTTO"), \
-        f"{FONT_PATH.name} 不是 TTF 字体文件"
+    for path in (FONT_PATH, TITLE_FONT_PATH):
+        assert path.exists(), f"字体不见了：{path}"
+        assert path.resolve().parent == (BACKEND / "assets" / "fonts").resolve()
+        # 必须是纯 TTF —— reportlab 的 TTFont 不认 .ttc（微软那个 simsun.ttc 是字体集）
+        assert path.read_bytes()[:4] in (b"\x00\x01\x00\x00", b"true", b"OTTO"), \
+            f"{path.name} 不是 TTF 字体文件"
 
 
 def test_no_docx_templates_left():
