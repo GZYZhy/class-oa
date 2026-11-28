@@ -59,6 +59,11 @@ def test_admin_export_is_auto_approved_and_generated(export_backend):
     mine = b.client.get("/api/export-requests/mine").json()
     assert mine["items"][0]["status"] == "generated"
 
+    detail = b.client.get(f"/api/export-requests/{data['id']}/detail").json()
+    assert detail["total"] == 2
+    assert [s["student_no"] for s in detail["students"]] == [ADMIN, CM]
+    assert [f["label"] for f in detail["fields"]] == ["姓名", "性别", "学号"]
+
     download = b.client.get(f"/api/export-requests/{data['id']}/download")
     assert download.status_code == 200
     assert download.content[:2] == b"PK"

@@ -1,6 +1,6 @@
 # API 参考
 
-> 版本 2.16.3，共 332 个接口。
+> 版本 2.16.3，共 333 个接口。
 > 本文由 `scripts/gen_api_docs.py` 从 FastAPI 的 OpenAPI 描述自动生成，接口变动后重新运行该脚本即可。
 
 ## 通用约定
@@ -2586,6 +2586,23 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 - `200` `ExportRequestListResponse` — 成功
   - 字段：`total`、`items`
+
+### 导出申请详情（审批页用）
+
+`GET /api/export-requests/{req_id}/detail`
+
+审批前查看这次导出包含的学生名单与字段。Excel 返回勾选字段及中文名，PDF 返回「全部字段」。
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `req_id` | path | 是 | integer |  |
+
+**响应**
+
+- `200` `ExportRequestDetailResponse` — 成功
+  - 字段：`request`、`students[]`（`student_no`、`name`）、`fields[]`（`prop`、`label`）、`field_summary`、`total`
 
 ### 下载已通过的导出文件
 

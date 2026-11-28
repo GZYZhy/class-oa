@@ -25,10 +25,13 @@ from ..config import BASE_DIR
 from ..database import get_db
 from ..models import ExportRequest, Student, User
 from ..schemas.export import (
+    ExportDetailField,
     ExportRequestCreate,
+    ExportRequestDetailResponse,
     ExportRequestListResponse,
     ExportRequestResponse,
     ExportRejectRequest,
+    ExportTargetStudent,
 )
 from ..services import (
     TOKEN_SOURCE_EXPORT,
@@ -301,6 +304,47 @@ def my_requests(
         .all()
     )
     return {"total": total, "items": [_to_response(r) for r in items]}
+
+
+@router.get(
+    "/{req_id}/detail",
+    response_model=ExportRequestDetailResponse,
+    summary="导出申请详情（审批页用）",
+)
+def request_detail(
+    req_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(committee_required),
+):
+    """审批前看清这次导出到底包含谁、导出哪些字段"""
+    req = db.query(ExportRequest).filter(ExportRequest.id == req_id).first()
+    if not req:
+        raise HTTPException(status_code=404, detail="申请不存在")
+
+    scope_param = json.loads(req.scope_param) if req.scope_param else None
+    students = resolve_students(db, req.scope_type, scope_param)
+    raw_fields = json.loads(req.fields) if req.fields else []
+    if req.export_type == TYPE_EXCEL:
+        raw_fields = [f for f in raw_fields if f in FIELD_MAP] or DEFAULT_FIELDS
+        fields = [
+            ExportDetailField(prop=f, label=FIELD_MAP[f]["label"])
+            for f in raw_fields
+        ]
+        field_summary = "、".join(field.label for field in fields)
+    else:
+        fields = []
+        field_summary = "全部字段"
+
+    return {
+        "request": _to_response(req),
+        "students": [
+            ExportTargetStudent(student_no=s.student_no, name=s.name or s.student_no)
+            for s in students
+        ],
+        "fields": fields,
+        "field_summary": field_summary,
+        "total": len(students),
+    }
 
 
 @router.get("/{req_id}/download", summary="下载已通过的导出文件")
