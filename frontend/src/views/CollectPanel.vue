@@ -329,43 +329,57 @@ function openShare(row) {
   shareVisible.value = true
 }
 
+// 同一行的同一个动作只允许一次在飞：连点/弱网重复点击直接丢掉，动作结束立刻放开。
+// 注意只锁「这一次动作」，不限制之后再做（暂停→恢复、提醒两次都是正常操作）
+const acting = new Set()
+
 async function handleRemind(row) {
+  const key = `remind-${row.id}`
+  if (acting.has(key)) return
+  acting.add(key)
   try {
-    await ElMessageBox.confirm(
-      `会给还没填满的同学各推一条提醒，可能打扰到他们。确定提醒「${row.title}」吗？`,
-      '提醒未填',
-      { type: 'warning', confirmButtonText: '提醒', cancelButtonText: '取消' }
-    )
-  } catch {
-    return
-  }
-  try {
+    try {
+      await ElMessageBox.confirm(
+        `会给还没填满的同学各推一条提醒，可能打扰到他们。确定提醒「${row.title}」吗？`,
+        '提醒未填',
+        { type: 'warning', confirmButtonText: '提醒', cancelButtonText: '取消' }
+      )
+    } catch {
+      return
+    }
     const { reminded } = await remindCollection(row.id)
     ElMessage.success(reminded ? `已提醒 ${reminded} 人` : '没有可提醒的人')
   } catch (e) {
     ElMessage.error(errText(e, '提醒失败'))
+  } finally {
+    acting.delete(key)
   }
 }
 
 async function handleTogglePause(row) {
+  const key = `pause-${row.id}`
+  if (acting.has(key)) return
+  acting.add(key)
   const pausing = row.status !== 'paused'
   try {
-    await ElMessageBox.confirm(
-      pausing
-        ? '暂停期间不能提交答卷，已交的答卷照常能看；到截止时间仍会自动结束。确定暂停吗？'
-        : '恢复后范围内的人又能接着填。确定恢复吗？',
-      pausing ? '暂停收集' : '恢复收集',
-      { type: 'warning', confirmButtonText: pausing ? '暂停' : '恢复', cancelButtonText: '取消' }
-    )
-  } catch {
-    return
-  }
-  try {
+    try {
+      await ElMessageBox.confirm(
+        pausing
+          ? '暂停期间不能提交答卷，已交的答卷照常能看；到截止时间仍会自动结束。确定暂停吗？'
+          : '恢复后范围内的人又能接着填。确定恢复吗？',
+        pausing ? '暂停收集' : '恢复收集',
+        { type: 'warning', confirmButtonText: pausing ? '暂停' : '恢复', cancelButtonText: '取消' }
+      )
+    } catch {
+      return
+    }
     await (pausing ? pauseCollection : resumeCollection)(row.id)
     ElMessage.success(pausing ? '已暂停' : '已恢复')
     fetchList()
   } catch (e) {
     ElMessage.error(errText(e, pausing ? '暂停失败' : '恢复失败'))
+  } finally {
+    acting.delete(key)
   }
 }
 
@@ -381,40 +395,50 @@ async function handleExtend(row) {
 }
 
 async function handleClose(row) {
+  const key = `close-${row.id}`
+  if (acting.has(key)) return
+  acting.add(key)
   try {
-    await ElMessageBox.confirm(
-      `结束后所有人都不能再提交，已收 ${row.submitted_count} 份答卷保留。确定立即结束「${row.title}」吗？`,
-      '立即结束',
-      { type: 'warning', confirmButtonText: '结束收集', cancelButtonText: '取消' }
-    )
-  } catch {
-    return
-  }
-  try {
+    try {
+      await ElMessageBox.confirm(
+        `结束后所有人都不能再提交，已收 ${row.submitted_count} 份答卷保留。确定立即结束「${row.title}」吗？`,
+        '立即结束',
+        { type: 'warning', confirmButtonText: '结束收集', cancelButtonText: '取消' }
+      )
+    } catch {
+      return
+    }
     const res = await closeCollection(row.id)
     ElMessage.success(`已结束，共收到 ${res.response_count} 份`)
     fetchList()
   } catch (e) {
     ElMessage.error(errText(e, '结束失败'))
+  } finally {
+    acting.delete(key)
   }
 }
 
 async function handleDelete(row) {
+  const key = `delete-${row.id}`
+  if (acting.has(key)) return
+  acting.add(key)
   try {
-    await ElMessageBox.confirm(
-      `已有 ${row.submitted_count} 份答卷，删除后会一起清掉，不可恢复。确定删除「${row.title}」吗？`,
-      '删除确认',
-      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
-    )
-  } catch {
-    return
-  }
-  try {
+    try {
+      await ElMessageBox.confirm(
+        `已有 ${row.submitted_count} 份答卷，删除后会一起清掉，不可恢复。确定删除「${row.title}」吗？`,
+        '删除确认',
+        { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
+      )
+    } catch {
+      return
+    }
     await deleteCollection(row.id)
     ElMessage.success('已删除')
     fetchList()
   } catch (e) {
     ElMessage.error(errText(e, '删除失败'))
+  } finally {
+    acting.delete(key)
   }
 }
 

@@ -423,42 +423,45 @@ async function handleSignConfirmedChange(value) {
 }
 
 async function handleSubmit() {
+  // 弱网下按钮还亮着就会被连点：这一次没回来之前再点一律丢掉。
+  // 只锁「同一次提交」，finally 里就放开，交完重新填表照样能再交
+  if (submitting.value) return
   if (!formRef.value) return
-  try {
-    await formRef.value.validate()
-  } catch (e) {
-    return
-  }
-
-  if (new Date(form.end_at.replace(' ', 'T')) <= new Date(form.start_at.replace(' ', 'T'))) {
-    return ElMessage.warning('结束时间必须晚于开始时间')
-  }
-
-  // 审批表上要印本人签字，系统里没有就先手写一张（签完自动保存并继续提交）
-  if (!(await signGuard.value?.ensure())) return
-
-  const fd = new FormData()
-  fd.append('leave_type', form.leave_type)
-  fd.append('start_at', form.start_at)
-  fd.append('end_at', form.end_at)
-  fd.append('reason', form.reason)
-  fd.append('travel_mode', form.travel_mode)
-  fd.append('travel_detail', form.travel_detail)
-  fd.append('destination', form.destination)
-  fd.append('destination_phone', form.destination_phone)
-  // el-upload 的 raw 才是真实文件对象。
-  // 修改时不选文件就是「证明不动」，所以这个地方是空的就别 append 了
-  if (fileList.value.length) {
-    fd.append('proof', fileList.value[0].raw || fileList.value[0])
-  }
-
-  const onProgress = (loaded, total) => {
-    uploadProgress.value = total ? Math.round((loaded / total) * 100) : 0
-  }
-
   submitting.value = true
   uploadProgress.value = 0
   try {
+    try {
+      await formRef.value.validate()
+    } catch (e) {
+      return
+    }
+
+    if (new Date(form.end_at.replace(' ', 'T')) <= new Date(form.start_at.replace(' ', 'T'))) {
+      return ElMessage.warning('结束时间必须晚于开始时间')
+    }
+
+    // 审批表上要印本人签字，系统里没有就先手写一张（签完自动保存并继续提交）
+    if (!(await signGuard.value?.ensure())) return
+
+    const fd = new FormData()
+    fd.append('leave_type', form.leave_type)
+    fd.append('start_at', form.start_at)
+    fd.append('end_at', form.end_at)
+    fd.append('reason', form.reason)
+    fd.append('travel_mode', form.travel_mode)
+    fd.append('travel_detail', form.travel_detail)
+    fd.append('destination', form.destination)
+    fd.append('destination_phone', form.destination_phone)
+    // el-upload 的 raw 才是真实文件对象。
+    // 修改时不选文件就是「证明不动」，所以这个地方是空的就别 append 了
+    if (fileList.value.length) {
+      fd.append('proof', fileList.value[0].raw || fileList.value[0])
+    }
+
+    const onProgress = (loaded, total) => {
+      uploadProgress.value = total ? Math.round((loaded / total) * 100) : 0
+    }
+
     if (editingId.value) {
       await updateLeave(editingId.value, fd, onProgress)
       ElMessage.success('已保存修改')

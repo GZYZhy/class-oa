@@ -227,27 +227,29 @@ function handleExceed() {
 }
 
 async function handleSubmit() {
+  // 连点保护：这一次没回来之前再点一律丢掉。交完放开，重新填表还能再提一条
+  if (submitting.value) return
   if (!formRef.value) return
-  try {
-    await formRef.value.validate()
-  } catch (e) {
-    return
-  }
-
-  // 刚选的图可能还在压，等它们落地再提交
-  await Promise.all(fileList.value.map((f) => f.__compressTask).filter(Boolean))
-
-  const fd = new FormData()
-  fd.append('title', form.title.trim())
-  fd.append('content', form.content.trim())
-  // 字段名必须逐字是 attachments（后端 File(...) 的参数名），写错不会报错，
-  // 只会静默把附件丢掉；同名重复 append，后端才收得到多个。
-  // raw 才是真实文件对象
-  fileList.value.forEach((f) => fd.append('attachments', f.raw || f))
-
   submitting.value = true
   uploadProgress.value = 0
   try {
+    try {
+      await formRef.value.validate()
+    } catch (e) {
+      return
+    }
+
+    // 刚选的图可能还在压，等它们落地再提交
+    await Promise.all(fileList.value.map((f) => f.__compressTask).filter(Boolean))
+
+    const fd = new FormData()
+    fd.append('title', form.title.trim())
+    fd.append('content', form.content.trim())
+    // 字段名必须逐字是 attachments（后端 File(...) 的参数名），写错不会报错，
+    // 只会静默把附件丢掉；同名重复 append，后端才收得到多个。
+    // raw 才是真实文件对象
+    fileList.value.forEach((f) => fd.append('attachments', f.raw || f))
+
     await submitFeedback(fd, (loaded, total) => {
       uploadProgress.value = total ? Math.round((loaded / total) * 100) : 0
     })

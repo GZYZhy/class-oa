@@ -2012,14 +2012,15 @@ function handleEdit(row) {
 }
 
 async function handleSave() {
+  if (saving.value) return
   if (!editForm.name || !editForm.student_no) {
     ElMessage.warning('姓名和学号不能为空')
     return
   }
-  // 刚选进来的图可能还在压，等它们落地再提交
-  await Promise.all([...compressTasks])
   saving.value = true
   try {
+    // 刚选进来的图可能还在压，等它们落地再提交
+    await Promise.all([...compressTasks])
     if (editForm.id) {
       // 编辑：备注附件也一起提交
       const keepIndices = editAttachments.value.map(a => a.index)
@@ -2458,10 +2459,11 @@ async function handleDeleteSign() {
 
 // 班委改备注：提交 remark + 附件（后端也只放行这两个字段）
 async function handleSaveRemark() {
-  // 刚选进来的图可能还在压，等它们落地再提交
-  await Promise.all([...compressTasks])
+  if (saving.value) return
   saving.value = true
   try {
+    // 刚选进来的图可能还在压，等它们落地再提交
+    await Promise.all([...compressTasks])
     // 保留的旧附件下标（remarkAttachments 里的每一项都保留，它们的原始 index 存在 index 字段里）
     const keepIndices = remarkAttachments.value.map(a => a.index)
     await updateStudent(
