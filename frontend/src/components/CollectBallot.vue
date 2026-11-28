@@ -121,16 +121,6 @@
       </div>
     </div>
 
-    <!-- 所有上传题的选文件入口共用一个原生 input：手机上点一下就能调起相册/文件管理 -->
-    <input
-      ref="fileInput"
-      type="file"
-      accept="image/jpeg,image/png,image/webp"
-      multiple
-      class="cb-file"
-      @change="onFilesChange"
-    />
-
     <p class="cb-hint">
       带「必答」的题必须填写，选答题可以留空。提交后不能修改
       <template v-if="collection.allow_withdraw">；发起人允许撤回，提交后可在本页撤回</template>
@@ -145,12 +135,11 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { onBeforeUnmount, reactive, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { uploadCollectionFile } from '@/api/collection'
 import { compressImage } from '@/utils/imageCompress'
 import {
-  ATTACH_ACCEPT,
   ATTACH_SUFFIXES,
   FILE_MAX_FILES,
   FILE_MAX_MB,
@@ -177,10 +166,9 @@ const props = defineProps({
 const emit = defineEmits(['submit'])
 
 const draft = reactive({})
-const fileInput = ref(null)
-/** 正在选图的是哪道题 */
-let activeQuestion = null
 let entrySeq = 0
+/** 上一次弹出、用户直接点了「取消」的 input。下次选文件前顺手扔掉 */
+let stalePicker = null
 
 function blankValue(question) {
   if (question.qtype === 'single') return null
@@ -201,7 +189,8 @@ function uploadHint(question) {
   if (question.qtype === 'image') {
     return `JPG / PNG / WebP，单张 ≤${IMAGE_MAX_MB}MB，自动压缩`
   }
-  return `图片 / 视频 / 音频 / 文档 / 压缩包，单个 ≤${FILE_MAX_MB}MB`
+  // 图片还是走图片题更好：图片题会压缩、有缩略图预览；附件题选了图片不压，原样上传
+  return `视频 / 音频 / 文档 / 压缩包，单个 ≤${FILE_MAX_MB}MB；图片请用「图片」题`
 }
 
 function resetDraft() {
@@ -224,6 +213,7 @@ function revokeImages(entries) {
 watch(() => props.collection?.id, resetDraft, { immediate: true })
 onBeforeUnmount(() => {
   Object.values(draft).forEach(revokeImages)
+  stalePicker?.remove()
 })
 
 function ratingValues(question) {
@@ -234,17 +224,33 @@ function ratingValues(question) {
 
 // ---------- 图片 / 附件上传 ----------
 
+/** 图片题只收这三种，跟后端 IMAGE_SUFFIXES 对齐 */
+const IMAGE_ACCEPT = 'image/jpeg,image/png,image/webp'
+
 function pickFiles(question) {
-  activeQuestion = question
-  if (fileInput.value) {
-    // 图片题只让选图片；附件题放开到整份白名单
-    fileInput.value.accept = question.qtype === 'image'
-      ? 'image/jpeg,image/png,image/webp'
-      : ATTACH_ACCEPT
-    // 清空上一次的选择，否则同一个文件再选一次不会触发 change
-    fileInput.value.value = ''
-    fileInput.value.click()
-  }
+  // 每次都新建一个 input，不复用模板里那一个：安卓微信（X5 内核）会把运行时
+  // 改过的 accept 忽略掉，附件题于是还带着上一题图片题的 accept，点下去只能
+  // 从相册挑图，系统文件管理器压根不出来。
+  //
+  // 附件题**不设 accept** —— 只要设了（哪怕写成 `.pdf,.docx...`），安卓上的
+  // 选择器就会退化成「图片」；不设才会弹完整的文件选择器。类型限制交给下面
+  // 的后缀白名单拦一道、后端再按白名单验一次。
+  stalePicker?.remove()
+  const input = document.createElement('input')
+  input.type = 'file'
+  input.multiple = true
+  if (question.qtype === 'image') input.accept = IMAGE_ACCEPT
+  input.style.position = 'fixed'
+  input.style.left = '-9999px'
+  input.addEventListener('change', (event) => {
+    const picked = Array.from(event.target.files || [])
+    input.remove()
+    if (stalePicker === input) stalePicker = null
+    onFilesPicked(question, picked)
+  })
+  document.body.appendChild(input)
+  stalePicker = input
+  input.click()
 }
 
 /** 小写后缀（含点） */
@@ -254,10 +260,7 @@ function fileExt(name) {
   return index >= 0 ? text.slice(index).toLowerCase() : ''
 }
 
-async function onFilesChange(event) {
-  const question = activeQuestion
-  const picked = Array.from(event.target.files || [])
-  event.target.value = ''
+async function onFilesPicked(question, picked) {
   if (!question || !picked.length) return
 
   const isImage = question.qtype === 'image'
@@ -554,10 +557,6 @@ async function handleSubmit() {
 .cb-error {
   font-size: 12px;
   color: var(--el-color-danger);
-}
-
-.cb-file {
-  display: none;
 }
 
 .cb-hint {
