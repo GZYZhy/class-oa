@@ -1,9 +1,10 @@
 <template>
   <!--
     通用文件预览弹框。
-    支持图片（直接 <img> 显示）和 PDF（用 PDF.js 在 canvas 上渲染）两种类型。
-    可通过 showDownload 控制是否显示下载按钮；下载时可用 downloadName 指定保存文件名。
-    走 axios 取 blob（带登录态、被 401 拦截器接住），不用 window.open。
+    图片直接 <img> 显示，PDF 用 PDF.js 在 canvas 上渲染，doc/docx 和 txt/md 只
+    抽内容示意（不还原排版）。可通过 showDownload 控制是否显示下载按钮；下载时可用
+    downloadName 指定保存文件名。走 axios 取 blob（带登录态、被 401 拦截器接住），
+    不用 window.open。
   -->
   <el-dialog
     :model-value="modelValue"
@@ -107,6 +108,28 @@
         </div>
       </div>
 
+      <!-- 纯文本 / Markdown：md 按 Markdown 渲染，其余原样显示 -->
+      <div v-else-if="fileType === 'text'" class="word-wrap">
+        <div class="word-tip">
+          {{ isMarkdown ? '按 Markdown 渲染显示，下载后可看原文' : '按原样显示文本内容' }}
+        </div>
+        <div
+          v-loading="loadingPlain"
+          :element-loading-text="loadingText"
+          class="word-body"
+        >
+          <p v-if="plainError" class="word-error">{{ plainError }}</p>
+          <template v-else-if="isMarkdown">
+            <div class="markdown-body" v-html="markdownHtml" />
+            <p v-if="plainTruncated" class="word-more">…… 内容较长，后面还有，请下载后查看</p>
+          </template>
+          <template v-else-if="plainText">
+            <pre class="plain-text">{{ plainText }}</pre>
+            <p v-if="plainTruncated" class="word-more">…… 内容较长，后面还有，请下载后查看</p>
+          </template>
+        </div>
+      </div>
+
       <!-- 不支持的类型 -->
       <div v-else class="unsupported-wrap">
         <el-icon class="unsupported-icon"><Warning /></el-icon>
@@ -135,6 +158,8 @@ import * as pdfjsLib from 'pdfjs-dist'
 import PdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { fetchBlob, downloadFile, blobErrorDetail } from '@/utils/download'
 import { extractWordText } from '@/utils/docText'
+import { decodeText } from '@/utils/plainText'
+import { renderMarkdown } from '@/utils/markdown'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = PdfWorker
 
@@ -161,6 +186,8 @@ const fileType = computed(() => {
   if (/\.pdf$/.test(name)) return 'pdf'
   // Word 只认这两种：docx 是 zip+XML，doc 是老的 CFB 复合文档，两种抽法完全不同
   if (/\.docx?$/.test(name)) return 'word'
+  // 纯文本：附件白名单里能传的只有 txt 和 md，md 顺带渲染一下格式
+  if (/\.(txt|md|markdown)$/.test(name)) return 'text'
   return 'unknown'
 })
 
@@ -191,6 +218,15 @@ const loadingWord = ref(false)
 const wordParagraphs = ref([])
 const wordError = ref('')
 const wordTruncated = ref(false)
+
+// ---- 纯文本预览（txt / md）----
+const loadingPlain = ref(false)
+const plainText = ref('')
+const plainError = ref('')
+const plainTruncated = ref(false)
+const isMarkdown = computed(() => /\.(md|markdown)$/i.test(props.fileName || ''))
+// md 交给公用渲染器（内部过 DOMPurify）；v-html 是它唯一的出口，别在别处拼 HTML
+const markdownHtml = computed(() => (isMarkdown.value && plainText.value ? renderMarkdown(plainText.value) : ''))
 
 // ---- PDF 预览 ----
 const pdfContainerRef = ref(null)
@@ -238,6 +274,9 @@ watch(() => props.modelValue, async (val) => {
   wordParagraphs.value = []
   wordError.value = ''
   wordTruncated.value = false
+  plainText.value = ''
+  plainError.value = ''
+  plainTruncated.value = false
 
   await nextTick()
 
@@ -247,6 +286,8 @@ watch(() => props.modelValue, async (val) => {
     loadPdf()
   } else if (fileType.value === 'word') {
     loadWord()
+  } else if (fileType.value === 'text') {
+    loadPlain()
   }
 })
 
@@ -351,6 +392,45 @@ async function loadWord() {
     if (!isCanceled(e)) wordError.value = e?.message || '文档解析失败，请下载后查看'
   } finally {
     loadingWord.value = false
+    inFlight = null
+  }
+}
+
+// ---- 加载纯文本 ----
+// 和 Word 一个口径：只留前一段。一篇几十万字的笔记整份塞进 <pre>，
+// 光是排版就能让滚动卡住，剩下提示下载
+const PLAIN_MAX_CHARS = 200000
+
+async function loadPlain() {
+  abortInFlight()
+  inFlight = new AbortController()
+  loadingPlain.value = true
+  progress.value = null
+  plainText.value = ''
+  plainError.value = ''
+  plainTruncated.value = false
+  try {
+    const blob = await fetchBlob(
+      props.fileUrl,
+      (loaded, total) => {
+        progress.value = { loaded, total }
+      },
+      inFlight.signal
+    )
+    const text = decodeText(new Uint8Array(await blob.arrayBuffer()))
+    if (!text.trim()) {
+      plainError.value = '这个文件里没有内容'
+    } else if (text.length > PLAIN_MAX_CHARS) {
+      plainText.value = text.slice(0, PLAIN_MAX_CHARS)
+      plainTruncated.value = true
+    } else {
+      plainText.value = text
+    }
+  } catch (e) {
+    // 关窗掐掉的那次不算失败
+    if (!isCanceled(e)) plainError.value = e?.message || '这个文件读不出来，请下载后查看'
+  } finally {
+    loadingPlain.value = false
     inFlight = null
   }
 }
@@ -465,6 +545,10 @@ function handleClosed() {
   wordParagraphs.value = []
   wordError.value = ''
   wordTruncated.value = false
+  loadingPlain.value = false
+  plainText.value = ''
+  plainError.value = ''
+  plainTruncated.value = false
 }
 
 onBeforeUnmount(() => {
@@ -613,6 +697,17 @@ onBeforeUnmount(() => {
 .word-error {
   margin-top: 48px;
   color: var(--el-text-color-regular);
+}
+
+/* 纯文本：等宽显示，长行折行而不是横向滚 —— 笔记和日志常有一行几百字 */
+.plain-text {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--el-text-color-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 /* 不支持预览 */
