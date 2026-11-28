@@ -84,10 +84,13 @@
             {{ row.mode === 'ballot' ? row.candidate_count : row.question_count }}
           </template>
         </el-table-column>
-        <el-table-column label="截止时间" width="160">
+        <el-table-column label="截止时间" width="190">
           <template #default="{ row }">
-            <div>{{ formatDateTime(row.end_at) }}</div>
-            <div v-if="row.closed_at" class="vt-sub">已于 {{ formatDateTime(row.closed_at) }} 结束</div>
+            <div class="vt-time">{{ formatDateTime(row.end_at) }}</div>
+            <!-- 副行省掉年份只留月日：完整时间在 190 的列里会断在空格上（「11:2 / 6」） -->
+            <div v-if="row.closed_at" class="vt-sub vt-time">
+              已于 {{ formatDateTime(row.closed_at).slice(5) }} 结束
+            </div>
           </template>
         </el-table-column>
         <el-table-column label="投票情况" width="110" align="center">
@@ -198,7 +201,6 @@
           v-if="resultPoll.results_visible && resultPoll.mode === 'ballot' && ballotResult"
           class="vt-hint"
         >
-          已投 {{ resultPoll.voted_count }} / {{ resultPoll.target_count }} 人，
           当前收到选票 {{ ballotResult.total_submissions }} 张，
           有效 {{ ballotResult.valid_count }} 张，无效 {{ ballotResult.invalid_count }} 张。
           同意率按有权表决人数（{{ ballotResult.target_count }} 人）计算。
@@ -1360,6 +1362,11 @@ watch(
 .vt-opt-letter {
   display: inline-block;
   min-width: 1.5em;
+}
+
+/* 截止时间整串不折行：默认在「日期 时间」的空格处折，「11:26」会被拆成两行 */
+.vt-time {
+  white-space: nowrap;
 }
 
 .vt-bar {

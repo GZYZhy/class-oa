@@ -41,13 +41,14 @@
         <div class="sc-meta">
           <span>范围：{{ info.scope_label || '—' }}</span>
           <span>应填 {{ info.target_count }} 人</span>
-          <span>每人 {{ info.submit_quota }} 份</span>
+          <!-- 只有多份制才值得写：每人 1 份是常态，占一截宽度会把时间挤到下一行 -->
+          <span v-if="info.submit_quota > 1">每人 {{ info.submit_quota }} 份</span>
           <span v-if="info.max_responses">
             限收 {{ info.max_responses }} 份（已收 {{ info.submitted_count }} 份）
           </span>
           <span v-else>已收 {{ info.submitted_count }} 份</span>
-          <span>{{ formatDateTime(info.start_at) }} 起</span>
-          <span>截止 {{ formatDateTime(info.end_at) }}</span>
+          <!-- 起止合成一段：拆成两段时 flex 换行会把「截止 …」单独甩到下一行 -->
+          <span>{{ timeRange(info.start_at, info.end_at) }}</span>
         </div>
 
         <!-- 弱网下已有内容时不整页变成错误页：保留当前内容，给一条重试 -->
@@ -165,6 +166,19 @@ import { attachSharePath, detachSharePath, sharePath, shareUrl } from '@/utils/s
 
 const route = useRoute()
 const watermarkText = useWatermark()
+
+/**
+ * 起止时间写成一段：同年时后一段省掉年份（「2026-11-26 17:20 至 11-28 23:59」）
+ *
+ * 两段各带年份要 34 个字符，和前面的范围/人数挤在一行里放不下，
+ * 一整段就会被 flex 换行甩到下一行。省掉重复的年份，一行就装得下。
+ */
+function timeRange(start, end) {
+  const from = formatDateTime(start)
+  const to = formatDateTime(end)
+  if (!from || from === '-' || !to || to === '-') return `${from || '-'} 至 ${to || '-'}`
+  return from.slice(0, 4) === to.slice(0, 4) ? `${from} 至 ${to.slice(5)}` : `${from} 至 ${to}`
+}
 
 const token = computed(() => String(route.params.token || ''))
 const loading = ref(true)
