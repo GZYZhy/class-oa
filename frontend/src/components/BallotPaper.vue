@@ -36,24 +36,27 @@
           </tr>
           <tr v-if="writeinSlots.length" class="bp-writein-label">
             <th class="bp-label">另选他人</th>
-            <td :colspan="candidates.length" class="bp-writein-cell">
-              <div class="bp-writeins">
-                <div v-for="slot in writeinSlots" :key="slot.order" class="bp-writein">
-                  <span class="bp-writein-no">{{ slot.order }}</span>
-                  <el-input
-                    v-model="slot.name"
-                    :disabled="readonly"
-                    maxlength="50"
-                    placeholder="姓名"
-                  />
-                  <el-select v-if="!readonly" v-model="slot.mark" style="width: 92px;">
-                    <el-option label="不选" value="abstain" />
-                    <el-option label="○ 同意" value="agree" />
-                    <el-option label="× 不同意" value="disagree" />
-                  </el-select>
-                  <strong v-else>{{ symbol(slot.mark) }}</strong>
-                </div>
+            <td v-for="slot in writeinSlots" :key="`name-${slot.order}`">
+              <div class="bp-writein">
+                <span class="bp-writein-no">{{ slot.order }}</span>
+                <el-input
+                  v-model="slot.name"
+                  :disabled="readonly"
+                  maxlength="50"
+                  placeholder="姓名"
+                />
               </div>
+            </td>
+          </tr>
+          <tr v-if="writeinSlots.length">
+            <th class="bp-label">符号</th>
+            <td v-for="slot in writeinSlots" :key="`mark-${slot.order}`">
+              <el-select v-if="!readonly" v-model="slot.mark" style="width: 86px;">
+                <el-option label="不选" value="abstain" />
+                <el-option label="○ 同意" value="agree" />
+                <el-option label="× 不同意" value="disagree" />
+              </el-select>
+              <strong v-else class="bp-mark">{{ symbol(slot.mark) }}</strong>
             </td>
           </tr>
         </tbody>
@@ -249,19 +252,10 @@ async function handleSubmit() {
   font-size: 22px;
   font-weight: 500;
 }
-.bp-writein-cell {
-  text-align: left;
-}
-.bp-writeins {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
 .bp-writein {
   display: flex;
   align-items: center;
-  gap: 6px;
-  min-width: 210px;
+  gap: 4px;
 }
 .bp-writein-no {
   color: var(--el-text-color-secondary);
