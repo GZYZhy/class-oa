@@ -94,11 +94,13 @@ def test_ballot_create_and_valid_invalid_submission(b):
     assert stats["total_submissions"] == 2
     assert stats["valid_count"] == 1
     assert stats["invalid_count"] == 1
-    assert stats["writeins"] == [{"name": "另选人", "count": 1}]
+    # 整张无效的那票不进统计：它的另选人也不算
+    assert stats["writeins"] == []
     by_name = {row["name"]: row for row in stats["candidates"]}
-    assert by_name["候选人甲"]["agree"] == 2
+    assert by_name["候选人甲"]["agree"] == 1
     assert by_name["候选人丙"]["agree"] == 0
-    assert by_name["候选人丙"]["disagree"] == 2
+    assert by_name["候选人丙"]["disagree"] == 1
+    assert "另选人" not in by_name
 
 
 def test_writein_requires_opposing_candidate_above(b):
@@ -118,6 +120,34 @@ def test_writein_requires_opposing_candidate_above(b):
     marks = r.json()["my_ballot"]["marks"]
     assert not any(m["candidate_name"] == "无效另选人" for m in marks)
     voter.close()
+
+
+def test_writein_joins_result_table_with_mark(b):
+    """有效另选人计入统计，并作为 [另选] 行出现在结果表格里"""
+    poll = _create(b)
+    candidates = {c["name"]: c["id"] for c in poll["ballot"]["candidates"]}
+    voter = _client(b, PEOPLE[1][0])
+    r = _submit(voter, poll["id"], [
+        {"candidate_id": candidates["候选人甲"], "mark": "agree"},
+        {"candidate_id": candidates["候选人乙"], "mark": "disagree"},
+        {"candidate_id": candidates["候选人丙"], "mark": "disagree"},
+        {"candidate_id": None, "candidate_name": "张三", "writein_order": 3},
+    ])
+    assert r.status_code == 200, r.text
+    assert r.json()["my_ballot"]["is_valid"] is True
+    voter.close()
+
+    assert b.client.post(f"/api/polls/{poll['id']}/close").status_code == 200
+    stats = b.client.get(f"/api/polls/{poll['id']}/ballot-result").json()
+    assert stats["writeins"] == [{"name": "张三", "count": 1}]
+    rows = {row["name"]: row for row in stats["candidates"]}
+    assert rows["张三"]["is_writein"] is True
+    assert rows["张三"]["agree"] == 1
+    assert rows["张三"]["disagree"] == 0
+    assert rows["张三"]["percent"] == 100
+    assert rows["候选人甲"]["is_writein"] is False
+    # 另选行排在候选人之后
+    assert [row["name"] for row in stats["candidates"]][-1] == "张三"
 
 
 def test_named_ballot_can_be_viewed_but_anonymous_cannot(b):

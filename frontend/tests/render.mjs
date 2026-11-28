@@ -6779,6 +6779,9 @@ console.log('\n▶ 选票模式：创建、填写、统计与导出')
   check(voteSrc.includes('handleExportBallots') && voteSrc.includes('ballotViewer') &&
     voteSrc.includes('resultPoll.mode === \'ballot\''),
   '管理端可选票统计、查看单张选票和导出 PDF')
+  check(voteSrc.includes('row.is_writein') && shareSrc.includes('row.is_writein') &&
+    !voteSrc.includes('ballotResult.writeins') && !shareSrc.includes('ballotResult.writeins'),
+  '另选他人并入结果表格并在名字后标注 [另选]')
   check(apiSrc.includes("`/polls/${id}/ballot`") &&
     apiSrc.includes("`/polls/${id}/ballot-result`") &&
     apiSrc.includes("`/polls/${id}/ballots/pdf`"),

@@ -199,7 +199,11 @@
                     有效 {{ ballotResult.valid_count }} 张，无效 {{ ballotResult.invalid_count }} 张。
                   </p>
                   <el-table :data="ballotResult.candidates" size="small" border>
-                    <el-table-column prop="name" label="候选人" min-width="130" />
+                    <el-table-column label="候选人" min-width="130">
+                      <template #default="{ row }">
+                        {{ row.name }}<span v-if="row.is_writein">[另选]</span>
+                      </template>
+                    </el-table-column>
                     <el-table-column prop="agree" label="同意" width="76" align="center" />
                     <el-table-column prop="disagree" label="不同意" width="86" align="center" />
                     <el-table-column prop="abstain" label="弃权" width="76" align="center" />
@@ -207,10 +211,6 @@
                       <template #default="{ row }">{{ row.percent }}%</template>
                     </el-table-column>
                   </el-table>
-                  <p v-if="ballotResult.writeins.length" class="vt-hint">
-                    另选他人：
-                    {{ ballotResult.writeins.map((row) => `${row.name} ${row.count} 票`).join('、') }}
-                  </p>
                   <el-button
                     v-if="resultPoll.can_manage"
                     size="small"

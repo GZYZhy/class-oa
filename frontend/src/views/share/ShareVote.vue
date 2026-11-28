@@ -152,7 +152,11 @@
             已投 {{ poll.voted_count }} 人，有效 {{ ballotResult.valid_count }} 张，无效 {{ ballotResult.invalid_count }} 张。
           </p>
           <el-table :data="ballotResult.candidates" size="small" border>
-            <el-table-column prop="name" label="候选人" min-width="120" />
+            <el-table-column label="候选人" min-width="120">
+              <template #default="{ row }">
+                {{ row.name }}<span v-if="row.is_writein">[另选]</span>
+              </template>
+            </el-table-column>
             <el-table-column prop="agree" label="同意" width="80" align="center" />
             <el-table-column prop="disagree" label="不同意" width="90" align="center" />
             <el-table-column prop="abstain" label="弃权" width="80" align="center" />
@@ -160,10 +164,6 @@
               <template #default="{ row }">{{ row.percent }}%</template>
             </el-table-column>
           </el-table>
-          <p v-if="ballotResult.writeins.length" class="sv-hint">
-            另选他人：
-            {{ ballotResult.writeins.map((row) => `${row.name} ${row.count} 票`).join('、') }}
-          </p>
         </div>
 
         <el-alert
