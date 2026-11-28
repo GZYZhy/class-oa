@@ -110,8 +110,12 @@
           />
         </template>
 
-        <!-- 结果：只对能看到结果的人（发起人/管理员/投票已结束的参与者）出现 -->
-        <div v-if="poll.in_scope && poll.results_visible && poll.questions?.length" class="sv-results">
+        <!-- 有管理权的人（发起人/共同管理人/管理员）不在填写页看统计：
+             要看结果回「投票管理」；参与者仍按 results_visible（结果发布后）看 -->
+        <div
+          v-if="poll.in_scope && poll.results_visible && !poll.can_manage && poll.questions?.length"
+          class="sv-results"
+        >
           <div class="sv-results-head">
             <h3 class="sv-results-title">投票结果</h3>
             <!-- 纯前端重排，不改票数：选举时先看谁领先 -->
@@ -144,7 +148,11 @@
           </div>
         </div>
 
-        <div v-if="poll.in_scope && poll.mode === 'ballot' && poll.results_visible && ballotResult" class="sv-results">
+        <div
+          v-if="poll.in_scope && poll.mode === 'ballot' && poll.results_visible &&
+            !poll.can_manage && ballotResult"
+          class="sv-results"
+        >
           <div class="sv-results-head">
             <h3 class="sv-results-title">选票结果</h3>
           </div>
@@ -260,7 +268,7 @@ async function load() {
     poll.value = data
     justVoted.value = false
     ballotResult.value = null
-    if (data.mode === 'ballot' && data.results_visible) {
+    if (data.mode === 'ballot' && data.results_visible && !data.can_manage) {
       try {
         ballotResult.value = await getBallotResult(data.id)
       } catch {
@@ -306,7 +314,7 @@ async function handleBallotSubmit(payload) {
     ElMessage.success('选票已提交')
     justVoted.value = true
     poll.value = await getPollShareInfo(token.value)
-    if (poll.value.mode === 'ballot' && poll.value.results_visible) {
+    if (poll.value.mode === 'ballot' && poll.value.results_visible && !poll.value.can_manage) {
       ballotResult.value = await getBallotResult(poll.value.id)
     }
     applyShareMeta({ ...cardOf(poll.value), index: true })

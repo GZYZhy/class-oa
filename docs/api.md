@@ -3216,7 +3216,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
   - `instructions`：string，填票说明
   - `max_winners`：integer，应选人数（≥1）
   - `writein_slots`：integer，后端按候选人数自动决定，传入会被忽略
-  - `columns_per_row`：integer，仅为兼容保留；版式已固定（电子选票每行最多 4 人、PDF 每行最多 6 人），传了也不影响排版
+  - `columns_per_row`：integer，仅为兼容保留；版式已固定（电子选票每行最多 5 人、PDF 每行最多 6 人），传了也不影响排版
   - `candidates`：`{ name }[]`，候选人按展示顺序
 
 **响应**
