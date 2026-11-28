@@ -189,16 +189,21 @@
           </span>
         </div>
 
+        <!-- 实时预览的摘要：票数 / 投票名单两个标签页都看得到 -->
+        <p
+          v-if="resultPoll.results_visible && resultPoll.mode === 'ballot' && ballotResult"
+          class="vt-hint"
+        >
+          已投 {{ resultPoll.voted_count }} / {{ resultPoll.target_count }} 人，
+          当前收到选票 {{ ballotResult.total_submissions }} 张，
+          有效 {{ ballotResult.valid_count }} 张，无效 {{ ballotResult.invalid_count }} 张。
+        </p>
+
         <el-tabs v-model="resultTab">
           <el-tab-pane label="票数" name="tally">
             <template v-if="resultPoll.results_visible">
               <template v-if="resultPoll.mode === 'ballot'">
                 <template v-if="ballotResult">
-                  <p class="vt-hint">
-                    已投 {{ resultPoll.voted_count }} / {{ resultPoll.target_count }} 人，
-                    当前收到选票 {{ ballotResult.total_submissions }} 张，
-                    有效 {{ ballotResult.valid_count }} 张，无效 {{ ballotResult.invalid_count }} 张。
-                  </p>
                   <el-table :data="ballotResult.candidates" size="small" border>
                     <el-table-column label="候选人" min-width="130">
                       <template #default="{ row }">
