@@ -845,6 +845,7 @@ def test_share_info_public_fields_and_scope_label(pe):
     assert info["is_login"] is False and info["in_scope"] is False
     assert info["questions"] == []
     assert info["can_vote"] is False and info["results_visible"] is False
+    assert info["results_published"] is False
     assert "creator_no" not in info, "分享页不该带发起人学号"
 
     # 伪造签名 / 不存在的投票：404，不泄露「有这一场」
@@ -991,11 +992,17 @@ def test_closed_poll_results_need_publish(pe):
     pid = _create(pe, start=-1, end=2)
     assert _vote_as(pe, VOTER, VOTER_PW, pid).status_code < 300
     _as_creator(pe)
+    token = pe.client.get(f"/api/polls/{pid}").json()["share_token"]
     assert pe.client.post(f"/api/polls/{pid}/close").status_code == 200
 
     creator_view = pe.client.get(f"/api/polls/{pid}").json()
     assert creator_view["results_visible"] is True
     assert creator_view["results_pending"] is True
+    # 分享页的开关看 results_published：发起人的 results_visible 恒为 true，
+    # 拿它当开关会让发起人一结束就看到统计
+    creator_share = pe.client.get(f"/api/polls/share/{token}/info").json()
+    assert creator_share["results_visible"] is True
+    assert creator_share["results_published"] is False
 
     pe.logout()
     assert pe.login(student_no=VOTER, password=VOTER_PW).status_code == 200
@@ -1005,9 +1012,11 @@ def test_closed_poll_results_need_publish(pe):
 
     _as_creator(pe)
     assert pe.client.post(f"/api/polls/{pid}/publish-results").status_code == 200
+    assert pe.client.get(f"/api/polls/share/{token}/info").json()["results_published"] is True
     pe.logout()
     assert pe.login(student_no=VOTER, password=VOTER_PW).status_code == 200
     assert pe.client.get(f"/api/polls/{pid}").json()["results_visible"] is True
+    assert pe.client.get(f"/api/polls/share/{token}/info").json()["results_published"] is True
 
 
 def test_full_poll_notifies_creator_without_closing(pe):

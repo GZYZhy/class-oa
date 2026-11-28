@@ -165,7 +165,7 @@
         </div>
 
         <el-alert
-          v-if="poll.in_scope && poll.status === 'closed' && !poll.results_visible"
+          v-if="poll.in_scope && poll.status === 'closed' && !poll.results_published"
           type="info"
           :closable="false"
           show-icon
@@ -219,13 +219,15 @@ const ballotResult = ref(null)
 const tallySorted = ref(false)
 
 /**
- * 这一页是不是「结果页」：在范围内 + 结果已发布（后端 results_visible 已经把
- * 「投票结束 + 发起人发布」算好了，有管理权的人恒为 true）。
- * 是结果页就只摆统计 —— 谁打开都一样，含发起人/管理员；自己的答卷和统计挤在
- * 一页重点会被冲淡，要看自己那张回执去管理端明细里翻。
+ * 这一页是不是「结果页」：在范围内 + 结果已对外发布。
+ *
+ * 判据必须是 results_published（已结束 + 发起人点过发布）而不是 results_visible：
+ * 后者对发起人/共同管理人/管理员恒为 true（他们随时能看实时票数），拿它当开关
+ * 会让管理者一开场就看到统计、反而投不了票 —— 这一页对管理者和普通人必须一样：
+ * 无权限给无权限、能投给题目、投过/结束未发布给回执、发布了给统计。
  */
 const resultsOnPage = computed(() =>
-  !!(poll.value?.in_scope && poll.value?.results_visible)
+  !!(poll.value?.in_scope && poll.value?.results_published)
 )
 
 /**
@@ -298,7 +300,7 @@ async function load() {
     poll.value = data
     justVoted.value = false
     ballotResult.value = null
-    if (data.mode === 'ballot' && data.results_visible) {
+    if (data.mode === 'ballot' && data.results_published) {
       try {
         ballotResult.value = await getBallotResult(data.id)
       } catch {
@@ -344,7 +346,7 @@ async function handleBallotSubmit(payload) {
     ElMessage.success('选票已提交')
     justVoted.value = true
     poll.value = await getPollShareInfo(token.value)
-    if (poll.value.mode === 'ballot' && poll.value.results_visible) {
+    if (poll.value.mode === 'ballot' && poll.value.results_published) {
       ballotResult.value = await getBallotResult(poll.value.id)
     }
     applyShareMeta({ ...cardOf(poll.value), index: true })

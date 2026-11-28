@@ -324,6 +324,10 @@ class PollShareResponse(BaseModel):
     is_target: bool = False
     has_voted: bool = False
     results_visible: bool = False
+    # 结果是否已经对外发布（= 投票已结束 + 发起人点过发布）。这个对所有人都一样，
+    # 分享页拿它决定「摆统计还是摆答卷」；results_visible 是「我能不能看票数」，
+    # 有管理权的人恒为 true（没结束也能看实时票数），不能当页面开关用。
+    results_published: bool = False
     can_manage: bool = False
     can_vote: bool = False
     questions: list[PollQuestionResponse] = Field(default_factory=list)

@@ -451,6 +451,12 @@ def share_poll_info(
         is_target=in_target,
         has_voted=has_voted_this,
         results_visible=results,
+        # 已结束 + 发起人发布过：这是这场投票的客观状态，对谁都一样。
+        # 分享页只能拿它决定摆统计还是一份答卷（results_visible 对有管理权的人恒真，
+        # 拿它当开关会让发起人一开场就看到统计、反而投不了票）。
+        results_published=(
+            poll_status(poll) == STATUS_CLOSED and poll.results_published_at is not None
+        ),
         can_manage=can_manage_this,
         can_vote=can_vote_this,
         questions=questions,

@@ -4022,7 +4022,8 @@ console.log('\n▶ 选项字母单占一格：名字的起点才对得齐')
 
   // ---------- 结果发布之后：这一页换成统计，自己的答卷不再出现 ----------
   const publishedVoted = stripComments((await renderShare({
-    status: 'closed', can_vote: false, has_voted: true, results_visible: true, voted_count: 3,
+    status: 'closed', can_vote: false, has_voted: true, results_visible: true,
+    results_published: true, voted_count: 3,
     questions: VOTE_SHARE.questions.map((q) => ({ ...q, my_choices: [0], tallies: [2, 1] }))
   })).html)
   check(publishedVoted.includes('投票结果') && publishedVoted.includes('sv-opt-num') &&
@@ -4033,7 +4034,8 @@ console.log('\n▶ 选项字母单占一格：名字的起点才对得齐')
     ['const loading = ref(true)', 'const loading = ref(false)'],
     ['const poll = ref(null)',
       `const poll = ref(${JSON.stringify({
-        ...BALLOT_SHARE, has_voted: true, results_visible: true, voted_count: 2,
+        ...BALLOT_SHARE, has_voted: true, results_visible: true, results_published: true,
+        voted_count: 2,
         my_ballot: { marks: [{ candidate_id: 11, mark: 'agree' }] }
       })})`],
     ['const ballotResult = ref(null)', `const ballotResult = ref(${JSON.stringify({
@@ -4048,13 +4050,21 @@ console.log('\n▶ 选项字母单占一格：名字的起点才对得齐')
   // 发起人/管理员自己打开同一链接，看到的也是统计而不是自己的答卷
   const publishedAsManager = stripComments((await renderShare({
     status: 'closed', can_vote: false, has_voted: true, results_visible: true,
-    can_manage: true, voted_count: 3,
+    results_published: true, can_manage: true, voted_count: 3,
     questions: VOTE_SHARE.questions.map((q) => ({ ...q, my_choices: [0], tallies: [2, 1] }))
   })).html)
   check(publishedAsManager.includes('投票结果') &&
     !publishedAsManager.includes('vb-picked') &&
     !publishedAsManager.includes('以下是你当时的选择'),
   '结果发布后发起人/管理员在分享页也只摆统计，不回显自己的答卷')
+  // 管理权者的 results_visible 恒为 true，页面不能拿它当开关：未投就是题目
+  const managerOpen = stripComments((await renderShare({
+    status: 'open', can_vote: true, has_voted: false, results_visible: true,
+    results_published: false, can_manage: true, voted_count: 2,
+    questions: VOTE_SHARE.questions.map((q) => ({ ...q, my_choices: [], tallies: [2, 1] }))
+  })).html)
+  check(managerOpen.includes('提交投票') && !managerOpen.includes('sv-results'),
+  '发起人在进行中看到的是题目：不会因为 results_visible 恒真被统计顶掉、投不了票')
 }
 
 console.log('\n▶ 审核页：受理环节 —— 没受理审批按钮是灰的，受理过才敢批')
@@ -5287,11 +5297,14 @@ console.log('\n▶ 投票收集：双 Tab、七种题型、本人答卷与撤回
   check(/提醒未填满/.test(collectionsPy) && /提醒未填"/.test(collectionsPy),
     '两种提醒在操作日志里也分得开')
 
-  // 管理员 / 发起人的主入口回到实时预览弹窗
+  // 投票主按钮不分管理权：和普通参与者一样进统一的投票页
   const voteListSrc = src('/src/views/Vote.vue')
-  check(/row\.can_manage \? '实时预览' : actionText\(row\)/.test(voteListSrc) &&
-    /function openMainAction/.test(voteListSrc),
-  '投票：管理员/发起人主按钮打开旧的实时结果弹窗')
+  check(/\{\{ actionText\(row\) \}\}/.test(voteListSrc) &&
+    !/can_manage \? '实时预览'/.test(voteListSrc) &&
+    /function openMainAction\(row\) \{\s*openSharePage\(row\)/.test(voteListSrc),
+  '投票：管理者的主按钮也进投票页，和普通参与者一致')
+  check(/command="tally"/.test(voteListSrc) && /command="roster"/.test(voteListSrc),
+  '实时票数 / 投票名单挪进管理下拉，管理入口没丢')
   check(/command="openSharePage"/.test(voteListSrc), '管理下拉仍保留去投票页的入口')
   check(/row\.can_manage \? '答卷详情' : collectionActionText\(row\)/.test(panelSrc) &&
     /function openMainAction/.test(panelSrc),
@@ -6929,7 +6942,7 @@ console.log('\n▶ 选票模式：创建、填写、统计与导出')
   '学生分享页的选票摘要只在结果发布后出现')
   check(shareSrc.includes('resultsOnPage && poll.questions?.length') &&
     shareSrc.includes('const resultsOnPage = computed') &&
-    shareSrc.includes('poll.value?.in_scope && poll.value?.results_visible') &&
+    shareSrc.includes('poll.value?.in_scope && poll.value?.results_published') &&
     !shareSrc.includes('!poll.value?.can_manage') &&
     !shareSrc.includes('投票管理」里查看'),
   '结果发布后分享页对所有人（含发起人/管理员）都摆统计，不额外挂指引')
