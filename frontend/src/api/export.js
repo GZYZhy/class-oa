@@ -41,6 +41,11 @@ export function getExportRequests(params) {
   return request.get('/export-requests', { params })
 }
 
+/** 导出申请详情：被导出人名单与字段（审批页用） */
+export function getExportRequestDetail(id) {
+  return request.get(`/export-requests/${id}/detail`)
+}
+
 /** 通过导出申请 */
 export function approveExportRequest(id) {
   return request.post(`/export-requests/${id}/approve`)

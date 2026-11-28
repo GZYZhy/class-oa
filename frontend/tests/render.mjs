@@ -6713,4 +6713,11 @@ console.log('\n▶ 学生信息导出：管理员自动批准')
     '管理员提交后提示已自动批准，而不是等待审核')
   check(src.includes("userStore.isAdmin ? '导出已生成' : '提交成功'"),
     '管理员和班委看到不同的提交结果')
+  const reviewSrc = readFileSync(`${ROOT}src/views/Review.vue`, 'utf8')
+  const exportApiSrc = readFileSync(`${ROOT}src/api/export.js`, 'utf8')
+  check(reviewSrc.includes('openExportDetail(row)') &&
+    reviewSrc.includes('exportDetail.students') &&
+    reviewSrc.includes('exportDetail.field_summary') &&
+    exportApiSrc.includes('/export-requests/${id}/detail'),
+  '审批页有详情按钮，能查看被导出人名单和字段')
 }

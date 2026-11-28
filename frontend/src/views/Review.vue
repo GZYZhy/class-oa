@@ -734,8 +734,11 @@
           <el-table-column label="申请时间" min-width="160" align="center">
             <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
           </el-table-column>
-          <el-table-column label="操作" :width="opWidth(220, 180)" class-name="op-cell" fixed="right" align="center">
+          <el-table-column label="操作" :width="opWidth(280, 220)" class-name="op-cell" fixed="right" align="center">
             <template #default="{ row }">
+              <el-button size="small" link type="primary" @click="openExportDetail(row)">
+                详情
+              </el-button>
               <template v-if="(row.status === 'generated' || row.status === 'approved') && (userStore.isAdmin || row.student_no === userStore.userInfo?.student_no)">
                 <el-button
                   size="small"
@@ -932,6 +935,40 @@
       :download-name="signFileName"
       title="学生签字"
     />
+
+    <!-- 导出申请详情：审批前核对被导出人和字段，和操作日志里的口径一致 -->
+    <el-dialog
+      v-model="exportDetailVisible"
+      title="导出详情"
+      width="720px"
+      append-to-body
+    >
+      <div v-loading="exportDetailLoading" style="min-height: 120px;">
+        <template v-if="exportDetail">
+          <div class="export-detail-head">
+            <div>
+              <strong>{{ exportDetail.request.student_name }}</strong>
+              <span>{{ exportDetail.request.student_no }}</span>
+            </div>
+            <el-tag size="small">
+              {{ exportDetail.request.export_type === 'excel_list' ? '名单 Excel' : '个人信息表 PDF' }}
+            </el-tag>
+          </div>
+          <div class="export-detail-meta">
+            <span>范围：{{ scopeLabel(exportDetail.request.scope_type) }}</span>
+            <span>人数：{{ exportDetail.total }}</span>
+            <span>字段：{{ exportDetail.field_summary }}</span>
+          </div>
+          <el-table :data="exportDetail.students" size="small" border max-height="320">
+            <el-table-column prop="student_no" label="学号" width="150" />
+            <el-table-column prop="name" label="姓名" />
+          </el-table>
+        </template>
+      </div>
+      <template #footer>
+        <el-button @click="exportDetailVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
 
     <!-- 批准 / 补签字弹框：同一套表单，两个入口
          「通过」走 approve（顺带填意见、选签字），「补签字」走 advisor-sign（只补这两样） -->
@@ -1140,6 +1177,7 @@ import { useUserStore } from '@/store/user'
 import { useBadgeStore } from '@/store/badge'
 import {
   getExportRequests,
+  getExportRequestDetail,
   approveExportRequest,
   rejectExportRequest,
   downloadExportFile
@@ -2051,6 +2089,9 @@ const exportLoading = ref(false)
 // 正在下载的那条申请：按钮转圈 + 显示百分比
 const exportDownloadingId = ref(null)
 const exportDownloadPercent = ref(0)
+const exportDetailVisible = ref(false)
+const exportDetailLoading = ref(false)
+const exportDetail = ref(null)
 
 async function fetchExportList() {
   const requestId = reviewRequest.start()
@@ -2075,6 +2116,20 @@ async function fetchExportList() {
       // 顺手刷一下红点，原因同 fetchFeedbackList 里的说明
       badgeStore.refresh()
     }
+  }
+}
+
+async function openExportDetail(row) {
+  exportDetailVisible.value = true
+  exportDetailLoading.value = true
+  exportDetail.value = null
+  try {
+    exportDetail.value = await getExportRequestDetail(row.id)
+  } catch (e) {
+    exportDetailVisible.value = false
+    ElMessage.error(e?.response?.data?.detail || '读取导出详情失败')
+  } finally {
+    exportDetailLoading.value = false
   }
 }
 
@@ -2298,6 +2353,27 @@ onMounted(handleTabChange)
 </script>
 
 <style scoped>
+.export-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.export-detail-head span {
+  margin-left: 8px;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+}
+.export-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-bottom: 12px;
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+}
+
 @media (max-width: 768px) {
   .tab-toolbar { align-items: stretch; gap: 12px; }
   .tab-toolbar :deep(.el-radio-group) { display: flex; flex-wrap: wrap; row-gap: 6px; }

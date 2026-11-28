@@ -43,6 +43,26 @@ class ExportRequestListResponse(BaseModel):
     items: List[ExportRequestResponse]
 
 
+class ExportTargetStudent(BaseModel):
+    student_no: str
+    name: str
+
+
+class ExportDetailField(BaseModel):
+    prop: str
+    label: str
+
+
+class ExportRequestDetailResponse(BaseModel):
+    """审批页的导出详情：被导出人名单与字段"""
+
+    request: ExportRequestResponse
+    students: List[ExportTargetStudent]
+    fields: List[ExportDetailField]
+    field_summary: str
+    total: int
+
+
 class ExportRejectRequest(BaseModel):
     """驳回申请"""
     reason: str = Field(..., min_length=1, max_length=500, description="驳回理由")
