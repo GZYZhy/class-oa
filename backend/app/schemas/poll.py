@@ -36,7 +36,7 @@ class PollBallotIn(BaseModel):
     instructions: str = Field("", max_length=5000, description="填票说明")
     max_winners: int = Field(1, ge=1, description="应选人数")
     writein_slots: int = Field(0, ge=0, le=20, description="另选他人栏数")
-    columns_per_row: int = Field(8, ge=1, le=20, description="每行候选人数量")
+    columns_per_row: int = Field(12, ge=1, le=20, description="每行候选人数量")
     candidates: list[PollBallotCandidateIn] = Field(
         default_factory=list, max_length=100, description="候选人，按展示顺序"
     )
@@ -177,7 +177,7 @@ class PollBallotConfigResponse(BaseModel):
     instructions: str = ""
     max_winners: int = 1
     writein_slots: int = 0
-    columns_per_row: int = 8
+    columns_per_row: int = 12
 
 
 class PollBallotResponse(PollBallotConfigResponse):

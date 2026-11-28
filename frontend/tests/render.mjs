@@ -6757,8 +6757,8 @@ console.log('\n▶ 选票模式：创建、填写、统计与导出')
   '创建投票可以在问卷和选票之间切换、编辑候选人并预览')
   check(paperSrc.includes('name="max_winners"') === false &&
     paperSrc.includes('candidate_id: candidate.id') &&
-    paperSrc.includes('ballot_date'),
-  '电子选票填写候选人符号、另选他人和填票日期')
+    paperSrc.includes('endDateText'),
+  '电子选票填写候选人符号、另选他人，日期显示截止日期')
   check(shareSrc.includes('<BallotPaper') && shareSrc.includes('handleBallotSubmit') &&
     shareSrc.includes('ballotResult.candidates'),
   '分享页可选票填写并展示统计')

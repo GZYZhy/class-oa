@@ -496,7 +496,8 @@ def _check_ballot(ballot) -> dict:
         "subtitle": (ballot.subtitle or "").strip(),
         "instructions": (ballot.instructions or "").strip(),
         "max_winners": ballot.max_winners,
-        "writein_slots": ballot.writein_slots,
+        # 另选他人栏与候选人数量一致，不再让发起人单独填栏数
+        "writein_slots": len(candidates),
         "columns_per_row": ballot.columns_per_row,
         "candidates": candidates,
     }

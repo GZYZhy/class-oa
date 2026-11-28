@@ -65,16 +65,7 @@
       <p v-for="(line, index) in instructions" :key="index">{{ line }}</p>
     </div>
 
-    <div class="bp-date">
-      <el-input
-        v-if="!readonly"
-        v-model="ballotDate"
-        maxlength="50"
-        placeholder="填票日期"
-        class="bp-date-input"
-      />
-      <span v-else>{{ submission?.ballot_date || '　　年　　月　　日' }}</span>
-    </div>
+    <div class="bp-date">{{ endDateText }}</div>
 
     <div v-if="!readonly && showFooter" class="bp-footer">
       <el-button @click="$emit('close')">取消</el-button>
@@ -103,12 +94,13 @@ const instructions = computed(() =>
 )
 const writeinSlots = reactive([])
 const marks = reactive({})
-const ballotDate = ref('')
 
-function todayText() {
-  const now = new Date()
-  return `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日`
-}
+const endDateText = computed(() => {
+  const value = props.poll?.end_at
+  if (!value) return '　　年　　月　　日'
+  const date = new Date(value)
+  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`
+})
 
 function reset() {
   Object.keys(marks).forEach((key) => delete marks[key])
@@ -116,14 +108,13 @@ function reset() {
     marks[String(candidate.id)] = 'abstain'
   })
   writeinSlots.splice(0, writeinSlots.length)
-  for (let order = 1; order <= (ballot.value.writein_slots || 0); order += 1) {
+  // 另选栏固定等于候选人数，和纸质示例一致
+  for (let order = 1; order <= candidates.value.length; order += 1) {
     writeinSlots.push({ order, name: '', mark: 'abstain' })
   }
-  ballotDate.value = todayText()
 
   const submitted = props.submission
   if (submitted) {
-    ballotDate.value = submitted.ballot_date || todayText()
     ;(submitted.marks || []).forEach((mark) => {
       if (mark.candidate_id) {
         marks[String(mark.candidate_id)] = mark.mark
@@ -186,7 +177,6 @@ async function handleSubmit() {
   }
 
   emit('submit', {
-    ballot_date: ballotDate.value.trim(),
     marks: [
       ...candidates.value.map((candidate) => ({
         candidate_id: candidate.id,

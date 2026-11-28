@@ -294,14 +294,6 @@
               :disabled="startedLocked"
             />
           </el-form-item>
-          <el-form-item label="另选他人栏数">
-            <el-input-number
-              v-model="form.ballot.writein_slots"
-              :min="0"
-              :max="20"
-              :disabled="startedLocked"
-            />
-          </el-form-item>
           <el-form-item label="每行候选人数">
             <el-input-number
               v-model="form.ballot.columns_per_row"
@@ -692,6 +684,8 @@ function buildBallot() {
     ballot_title: form.ballot.ballot_title.trim(),
     subtitle: form.ballot.subtitle.trim(),
     instructions: form.ballot.instructions.trim(),
+    // 另选栏与候选人数量一致，不再单独配置
+    writein_slots: form.ballot.candidates.length,
     candidates: form.ballot.candidates.map((c) => ({ name: c.name.trim() }))
   }
 }

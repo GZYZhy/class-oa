@@ -3215,8 +3215,8 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
   - `subtitle`：string，排序说明
   - `instructions`：string，填票说明
   - `max_winners`：integer，应选人数（≥1）
-  - `writein_slots`：integer，另选他人栏数
-  - `columns_per_row`：integer，每行候选人数量
+  - `writein_slots`：integer，后端按候选人数自动决定，传入会被忽略
+  - `columns_per_row`：integer，每行候选人数量，默认 12；超过时按块均衡拆分
   - `candidates`：`{ name }[]`，候选人按展示顺序
 
 **响应**
@@ -3324,7 +3324,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `ballot_date` | string | 否 | 填票日期，由填票人填写 |
+| `ballot_date` | string | 否 | 兼容旧客户端；选票日期统一取投票截止时间 |
 | `marks` | object[] | 是 | 候选人/另选他人的符号 |
 
 `marks` 每项：`candidate_id`（候选人 ID，另选他人为空）、`candidate_name`（另选他人姓名）、`mark`（agree / disagree / abstain）、`writein_order`（另选他人顺序）。
@@ -3348,7 +3348,9 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 `GET /api/polls/{poll_id}/ballots/pdf`
 
-打包全部已提交选票。记名文件名 `学号_姓名_选票.pdf`；不记名文件名 `选票_序号.pdf`，不带姓名。
+打包全部已提交选票。PDF 为 A4 横版、仿宋字体，日期取投票截止日期。
+记名文件名 `学号_姓名_选票.pdf`；不记名文件名 `选票_序号.pdf`，不带姓名。
+候选人或另选人超过每行列数时，自动按均衡列宽分块，内容过长时顺延到下一页。
 
 **响应**
 
