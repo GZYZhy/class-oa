@@ -1015,6 +1015,15 @@ async function openReportDialog() {
   }
 }
 
+/** 计票报告的文件名：首次生成和后续下载必须用同一套
+ *
+ * 之前首次用「报告标题_投票标题.pdf」、后续下载用「计票报告_投票标题.pdf」，
+ * 同一份报告从两个入口存下来会像两份。文件名统一按后者，报告标题只印在纸面上。
+ */
+function reportFileName() {
+  return `计票报告_${resultPoll.value.title || '投票'}.pdf`
+}
+
 async function handleGenerateReport() {
   const d = reportDialog.value
   const received = ballotResult.value?.total_submissions ?? 0
@@ -1026,6 +1035,21 @@ async function handleGenerateReport() {
     ElMessage.warning(`已收回 ${received} 张选票，实到会人数不能少于这个数`)
     return
   }
+  // 到会率不到五分之四（惯例按 80% 说）：这场会按选举条例未必算数，但纸面报告
+  // 现场仍可能要出（补选、特殊情况），所以只提示不拦 —— 让操作人看一眼数字再决定。
+  // 应到会填 0 时算不出比例，不提示（继续走后面已有的校验）
+  if (d.expected > 0 && (d.present / d.expected) * 100 < 80) {
+    const rate = ((d.present / d.expected) * 100).toFixed(1)
+    try {
+      await ElMessageBox.confirm(
+        `本次到会率 ${rate}%，未达惯例 80%，结果可能不具备效力，确认仍要生成？`,
+        '到会率偏低',
+        { type: 'warning', confirmButtonText: '仍要生成', cancelButtonText: '返回修改' }
+      )
+    } catch {
+      return
+    }
+  }
   reporting.value = true
   try {
     const blob = await createBallotReport(resultPoll.value.id, {
@@ -1035,7 +1059,7 @@ async function handleGenerateReport() {
       supervisor_no: d.supervisor || '',
       counter_no: d.counter || ''
     })
-    saveBlob(blob, `${(d.title || '计票报告').trim()}_${resultPoll.value.title || '投票'}.pdf`)
+    saveBlob(blob, reportFileName())
     d.open = false
     ElMessage.success('计票报告已生成，之后在结果页直接下载')
   } catch (e) {
@@ -1056,7 +1080,7 @@ async function handleDownloadReport() {
   reporting.value = true
   try {
     const blob = await downloadBallotReport(resultPoll.value.id)
-    saveBlob(blob, `计票报告_${resultPoll.value.title || '投票'}.pdf`)
+    saveBlob(blob, reportFileName())
     ElMessage.success('已下载计票报告')
   } catch (e) {
     ElMessage.error(errText(e, '下载计票报告失败'))
