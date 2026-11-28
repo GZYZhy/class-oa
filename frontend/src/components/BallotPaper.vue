@@ -41,7 +41,7 @@
                 maxlength="50"
                 :placeholder="writeinAllowed(block.candidates[slotIndex])
                   ? '姓名（视作同意）'
-                  : '须上方候选人为不同意'"
+                  : '须上方为×'"
               />
             </td>
           </tr>
@@ -83,8 +83,8 @@ const instructions = computed(() =>
 )
 const writeinSlots = reactive([])
 const marks = reactive({})
-/** 一行最多 4 名候选人，多了另起一张表，保证每格的符号按钮不折行 */
-const MAX_COLUMNS_PER_BLOCK = 4
+/** 一行最多 5 名候选人，多了另起一张表，保证每格的符号按钮不折行 */
+const MAX_COLUMNS_PER_BLOCK = 5
 const columnsPerBlock = computed(() =>
   Math.max(1, Math.min(MAX_COLUMNS_PER_BLOCK, candidates.value.length))
 )
@@ -268,10 +268,10 @@ async function handleSubmit() {
   border-collapse: collapse;
   table-layout: fixed;
   /* 下限只按「○/×/空 三个按钮横着排不折行」算，不按好看算：
-     72px 标签列 + 4 列 × 102px，每列刚好容下三个按钮（约 86px）+ 单元格内边距。
-     最窄的默认场景是分享页卡片（640 − 28×2 = 584px），480 < 584，
+     72px 标签列 + 5 列 × 99px，每列刚好容下三个按钮（约 87px）+ 单元格内边距。
+     最窄的默认场景是分享页卡片（640 − 28×2 = 584px），570 < 584，
      所以电脑、平板竖屏、手机上打开都是铺满不滚动；再窄才交给上面的滚动兜底 */
-  min-width: 480px;
+  min-width: 570px;
 }
 .bp-table + .bp-table {
   margin-top: 8px;

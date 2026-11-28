@@ -6804,17 +6804,17 @@ console.log('\n▶ 选票模式：创建、填写、统计与导出')
   '电子选票填写候选人符号、另选他人，日期显示截止日期')
   check(paperSrc.includes('writeinAllowed') && paperSrc.includes('effectiveWriteins') &&
     !paperSrc.includes('bp-writein-no') && !paperSrc.includes('slot.mark') &&
-    paperSrc.includes('须上方候选人为不同意'),
-  '另选他人无序号无符号，且须上方候选人为不同意才可填写')
-  check(paperSrc.includes('MAX_COLUMNS_PER_BLOCK = 4') &&
+    paperSrc.includes("'须上方为×'"),
+  '另选他人无序号无符号，且须上方为×才可填写')
+  check(paperSrc.includes('MAX_COLUMNS_PER_BLOCK = 5') &&
     !paperSrc.includes('columns_per_row') && !createSrc.includes('每行候选人数'),
-  '电子选票一行最多 4 名候选人，多了另起一张表，不再配置每行人数')
+  '电子选票一行最多 5 名候选人，多了另起一张表，不再配置每行人数')
   check(/\.bp-table \{[\s\S]{0,80}?width: 100%/.test(paperSrc) &&
     paperSrc.includes('table-layout: fixed'),
-  '不满 4 人的最后一行同样铺满并居中，不会挤在左边')
+  '不满 5 人的最后一行同样铺满并居中，不会挤在左边')
   check(/\.bp-scroll \{[\s\S]{0,300}?overflow: auto/.test(paperSrc) &&
     paperSrc.includes('max-width: 100%') &&
-    /\.bp-table \{[\s\S]{0,400}?min-width: 480px/.test(paperSrc),
+    /\.bp-table \{[\s\S]{0,400}?min-width: 570px/.test(paperSrc),
   '浏览器放大或窄窗口下选票表格横向滚动（兜底），默认宽度不滚也不裁掉后半张')
   check(!readFileSync(`${ROOT}src/utils/poll.js`, 'utf8').includes('钢笔') &&
     readFileSync(`${ROOT}src/utils/poll.js`, 'utf8').includes('表示赞成的人数（含另选他人）'),
@@ -6831,9 +6831,12 @@ console.log('\n▶ 选票模式：创建、填写、统计与导出')
   check(voteSrc.indexOf('当前收到选票') > 0 &&
     voteSrc.indexOf('当前收到选票') < voteSrc.indexOf('<el-tabs v-model="resultTab">'),
   '收到/有效/无效摘要放在实时预览顶部，不局限在票数标签页')
-  check(shareSrc.includes('poll.results_visible && ballotResult') &&
+  check(shareSrc.includes('!poll.can_manage && ballotResult') &&
     shareSrc.includes('当前收到选票'),
   '学生分享页的选票摘要只在结果发布后出现')
+  check(shareSrc.includes('!poll.can_manage && poll.questions?.length') &&
+    !shareSrc.includes('投票管理」里查看'),
+  '有管理权的人在填写页同样看不到统计，也不额外挂指引')
   check(voteSrc.includes('同意率按有权表决人数') &&
     shareSrc.includes('同意率按有权表决人数') &&
     voteSrc.includes('ballotResult.target_count') &&
