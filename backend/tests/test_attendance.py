@@ -59,10 +59,11 @@ def as_student(b, idx):
     return c
 
 
-def make_record(b, scope="全班"):
+def make_record(b, scope="全班", remark=""):
     """上报一次点名，返回记录 id。后面所有备注用例都挂在这条上"""
     r = b.client.post("/api/attendance", json={
         "scope": scope,
+        "remark": remark,
         "records": [
             {"student_no": ADMIN_NO, "name": "甲", "status": "present"},
             {"student_no": ROSTER[1][0], "name": "乙", "status": "absent"},
@@ -77,6 +78,16 @@ def remark_logs(b):
     return [r[0] for r in b.rows(
         "SELECT detail FROM operation_logs WHERE action='考勤备注' ORDER BY id"
     )]
+
+
+def test_create_attendance_accepts_optional_title(b):
+    rid = make_record(b, remark="晚自习点名")
+    row = b.client.get(f"/api/attendance/{rid}").json()
+    assert row["remark"] == "晚自习点名"
+
+    rid = make_record(b, remark="   ")
+    row = b.client.get(f"/api/attendance/{rid}").json()
+    assert row["remark"] == "", "全空白标题按未填处理"
 
 
 # ---------- 写 / 改 / 清 ----------

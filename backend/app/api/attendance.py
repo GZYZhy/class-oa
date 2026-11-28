@@ -1210,6 +1210,7 @@ def create_attendance(
         call_date=date.today(),
         scope=data.scope,
         called_at=datetime.now(),
+        remark=(data.remark or "").strip(),
         operator_no=user.student_no,
         operator_name=display_name(db, user),
     )
