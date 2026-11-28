@@ -60,6 +60,8 @@ class ExportRequestDetailResponse(BaseModel):
     students: List[ExportTargetStudent]
     fields: List[ExportDetailField]
     field_summary: str
+    sensitive_fields: List[ExportDetailField] = []
+    sensitive_notice: str = ""
     total: int
 
 

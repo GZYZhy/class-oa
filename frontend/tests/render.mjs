@@ -6720,4 +6720,7 @@ console.log('\n▶ 学生信息导出：管理员自动批准')
     reviewSrc.includes('exportDetail.field_summary') &&
     exportApiSrc.includes('/export-requests/${id}/detail'),
   '审批页有详情按钮，能查看被导出人名单和字段')
+  check(reviewSrc.includes('敏感提示') && reviewSrc.includes('exportDetail.sensitive_fields') &&
+    reviewSrc.includes('sensitive_notice'),
+  '详情会提示申请人通过导出获得的越权字段')
 }

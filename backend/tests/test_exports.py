@@ -63,6 +63,8 @@ def test_admin_export_is_auto_approved_and_generated(export_backend):
     assert detail["total"] == 2
     assert [s["student_no"] for s in detail["students"]] == [ADMIN, CM]
     assert [f["label"] for f in detail["fields"]] == ["姓名", "性别", "学号"]
+    assert detail["sensitive_fields"] == []
+    assert detail["sensitive_notice"] == ""
 
     download = b.client.get(f"/api/export-requests/{data['id']}/download")
     assert download.status_code == 200
@@ -77,9 +79,13 @@ def test_committee_export_still_waits_for_admin(export_backend):
         r = client.post("/api/export-requests", json={
             "export_type": "excel_list",
             "scope_type": "all",
-            "fields": ["name"],
+            "fields": ["name", "id_card", "family_address"],
         })
         assert r.status_code == 200, r.text
         assert r.json()["status"] == "pending"
+        detail = b.client.get(f"/api/export-requests/{r.json()['id']}/detail").json()
+        labels = [f["label"] for f in detail["sensitive_fields"]]
+        assert labels == ["身份证号", "家庭通信地址"]
+        assert "无权查看" in detail["sensitive_notice"]
     finally:
         client.close()
