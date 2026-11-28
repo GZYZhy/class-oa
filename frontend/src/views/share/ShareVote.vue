@@ -62,52 +62,52 @@
           :home="false"
         />
 
-        <!-- 范围内：整页答卷（投过 / 已结束会自动变成只读回显） -->
+        <!-- 范围内：能投就是整页答卷，不能投就是只读回显；
+             结果一旦发布，这一页直接换成统计结果，不再叠一份自己的答卷 -->
         <template v-else>
-          <el-alert
-            v-if="justVoted"
-            type="success"
-            :closable="false"
-            show-icon
-            class="sv-alert"
-            title="投票已提交"
-          />
-          <template v-if="poll.mode === 'ballot'">
-            <!-- 只读态的说明：不记名只留一句「已提交」，记名把本人选票回显出来 -->
+          <template v-if="!resultsOnPage">
             <el-alert
-              v-if="ballotNotice"
-              :type="ballotNotice.type"
+              v-if="justVoted"
+              type="success"
               :closable="false"
               show-icon
               class="sv-alert"
-              :title="ballotNotice.title"
-              :description="ballotNotice.description"
+              title="投票已提交"
             />
-            <BallotPaper
-              v-if="!poll.has_voted || poll.my_ballot"
+            <template v-if="poll.mode === 'ballot'">
+              <!-- 只读态的说明：不记名只留一句「已提交」，记名把本人选票回显出来 -->
+              <el-alert
+                v-if="ballotNotice"
+                :type="ballotNotice.type"
+                :closable="false"
+                show-icon
+                class="sv-alert"
+                :title="ballotNotice.title"
+                :description="ballotNotice.description"
+              />
+              <BallotPaper
+                v-if="!poll.has_voted || poll.my_ballot"
+                :poll="poll"
+                :submission="poll.my_ballot"
+                :readonly="!poll.can_vote"
+                :submitting="submitting"
+                @submit="handleBallotSubmit"
+                @close="router.push('/vote')"
+              />
+            </template>
+            <VoteBallot
+              v-else
               :poll="poll"
-              :submission="poll.my_ballot"
-              :readonly="!poll.can_vote"
               :submitting="submitting"
-              @submit="handleBallotSubmit"
+              @submit="handleSubmit"
               @close="router.push('/vote')"
             />
           </template>
-          <VoteBallot
-            v-else
-            :poll="poll"
-            :submitting="submitting"
-            @submit="handleSubmit"
-            @close="router.push('/vote')"
-          />
         </template>
 
-        <!-- 有管理权的人（发起人/共同管理人/管理员）不在填写页看统计：
-             要看结果回「投票管理」；参与者仍按 results_visible（结果发布后）看 -->
-        <div
-          v-if="poll.in_scope && poll.results_visible && !poll.can_manage && poll.questions?.length"
-          class="sv-results"
-        >
+        <!-- 结果统计只在「结果页」出现：有管理权的人（发起人/共同管理人/管理员）
+             要看结果回「投票管理」，不在这里看 -->
+        <div v-if="resultsOnPage && poll.questions?.length" class="sv-results">
           <div class="sv-results-head">
             <h3 class="sv-results-title">投票结果</h3>
             <!-- 纯前端重排，不改票数：选举时先看谁领先 -->
@@ -140,11 +140,7 @@
           </div>
         </div>
 
-        <div
-          v-if="poll.in_scope && poll.mode === 'ballot' && poll.results_visible &&
-            !poll.can_manage && ballotResult"
-          class="sv-results"
-        >
+        <div v-if="resultsOnPage && poll.mode === 'ballot' && ballotResult" class="sv-results">
           <div class="sv-results-head">
             <h3 class="sv-results-title">选票结果</h3>
           </div>
@@ -221,6 +217,16 @@ const justVoted = ref(false)
 const ballotResult = ref(null)
 /** 结果是否按得票从多到少排；只是看的习惯，换一场不用重设 */
 const tallySorted = ref(false)
+
+/**
+ * 这一页是不是「结果页」：投票已结束、发起人已把结果发布出来，且我不是有管理权的人
+ * （有管理权的人看结果回「投票管理」，这一页对他们不算结果页）。
+ * 是结果页就只摆统计 —— 自己的答卷和统计挤在一页，重点会被冲淡，
+ * 要看自己那张回执去管理端明细里翻。
+ */
+const resultsOnPage = computed(() =>
+  !!(poll.value?.in_scope && poll.value?.results_visible && !poll.value?.can_manage)
+)
 
 /**
  * 选票只读态的说明句：能填时什么都不说，不能填时按「投没投过 + 记名与否」决定说哪句。
