@@ -174,6 +174,7 @@ def test_ballot_pdf_zip_named_and_anonymous(b):
         assert f"{end.year}年{end.month}月{end.day}日" in text
         assert "导出自投票" in text
         assert "第1张/共1张" in text
+        assert "投票人姓名：学生02" in text
         from app.services.pdf_watermark_service import (
             TOKEN_SOURCE_POLL_BALLOT, extract_watermark, parse_watermark_token,
         )
@@ -192,3 +193,6 @@ def test_ballot_pdf_zip_named_and_anonymous(b):
     r = b.client.get(f"/api/polls/{anonymous['id']}/ballots/pdf")
     with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
         assert zf.namelist() == ["选票_0001.pdf"]
+        import pymupdf
+        anonymous_text = pymupdf.open(stream=zf.read("选票_0001.pdf"), filetype="pdf")[0].get_text()
+        assert "投票人姓名" not in anonymous_text
