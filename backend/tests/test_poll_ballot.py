@@ -273,8 +273,30 @@ def test_ballot_pdf_zip_named_and_anonymous(b):
         assert "投票人姓名" not in anonymous_text
 
 
-def test_ballot_pdf_five_per_row_and_breaks_pages(b):
-    """一行最多 5 名候选人：40 人拆成 8 张表；一张纸放不下时换页"""
+def test_ballot_pdf_rows_split_evenly_and_fill_width():
+    """每行最多 6 人；不满一行时也铺满页宽、等宽居中，不挤在左边留空列"""
+    from app.models import PollBallotCandidate
+    from app.services.ballot_pdf_service import (
+        MAX_COLUMNS_PER_BLOCK,
+        _ballot_tables,
+        _block_sizes,
+        _styles,
+    )
+
+    assert MAX_COLUMNS_PER_BLOCK == 6
+    # 6 人以内一行放完；7 人分两块（4+3）而不是 6+1：不会出现一个人独占一行
+    assert _block_sizes(5, 6) == [5]
+    assert _block_sizes(7, 6) == [4, 3]
+    assert all(size <= 6 for size in _block_sizes(40, 6))
+
+    candidates = [PollBallotCandidate(id=i, name=f"人{i}") for i in range(1, 8)]
+    tables = _ballot_tables(candidates, {}, [], _styles(), 700)
+    assert [round(sum(table._argW)) for table in tables] == [700, 700]
+    assert [table.hAlign for table in tables] == ["CENTER", "CENTER"]
+
+
+def test_ballot_pdf_six_per_row_and_breaks_pages(b):
+    """一行最多 6 名候选人：40 人拆成 7 张表；一张纸放不下时换页"""
     names = [f"候选人{index:02d}" for index in range(1, 41)]
     now = datetime.now()
     r = b.client.post("/api/polls", json={
@@ -307,7 +329,7 @@ def test_ballot_pdf_five_per_row_and_breaks_pages(b):
         doc = pymupdf.open(stream=zf.read(zf.namelist()[0]), filetype="pdf")
         assert doc.page_count >= 2, "候选人很多时允许换页"
         text = "".join(page.get_text() for page in doc)
-        # 8 张表共 8 个「另选他人」行标签，说明每行不超过 5 人
-        assert text.count("另选他人") == 8
+        # 7 张表共 7 个「另选他人」行标签，说明每行不超过 6 人
+        assert text.count("另选他人") == 7
         for name in names:
             assert name in text

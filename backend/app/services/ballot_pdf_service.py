@@ -29,8 +29,9 @@ from ..utils.pdf_kit import _font
 from .pdf_watermark_service import add_invisible_watermark
 
 MARK_TEXT = {"agree": "○", "disagree": "×", "abstain": ""}
-# 一行最多 5 名候选人，多了另起一张表；一张纸放不下时整块换页
-MAX_COLUMNS_PER_BLOCK = 5
+# 一行最多 6 名候选人（PDF 比电子选票宽，多放两人，纸张利用更充分）；
+# 多了另起一张表，一张纸放不下时整块换页
+MAX_COLUMNS_PER_BLOCK = 6
 
 
 def _block_sizes(total: int, max_cols: int) -> list[int]:
@@ -159,10 +160,13 @@ def _ballot_tables(
                 Paragraph(MARK_TEXT.get(marks.get(candidate.id, "abstain"), ""), styles["cell"])
             )
             writein_names.append(Paragraph(by_order.get(offset, ""), styles["cell"]))
+        # 每块都按「本块人数」平分页宽：不满 6 人的行也跟着铺满、等宽居中，
+        # 不会被挤在左边，也不会留下一条空列
         table = Table(
             [header, symbols, writein_names],
             colWidths=[label_w] + [col_w] * size,
             rowHeights=[30, 28, 30],
+            hAlign="CENTER",
         )
         table.setStyle(TableStyle([
             ("GRID", (0, 0), (-1, -1), 0.8, colors.black),
