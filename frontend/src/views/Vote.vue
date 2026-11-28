@@ -107,7 +107,7 @@
             <div class="vt-actions">
               <!-- 主按钮不分管理权：和普通参与者一样进统一的投票页（那里按
                    in_scope / 能否投 / 投没投 / 结果发布没发布决定显示什么）；
-                   发起人看实时票数、名单走右边「管理」下拉 -->
+                   发起人看实时状态走右边「管理」下拉 -->
               <el-button link type="primary" @click="openMainAction(row)">
                 {{ actionText(row) }}
               </el-button>
@@ -123,9 +123,9 @@
                 <template #dropdown>
                   <el-dropdown-menu>
                     <el-dropdown-item command="edit">编辑</el-dropdown-item>
-                    <!-- 主按钮已经改成进投票页，实时票数挪到这里给发起人 -->
-                    <el-dropdown-item command="tally">实时票数</el-dropdown-item>
-                    <el-dropdown-item command="roster">投票名单</el-dropdown-item>
+                    <!-- 票数和名单本来就在同一个弹窗的两个标签页里，分成两个菜单项
+                         反而要多猜一次「我想看的那个在哪」，合并成「实时状态」 -->
+                    <el-dropdown-item command="status">实时状态</el-dropdown-item>
                     <el-dropdown-item v-if="row.can_edit_managers" command="managers">
                       管理授权
                     </el-dropdown-item>
@@ -172,7 +172,7 @@
       </el-tabs>
     </div>
 
-    <!-- ========== 结果 / 名单弹窗（管理入口：投票名单） ========== -->
+    <!-- ========== 实时状态弹窗（管理入口：实时状态；票数 / 名单两个标签页） ========== -->
     <el-dialog append-to-body
       v-model="resultVisible"
       :title="resultPoll.title || '投票'"
@@ -858,8 +858,7 @@ function handleCommand(command, row) {
     managerDialog.value = { open: true, row }
     return
   }
-  if (command === 'tally') return openDetail(row, 'tally')
-  if (command === 'roster') return openDetail(row, 'roster')
+  if (command === 'status') return openDetail(row)
   if (command === 'toggleLock') return handleToggleLock(row)
   if (command === 'extend') return handleExtend(row)
   if (command === 'close') return handleClose(row)

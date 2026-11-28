@@ -56,6 +56,7 @@ from ..schemas import (
 )
 from ..services import (
     TOKEN_SOURCE_POLL_BALLOT,
+    TOKEN_SOURCE_POLL_TALLY,
     account_name,
     display_name,
     log_operation,
@@ -1315,7 +1316,7 @@ def create_tally_report(
     exported_at = datetime.now()
     token = make_watermark_token(
         poll.id, user.student_no, timestamp=int(exported_at.timestamp()),
-        source=TOKEN_SOURCE_POLL_BALLOT,
+        source=TOKEN_SOURCE_POLL_TALLY,
     )
     content = generate_tally_report_pdf(
         poll, result,

@@ -71,6 +71,7 @@ from ..services import (
     TOKEN_SOURCE_EXPORT,
     TOKEN_SOURCE_LEAVE,
     TOKEN_SOURCE_POLL_BALLOT,
+    TOKEN_SOURCE_POLL_TALLY,
     extract_watermark,
     list_all_resources,
     list_share_links,
@@ -1302,12 +1303,14 @@ async def extract_watermark_from_pdf(
     # 就会先被查出来，把电动车的水印溯到一份八竿子打不着的文件上
     if source_code not in (
         TOKEN_SOURCE_EXPORT, TOKEN_SOURCE_LEAVE,
-        TOKEN_SOURCE_EV_APPLY, TOKEN_SOURCE_EV_PROMISE, TOKEN_SOURCE_POLL_BALLOT,
+        TOKEN_SOURCE_EV_APPLY, TOKEN_SOURCE_EV_PROMISE,
+        TOKEN_SOURCE_POLL_BALLOT, TOKEN_SOURCE_POLL_TALLY,
     ):
         file_row = db.query(Announcement).filter(Announcement.id == parsed["file_id"]).first()
     if file_row is None and source_code not in (
         TOKEN_SOURCE_ANNOUNCEMENT, TOKEN_SOURCE_LEAVE,
-        TOKEN_SOURCE_EV_APPLY, TOKEN_SOURCE_EV_PROMISE, TOKEN_SOURCE_POLL_BALLOT,
+        TOKEN_SOURCE_EV_APPLY, TOKEN_SOURCE_EV_PROMISE,
+        TOKEN_SOURCE_POLL_BALLOT, TOKEN_SOURCE_POLL_TALLY,
     ):
         export_row = db.query(ExportRequest).filter(ExportRequest.id == parsed["file_id"]).first()
     # 请假与电动车这两支是**正面列表**（不是「排除其他来源」）：来源段是 None 的
@@ -1327,7 +1330,7 @@ async def extract_watermark_from_pdf(
     if (
         file_row is None and export_row is None
         and leave_row is None and ev_pass_row is None
-        and source_code == TOKEN_SOURCE_POLL_BALLOT
+        and source_code in (TOKEN_SOURCE_POLL_BALLOT, TOKEN_SOURCE_POLL_TALLY)
     ):
         poll_row = db.query(Poll).filter(Poll.id == parsed["file_id"]).first()
 
@@ -1409,8 +1412,14 @@ async def extract_watermark_from_pdf(
         log_matched = False
 
     elif poll_row:
-        source_type = "poll"
-        file_title = f"投票“{poll_row.title or '未命名投票'}”的选票"
+        # 选票和计票报告的 file_id 都是 polls.id，只能靠来源段分辨 ——
+        # 所以计票报告用了 pvt，不能再跟选票共用 pvb
+        poll_is_tally = source_code == TOKEN_SOURCE_POLL_TALLY
+        source_type = "poll_tally" if poll_is_tally else "poll"
+        file_title = (
+            f"投票“{poll_row.title or '未命名投票'}”的"
+            f"{'计票报告' if poll_is_tally else '选票'}"
+        )
         export_type = None
         export_scope = None
         export_status = None
@@ -1443,8 +1452,9 @@ async def extract_watermark_from_pdf(
         message = "请假审批表按设计不写访问日志，凭水印即可确定下载人"
     elif source_type == "evpass":
         message = "电动车两份表按设计不写访问日志，凭水印即可确定下载人"
-    elif source_type == "poll":
-        message = "选票 PDF 不写访问日志；水印记录导出人、投票和导出时间"
+    elif source_type in ("poll", "poll_tally"):
+        what = "计票报告" if source_type == "poll_tally" else "选票"
+        message = f"{what} PDF 不写访问日志；水印记录导出人、投票和导出时间"
     elif file_deleted:
         message = "该文件已从「文件公开」中删除，它的访问记录也已一并清理"
     else:
