@@ -85,6 +85,9 @@ def _styles():
         "date": ParagraphStyle(
             "date", fontName=font, fontSize=10.5, leading=16, alignment=TA_RIGHT,
         ),
+        "voter": ParagraphStyle(
+            "voter", fontName=font, fontSize=10.5, leading=16, alignment=TA_RIGHT,
+        ),
     }
 
 
@@ -207,6 +210,14 @@ def generate_ballot_pdf(
         story.append(Paragraph(subtitle, styles["subtitle"]))
     else:
         story.append(Spacer(1, 8))
+
+    # 记名投票的选票要写清是谁投的；不记名投票即使库里有姓名也不印
+    voter_name = ""
+    if submission is not None and not poll.anonymous:
+        voter_name = (submission.student_name or "").strip()
+    if voter_name:
+        story.append(Paragraph(f"投票人姓名：{voter_name}", styles["voter"]))
+        story.append(Spacer(1, 6))
 
     marks, writeins = _mark_map(submission)
     # 候选人与另选他人放在同一张表里，中间不再出现第二张表的间隙
