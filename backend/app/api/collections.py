@@ -1796,9 +1796,12 @@ def _export_upload_answer(
 ) -> tuple[str, list[tuple[str, Path]]]:
     """把一个图片题 / 附件题的答案落成（单元格文本, [(包内路径, 盘上文件)])
 
-    单元格写的是**包内相对路径**（`图片/第3题_上传截图/2_张三_1.jpg`）：
+    单元格写的是**包内相对路径**（`附件/第3题_证明材料/2024000003_张三_2.pdf`）：
     导出是一份 zip，解开之后按这个路径就能直接找到文件，不用再按姓名猜。
-    匿名收集不含姓名，用「序号 + 第几张」命名，不泄露是谁交的。
+
+    命名是「学号_姓名_份数编号」，题号不重复进文件名 —— 目录已经按题分好了。
+    同一题传了多个文件时，末尾再补一个文件序号；匿名收集不含学号姓名，
+    只能用「份数 + 第几张」，不泄露是谁交的。
     """
     files = (answer or {}).get("files") or []
     if not files:
@@ -1809,16 +1812,27 @@ def _export_upload_answer(
         else f"附件/第{question_index}题_{_zip_part(question.title or '')}"
     )
     if collection.anonymous:
+        # 匿名不能露身份，只能用导出里的整体序号 —— 人自己的份数人人从 1 起，会撞名
         owner = f"{row_index}"
     else:
-        owner = f"{row_index}_{_zip_part(response.get('student_name') or '')}"
+        owner = "_".join(
+            [
+                _zip_part(response.get("student_no") or "", 20),
+                _zip_part(response.get("student_name") or "", 20),
+                # 份数编号取「这个人的第几份」（seq_no），不是全表行号
+                str(response.get("seq_no") or row_index),
+            ]
+        )
     texts: list[str] = []
     entries: list[tuple[str, Path]] = []
     for file_index, meta in enumerate(files, start=1):
         stored = Path(str(meta.get("name") or "")).name
         original = str(meta.get("original") or stored)
         suffix = Path(stored).suffix or Path(original).suffix
-        arcname = f"{folder}/{owner}_{file_index}{suffix}"
+        # 匿名答卷本来就要靠「第几张」区分，序号一直留着；记名答卷里只有一题
+        # 传了多个文件时才补，单个文件就用「份数编号」收尾，不多挂一个 _1
+        tail = f"_{file_index}" if collection.anonymous or len(files) > 1 else ""
+        arcname = f"{folder}/{owner}{tail}{suffix}"
         path = COLLECTION_FILE_DIR / str(collection.id) / stored
         if stored and path.is_file():
             entries.append((arcname, path))
