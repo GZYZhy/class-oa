@@ -1,14 +1,16 @@
 """学生信息导出服务
 
-两种导出：
+三种导出：
 1. Excel 名单（excel_list）：选字段，一张表
 2. 个人信息表 PDF（pdf_individual）：每人一页完整信息，打包 zip
+3. 照片压缩包（photo_zip）：按学号_姓名_照片类型打包
 
-PDF 导出打不可见水印（复用 pdf_watermark_service），溯源是谁导出的。
+PDF 导出打不可见水印（复用 pdf_watermark_service），照片压缩包保持原图。
 """
 
 import io
 import json
+import re
 import zipfile
 from pathlib import Path
 from typing import List
@@ -41,6 +43,15 @@ from .pdf_watermark_service import add_invisible_watermark
 
 # 默认选中的字段（Excel 导出时前端默认勾上的）：只留最常用的三项
 DEFAULT_FIELDS = ["name", "gender", "student_no"]
+
+# 照片导出的三类照片；字段名与学生表一致
+PHOTO_FIELDS = (
+    ("gaokao_photo", "高考照片"),
+    ("on_site_photo", "实地照片"),
+    ("id_photo", "自备证件照"),
+)
+PHOTO_LABELS = dict(PHOTO_FIELDS)
+ALL_PHOTO_FIELDS = [prop for prop, _label in PHOTO_FIELDS]
 
 
 def get_field_groups():
@@ -482,6 +493,46 @@ def generate_individual_pdfs(
 # ---------------------------------------------------------------------------
 # 工具：按 scope_type + scope_param 从数据库取学生列表
 # ---------------------------------------------------------------------------
+
+def generate_photo_zip(
+    students: List[Student], photos_dir: Path, photo_types: list[str]
+) -> bytes:
+    """把选中的照片按「学号_姓名_照片类型」打包成 zip
+
+    某个人缺某类照片就跳过，不生成空文件；一个都没有时抛错，让申请变成生成失败。
+    """
+    selected = [
+        (prop, PHOTO_LABELS[prop])
+        for prop in photo_types
+        if prop in PHOTO_LABELS
+    ]
+    if not selected:
+        raise ValueError("没有选择照片类型")
+
+    zip_buf = io.BytesIO()
+    count = 0
+    with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for stu in students:
+            for prop, label in selected:
+                raw = getattr(stu, prop, None)
+                if not raw:
+                    continue
+                path = photos_dir / Path(raw).name
+                if not path.is_file():
+                    continue
+                suffix = path.suffix or ".jpg"
+                name = f"{stu.student_no}_{stu.name}_{label}{suffix}"
+                name = re.sub(r'[\\/:*?"<>|]+', "_", name)
+                try:
+                    zf.write(path, arcname=name)
+                    count += 1
+                except OSError:
+                    # 单张照片读不出来只跳过这张，不拖垮整包
+                    continue
+    if not count:
+        raise ValueError("没有可导出的照片")
+    return zip_buf.getvalue()
+
 
 def resolve_students(db, scope_type: str, scope_param) -> List[Student]:
     """根据范围类型和参数，解析出学生列表

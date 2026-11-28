@@ -3,10 +3,14 @@
     cd backend && python -m pytest tests/test_exports.py -q
 """
 
+import io
+import zipfile
 from datetime import datetime, timedelta
 
 import httpx
 import pytest
+
+from conftest import png_bytes
 
 PW = "initpass123"
 ADMIN = "2024000001"
@@ -123,3 +127,37 @@ def test_export_download_expires_24_hours_after_approval(export_backend):
     download = b.client.get(f"/api/export-requests/{data['id']}/download")
     assert download.status_code == 410
     assert "24 小时" in download.json()["detail"]
+
+
+def test_photo_zip_selected_types_skip_missing(export_backend):
+    b = export_backend
+    PNG = png_bytes()
+    admin_sid = b.rows("SELECT id FROM students WHERE student_no = ?", ADMIN)[0][0]
+    cm_sid = b.rows("SELECT id FROM students WHERE student_no = ?", CM)[0][0]
+    # 甲有高考照、实地照；乙只有高考照；不传证件照
+    for sid, types in ((admin_sid, ("gaokao", "on_site")), (cm_sid, ("gaokao",))):
+        for type_ in types:
+            r = b.client.post(
+                f"/api/students/{sid}/photo?type={type_}",
+                files={"file": ("photo.png", PNG, "image/png")},
+            )
+            assert r.status_code < 300, r.text
+
+    r = b.client.post("/api/export-requests", json={
+        "export_type": "photo_zip",
+        "scope_type": "all",
+        "photo_types": ["gaokao_photo", "on_site_photo", "id_photo"],
+    })
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data["status"] == "generated", data
+    assert data["photo_types"] == ["gaokao_photo", "on_site_photo", "id_photo"]
+
+    download = b.client.get(f"/api/export-requests/{data['id']}/download")
+    assert download.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(download.content)) as zf:
+        names = set(zf.namelist())
+    assert "2024000001_甲_高考照片.png" in names
+    assert "2024000001_甲_实地照片.png" in names
+    assert "2024000002_乙_高考照片.png" in names
+    assert not any("证件照" in name for name in names), "缺失照片要自动跳过"

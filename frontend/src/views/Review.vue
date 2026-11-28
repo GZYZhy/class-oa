@@ -711,8 +711,11 @@
           </el-table-column>
           <el-table-column label="类型" min-width="140" align="center">
             <template #default="{ row }">
-              <el-tag size="small" :type="row.export_type === 'excel_list' ? '' : 'primary'">
-                {{ row.export_type === 'excel_list' ? '名单 Excel' : '个人信息表 PDF' }}
+              <el-tag
+                size="small"
+                :type="row.export_type === 'excel_list' ? '' : row.export_type === 'photo_zip' ? 'warning' : 'primary'"
+              >
+                {{ exportTypeLabel(row.export_type) }}
               </el-tag>
             </template>
           </el-table-column>
@@ -721,7 +724,13 @@
           </el-table-column>
           <el-table-column label="字段数" min-width="90" align="center">
             <template #default="{ row }">
-              {{ row.export_type === 'excel_list' ? (row.fields?.length || 0) : '全部' }}
+              <template v-if="row.export_type === 'excel_list'">
+                {{ row.fields?.length || 0 }}
+              </template>
+              <template v-else-if="row.export_type === 'photo_zip'">
+                {{ (row.photo_types || row.fields || []).length }} 种
+              </template>
+              <template v-else>全部</template>
             </template>
           </el-table-column>
           <el-table-column label="状态" min-width="110" align="center">
@@ -951,7 +960,7 @@
               <span>{{ exportDetail.request.student_no }}</span>
             </div>
             <el-tag size="small">
-              {{ exportDetail.request.export_type === 'excel_list' ? '名单 Excel' : '个人信息表 PDF' }}
+              {{ exportTypeLabel(exportDetail.request.export_type) }}
             </el-tag>
           </div>
           <div class="export-detail-meta">
@@ -2149,6 +2158,14 @@ function scopeLabel(type) {
     filtered: '筛选结果',
     selected: '手动勾选',
     id_range: '学号范围'
+  }[type] || type
+}
+
+function exportTypeLabel(type) {
+  return {
+    excel_list: '名单 Excel',
+    pdf_individual: '个人信息表 PDF',
+    photo_zip: '学生照片 zip'
   }[type] || type
 }
 
