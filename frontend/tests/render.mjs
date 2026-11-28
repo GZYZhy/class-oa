@@ -3370,6 +3370,15 @@ console.log('\n▶ 投票能暂停：暂停不是结束')
     && /生成计票报告/.test(voteSrc) && /下载计票报告/.test(voteSrc)
     && /createBallotReport/.test(voteApi) && /downloadBallotReport/.test(voteApi),
   '计票报告按钮按 report_generated_at 在「生成 / 下载」之间切换')
+  // 首次生成和后续下载的文件名必须一致，否则同一份报告存两次像两份
+  check((voteSrc.match(/saveBlob\(blob, reportFileName\(\)\)/g) || []).length === 2
+    && /function reportFileName\(\)/.test(voteSrc),
+  '计票报告首次生成与后续下载用同一个文件名')
+
+  // 到会率不到五分之四只提醒不拦：硬拦会把「报告必须出」的现场堵死
+  check(/到会率偏低/.test(voteSrc) && /未达惯例 80%/.test(voteSrc)
+    && /结果可能不具备效力/.test(voteSrc) && /仍要生成/.test(voteSrc),
+  '到会率低于 80% 生成前弹确认，只提示不阻断')
 
   // 域外账号也能当监票人/计票人：本场表决人在投票名单里，域外账号得单独拉
   check((voteSrc.match(/<el-option-group[^>]*label="域外账号">/g) || []).length === 2,
