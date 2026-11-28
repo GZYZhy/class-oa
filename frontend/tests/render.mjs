@@ -6813,8 +6813,9 @@ console.log('\n▶ 选票模式：创建、填写、统计与导出')
     paperSrc.includes('table-layout: fixed'),
   '不满 4 人的最后一行同样铺满并居中，不会挤在左边')
   check(/\.bp-scroll \{[\s\S]{0,300}?overflow: auto/.test(paperSrc) &&
-    paperSrc.includes('max-width: 100%') && paperSrc.includes('min-width: 680px'),
-  '浏览器放大或窄窗口下选票表格横向滚动，不压扁按钮也不裁掉后半张')
+    paperSrc.includes('max-width: 100%') &&
+    /\.bp-table \{[\s\S]{0,400}?min-width: 480px/.test(paperSrc),
+  '浏览器放大或窄窗口下选票表格横向滚动（兜底），默认宽度不滚也不裁掉后半张')
   check(!readFileSync(`${ROOT}src/utils/poll.js`, 'utf8').includes('钢笔') &&
     readFileSync(`${ROOT}src/utils/poll.js`, 'utf8').includes('表示赞成的人数（含另选他人）'),
   '默认说明不再要求笔种，有效性按表示赞成人数判定')

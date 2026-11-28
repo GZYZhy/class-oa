@@ -253,8 +253,8 @@ async function handleSubmit() {
   color: var(--el-text-color-secondary);
 }
 .bp-scroll {
-  /* 浏览器放大（Ctrl+ +）、平板竖屏、半屏分屏时，弹窗正文会比表格还窄。
-     这里横向、纵向都留滚动条：表格保持 680px 不压缩，装不下就从这里滚，
+  /* 滚动只是兜底：默认 100% 缩放下表格要整张看得见，不出现滚动条。
+     浏览器放大（Ctrl+ +）、平板竖屏、半屏分屏确实会比表格还窄时，才从这里横向滚，
      绝不裁掉后半张选票。max-width 兜住父容器，不让表格把弹窗顶宽 */
   overflow: auto;
   max-width: 100%;
@@ -267,9 +267,11 @@ async function handleSubmit() {
   width: 100%;
   border-collapse: collapse;
   table-layout: fixed;
-  /* 一行最多 4 人：留够宽度，让 ○/×/空 三个按钮横着排不折行。
-     这是下限 —— 窄屏/放大时靠 .bp-scroll 横向滚，不把格子压到按钮折行 */
-  min-width: 680px;
+  /* 下限只按「○/×/空 三个按钮横着排不折行」算，不按好看算：
+     72px 标签列 + 4 列 × 102px，每列刚好容下三个按钮（约 86px）+ 单元格内边距。
+     最窄的默认场景是分享页卡片（640 − 28×2 = 584px），480 < 584，
+     所以电脑、平板竖屏、手机上打开都是铺满不滚动；再窄才交给上面的滚动兜底 */
+  min-width: 480px;
 }
 .bp-table + .bp-table {
   margin-top: 8px;
