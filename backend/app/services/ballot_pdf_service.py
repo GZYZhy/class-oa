@@ -328,8 +328,8 @@ def tally_report_path(poll_id: int) -> Path:
 # 签字图的框：宽 120pt 够写三四个字，高 34pt 不至于把两行落款撑得太开。
 # 框是「最大」不是「固定」——图按等比缩放，宽扁的签字不会变形
 SIGN_BOX = (120, 34)
-# 落款那一列多宽：比签字框稍宽，姓名长短不同也能左对齐
-SIGN_COL_W = 200
+# 姓名那一列多宽：姓名 + 手写横线要放得下，长短不同也不会顶到页面外
+SIGN_NAME_W = 116
 # SimpleDocTemplate 给正文框默认留的内边距（左右各一份，共占 12pt 可用宽度）
 FRAME_PAD = 6
 # 没有可印的签字时，落款处印这条横线给人手写
@@ -424,12 +424,18 @@ def _signature_blocks(
     counter_sign: Path | None,
     styles: dict,
 ) -> Table:
-    """落款两行：签字图**压在姓名上方**，没有图就留一条空白手签
+    """落款两行：签字图与姓名**同一行**，整块靠右
 
-    为什么不把图塞进「监票人：张三」这一行（试过）：行内图的基线对齐跟行距是两套
-    坐标，图比行距高时会盖住姓名，还看不出是图的错。分两行最稳 —— 图一行、姓名一行，
-    图上留多少空间由它自己定。
+    一行里三格：标签 | 签字图 | 姓名。图直接塞进「监票人：张三」这一行会把姓名
+    盖住（行内图的基线和行距是两套坐标），交给表格就没有这问题 —— 图在自己的
+    单元格里垂直居中，行高由它撑，姓名同时跟着居中。
+
+    没有图就把中间那格留空：选了人印姓名 + 横线现场补签，没选人只印横线。
     """
+    font, size = styles["sign"].fontName, styles["sign"].fontSize
+    label_w = max(
+        pdfmetrics.stringWidth(text, font, size) for text in ("监票人：", "计票人：")
+    ) + 6
     rows = []
     for label, name, sign in (
         ("监票人：", supervisor_name, supervisor_sign),
@@ -437,20 +443,35 @@ def _signature_blocks(
     ):
         image = _sign_flowable(sign)
         if image is not None:
-            # 印了签字图上的人，姓名单列一行，签谁的一目了然
-            rows.append([image])
-            rows.append([Paragraph(label + name, styles["sign"])])
+            rows.append([
+                Paragraph(label, styles["sign"]),
+                image,
+                Paragraph(name, styles["sign"]),
+            ])
         elif name:
-            # 选了人但没传过签字：印姓名 + 横线，现场补签
-            rows.append([Paragraph(label + name + "　" + SIGN_UNDERLINE, styles["sign"])])
+            rows.append([
+                Paragraph(label, styles["sign"]),
+                "",
+                Paragraph(name + "　" + SIGN_UNDERLINE, styles["sign"]),
+            ])
         else:
-            rows.append([Paragraph(label + SIGN_UNDERLINE, styles["sign"])])
-    table = Table(rows, colWidths=[SIGN_COL_W], hAlign="RIGHT")
+            rows.append([
+                Paragraph(label, styles["sign"]),
+                "",
+                Paragraph(SIGN_UNDERLINE, styles["sign"]),
+            ])
+    table = Table(
+        rows,
+        colWidths=[label_w, SIGN_BOX[0] + 8, SIGN_NAME_W],
+        hAlign="RIGHT",
+    )
     table.setStyle(TableStyle([
-        ("ALIGN", (0, 0), (-1, -1), "LEFT"),
+        ("ALIGN", (0, 0), (0, -1), "RIGHT"),   # 标签贴着签字块
+        ("ALIGN", (1, 0), (1, -1), "CENTER"),  # 图在自己那格里居中
+        ("ALIGN", (2, 0), (2, -1), "LEFT"),    # 姓名紧跟图
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("LEFTPADDING", (0, 0), (-1, -1), 0),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+        ("LEFTPADDING", (0, 0), (-1, -1), 2),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 2),
         ("TOPPADDING", (0, 0), (-1, -1), 2),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
     ]))

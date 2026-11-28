@@ -399,7 +399,7 @@
     >
       <p class="vt-hint">
         报告里要签字的数字由系统算，这里只填会议实况：应到会、实到会，以及要不要印上
-        监票人、计票人的签字。<strong>生成后存档，每场只能生成一次</strong>，要改只能等下一场。
+        监票人、计票人的签字（本场表决人和域外账号都可以）。<strong>生成后存档，每场只能生成一次</strong>，要改只能等下一场。
       </p>
       <el-form label-width="96px" size="small">
         <el-form-item label="报告标题">
@@ -423,12 +423,22 @@
             placeholder="不选则落款留空白手签"
             style="width: 100%"
           >
-            <el-option
-              v-for="row in ballots.rows"
-              :key="row.student_no"
-              :label="`${row.name || row.student_no}（${row.student_no}）`"
-              :value="row.student_no"
-            />
+            <el-option-group label="本场表决人">
+              <el-option
+                v-for="row in ballots.rows"
+                :key="row.student_no"
+                :label="`${row.name || row.student_no}（${row.student_no}）`"
+                :value="row.student_no"
+              />
+            </el-option-group>
+            <el-option-group v-if="reportSigners.length" label="域外账号">
+              <el-option
+                v-for="row in reportSigners"
+                :key="row.student_no"
+                :label="`${row.name}（${row.student_no}·域外${row.has_sign_photo ? '' : '，无签字'}）`"
+                :value="row.student_no"
+              />
+            </el-option-group>
           </el-select>
         </el-form-item>
         <el-form-item label="计票人">
@@ -439,12 +449,22 @@
             placeholder="不选则落款留空白手签"
             style="width: 100%"
           >
-            <el-option
-              v-for="row in ballots.rows"
-              :key="row.student_no"
-              :label="`${row.name || row.student_no}（${row.student_no}）`"
-              :value="row.student_no"
-            />
+            <el-option-group label="本场表决人">
+              <el-option
+                v-for="row in ballots.rows"
+                :key="row.student_no"
+                :label="`${row.name || row.student_no}（${row.student_no}）`"
+                :value="row.student_no"
+              />
+            </el-option-group>
+            <el-option-group v-if="reportSigners.length" label="域外账号">
+              <el-option
+                v-for="row in reportSigners"
+                :key="row.student_no"
+                :label="`${row.name}（${row.student_no}·域外${row.has_sign_photo ? '' : '，无签字'}）`"
+                :value="row.student_no"
+              />
+            </el-option-group>
           </el-select>
         </el-form-item>
       </el-form>
@@ -491,6 +511,7 @@ import {
   downloadBallotReport,
   extendPoll,
   getBallotResult,
+  getBallotReportSigners,
   getBallots,
   getPoll,
   getPolls,
@@ -569,6 +590,8 @@ const reportDialog = ref({
   supervisor: '',
   counter: ''
 })
+/** 能当监票人/计票人的域外账号（本场表决人从投票名单里取，这里只补域外那一半） */
+const reportSigners = ref([])
 const ballotViewer = ref({ visible: false, row: null })
 const publishing = ref(false)
 const managerDialog = ref({ open: false, row: null })
@@ -955,7 +978,7 @@ async function handleExportBallots() {
   }
 }
 
-function openReportDialog() {
+async function openReportDialog() {
   // 应到/实到先按名单人数填上（最常见的是一人不少），实际人数由现场改
   const total = ballotResult.value?.target_count ?? 0
   reportDialog.value = {
@@ -965,6 +988,13 @@ function openReportDialog() {
     present: total,
     supervisor: '',
     counter: ''
+  }
+  // 域外账号不在投票名单里，得单独拉一次。拉不到就只剩「本场表决人」那一组，
+  // 不影响填人数和生成 —— 不因为它把整个弹窗卡住
+  try {
+    reportSigners.value = await getBallotReportSigners(resultPoll.value.id)
+  } catch {
+    reportSigners.value = []
   }
 }
 
