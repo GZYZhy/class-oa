@@ -685,6 +685,8 @@ def download_remark_attachment(
     """按学生 id 和附件下标下载备注附件
 
     权限：班委及以上能看所有人的；普通学生只能看自己的（与备注字段一致）。
+    是 PDF 就盖隐写水印（来源码 sra，file_id 指向 students.id），令牌记的是「谁取走的」；
+    图片等非 PDF 按原字节发，一个字节都不动。
     """
     student = get_student(db, student_id)
     if not student:

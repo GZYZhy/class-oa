@@ -1299,7 +1299,12 @@ def get_response_file(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """发起人/管理员可看；答题人也能看**自己**答卷里的图片（回显用）"""
+    """发起人/管理员可看；答题人也能看**自己**答卷里的图片（回显用）
+
+    附件是 PDF 时盖隐写水印（来源码 col，file_id 指向 collections.id）：
+    指向的是「哪场收集」而不是某一份答卷 —— 匿名口径下也不该从水印里反查是谁交的。
+    图片按原字节发。
+    """
     collection = _get_collection(db, collection_id)
     submission = (
         db.query(CollectionSubmission)
