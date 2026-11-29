@@ -1013,7 +1013,9 @@
       width="720px"
       append-to-body
     >
-      <div v-loading="exportDetailLoading" style="min-height: 120px;">
+      <div v-loading="exportDetailLoading" class="dialog-wm" style="min-height: 120px;">
+        <!-- 这份详情是批量名单，截出去最容易被当成通讯录传，水印得压在内容上 -->
+        <Watermark :text="watermarkText" />
         <template v-if="exportDetail">
           <div class="export-detail-head">
             <div>
@@ -1053,7 +1055,9 @@
     <!-- 证明申请详情：学生在办件中心填的标题、收文单位、正文、其他要求全在这里，
          依据/范本的查看与下载也收进来了。班委看不到这个按钮，列表接口也不给他正文 -->
     <el-dialog append-to-body v-model="certDetailVisible" title="证明申请详情" width="640px">
-      <div v-if="certDetail" class="detail-content">
+      <div v-if="certDetail" class="detail-content dialog-wm">
+        <!-- 正文与附件是学生写的私事，谁看的这份就盖谁的水印 -->
+        <Watermark :text="watermarkText" />
         <div class="detail-header">
           <h4>{{ certDetail.student_name }}（{{ certDetail.student_no }}）</h4>
           <div class="detail-meta">
@@ -2867,6 +2871,11 @@ onMounted(handleTabChange)
   color: var(--el-text-color-primary);
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* 弹窗里盖水印的容器：Watermark 是 absolute inset 0，父级得先定位 */
+.dialog-wm {
+  position: relative;
 }
 
 /* 证明详情里「证明正文 / 其他要求」的小标题 */
