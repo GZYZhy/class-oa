@@ -91,6 +91,7 @@ from ..services import (
     reorder_category,
     revoke_share_link,
     scope_label,
+    signer_name,
     unban_ip,
     update_resource,
 )
@@ -1541,14 +1542,9 @@ def _resolve_check_code(
     poll = db.query(Poll).filter(Poll.id == poll_id).first()
     if poll is not None and not check_code_matches(parsed, poll.created_at):
         # 号还在，但不是这一场：数字抄错了，或者这张纸出自一场已被删除、
-        # 号被后来的场次顶掉的选举。两种都不能拿现在的记录糊弄
-        raise HTTPException(
-            status_code=404,
-            detail=(
-                "这串码和现在这一场对不上：可能抄错了数字，"
-                "也可能这张纸出自一场已被删除的选举（场次号被后来的场次用掉了）"
-            ),
-        )
+        # 号被后来的场次顶掉的选举。两种都不能拿现在的记录糊弄，但也不必
+        # 向前台解释是哪一种 —— 无论哪种，结论都是这串码不作数
+        raise HTTPException(status_code=404, detail="校验码无效")
 
     if kind == "tally":
         if poll is None:
@@ -1619,7 +1615,8 @@ def lookup_by_check_code(
             "poll_id": poll.id,
             "title": poll.title,
             "generated_at": poll.tally_report_at,
-            "generated_by": poll.tally_report_by,
+            # 签署人显示姓名：老数据把学号写进了这一列，页面上一串数字不像人名
+            "generated_by": signer_name(db, poll.tally_report_by),
             "has_archive": tally_report_path(poll.id).exists(),
         }
 

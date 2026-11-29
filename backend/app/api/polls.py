@@ -66,6 +66,7 @@ from ..services import (
     purge_file_access_logs,
     recipients,
     settle_topic,
+    signer_name,
 )
 from ..services.list_filters import keyword_like
 from ..services.ballot_pdf_service import (
@@ -1141,7 +1142,8 @@ def get_ballot_result(
     data["report_generated_at"] = (
         poll.tally_report_at.strftime("%Y-%m-%d %H:%M") if poll.tally_report_at else None
     )
-    data["report_generated_by"] = poll.tally_report_by or None
+    # 老数据里这一列可能是学号，结果页上要显示人名
+    data["report_generated_by"] = signer_name(db, poll.tally_report_by)
     return data
 
 

@@ -868,10 +868,10 @@ def test_check_code_rejects_recycled_ids(b):
     voter.close()
     assert b.rows("select count(*) from poll_ballot_submissions")[0][0] == 1
 
-    # 号指得到东西、形状也合法，但校验位对不上 —— 不给票面，也不说「号不对」
+    # 号指得到东西、形状也合法，但校验位对不上 —— 不给票面，也不解释是哪一种错
     r = b.client.get("/api/admin/code-lookup", params={"code": old_code})
     assert r.status_code == 404, r.json()
-    assert "已被删除" in r.json()["detail"], r.json()["detail"]
+    assert r.json()["detail"] == "校验码无效", r.json()["detail"]
     assert b.client.get(
         "/api/admin/code-lookup/pdf", params={"code": old_code},
     ).status_code == 404
@@ -984,6 +984,43 @@ def test_code_lookup_endpoint(b, tmp_path):
     voter = _client(b, PEOPLE[0][0])
     assert voter.get("/api/admin/code-lookup", params={"code": code}).status_code == 403
     voter.close()
+
+
+def test_tally_signer_shows_name_not_student_no(b):
+    """签署人是姓名：老数据把学号写进了 tally_report_by，读的时候得换回人名
+
+    生成时写的是 display_name，本该就是姓名；但早年的／手工插的数据会落成学号，
+    核验框里「由 12345678 签署」这种句子读着就不对。换的过程只认「拿这串去
+    学号列上查得到姓名」的，姓名本身查不到、原样返回。
+    """
+    poll = _create(b, anonymous=False)
+    candidates = {c["name"]: c["id"] for c in poll["ballot"]["candidates"]}
+    voter = _client(b, PEOPLE[0][0])
+    assert _submit(voter, poll["id"], [
+        {"candidate_id": candidates["候选人甲"], "mark": "agree"},
+    ]).status_code == 200
+    voter.close()
+    assert b.client.post(f"/api/polls/{poll['id']}/close").status_code == 200
+    r = b.client.post(
+        f"/api/polls/{poll['id']}/ballot-report",
+        json={"attendees_expected": 6, "attendees_present": 5},
+    )
+    assert r.status_code == 200, r.text
+    code = re.search(
+        r"校验码：([0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4})", _flat_text(r.content),
+    ).group(1)
+
+    name = b.rows("select name from students where student_no = ?", ADMIN)[0][0]
+    assert name and name != ADMIN, "装置里管理员该是有名字的学生"
+    # 直接改库造出「当年写成了学号」的那一行
+    b.run("update polls set tally_report_by = ? where id = ?", ADMIN, poll["id"])
+
+    body = b.client.get("/api/admin/code-lookup", params={"code": code}).json()
+    assert body["generated_by"] == name, body["generated_by"]
+
+    # 结果页上同一个字段也是人名，两处口径不能分叉
+    page = b.client.get(f"/api/polls/{poll['id']}/ballot-result").json()
+    assert page["report_generated_by"] == name
 
 
 def test_ballot_pdf_stamp_says_invalid():
