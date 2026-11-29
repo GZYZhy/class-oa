@@ -482,16 +482,13 @@
               <div style="font-size: 12px; color: var(--el-text-color-secondary);">{{ row.student_no }}</div>
             </template>
           </el-table-column>
-          <!-- 班委只看得到「有人交了一份证明申请」，标题与收文单位属于申请内容，打码 -->
+          <!-- 班委看别人的申请时，标题与收文单位由接口打码成「首＊＊尾」；
+               自己交的单子回来的就是原文，这里不再按角色二次判断 -->
           <el-table-column label="证明标题" min-width="160" show-overflow-tooltip align="left">
-            <template #default="{ row }">
-              {{ userStore.isAdmin ? row.title : '＊＊＊＊' }}
-            </template>
+            <template #default="{ row }">{{ row.title }}</template>
           </el-table-column>
           <el-table-column label="收文单位" min-width="140" show-overflow-tooltip align="left">
-            <template #default="{ row }">
-              {{ userStore.isAdmin ? row.recipient : '＊＊＊＊' }}
-            </template>
+            <template #default="{ row }">{{ row.recipient }}</template>
           </el-table-column>
           <el-table-column label="申请时间" width="160" align="center">
             <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>

@@ -2513,12 +2513,12 @@ console.log('\n▶ 请假与电动车：承诺语照抄表上原话，各加一�
     R.includes('handleCertProofPicked') && R.includes('const CERT_MAX_FILES = 5'),
     '审核页：管理员可以给缺依据的证明补录')
 
-  // 班委在证明表上什么都做不了：附件、成品、受理、审批全归管理员，标题与收文单位打码
+  // 班委在证明表上什么都做不了：附件、成品、受理、审批全归管理员。
+  // 打码（留首尾）在接口里做，前端直接显示后端给的值，不再按角色二次判断
   check(R.includes('仅管理员可操作') &&
-    R.includes("userStore.isAdmin ? row.title : '＊＊＊＊'") &&
-    R.includes("userStore.isAdmin ? row.recipient : '＊＊＊＊'") &&
-    !R.includes('未上传依据'),
-    '审核页：班委只看到打码的列表，没有任何操作')
+    R.includes('{{ row.title }}') && R.includes('{{ row.recipient }}') &&
+    !R.includes("'＊＊＊＊'") && !R.includes('未上传依据'),
+    '审核页：班委看到的是接口打码后的列表，没有任何操作')
   // 多附件时一次打包下载，不用一个个另存
   check(R.includes('downloadCertAttachmentsZip') && R.includes('打包下载全部'),
     '审核页：多附件可以打包成一个 zip 下载')
