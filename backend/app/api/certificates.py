@@ -70,9 +70,11 @@ RESULT_DIR.mkdir(parents=True, exist_ok=True)
 ALLOWED_ATTACH_EXTENSIONS = {
     ".pdf", ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp",
     ".doc", ".docx",
+    # 范本材料经常是一包扫描件 / 一份压缩过的模板，学生懒得一个个拆开传
+    ".zip", ".rar", ".7z",
 }
 MAX_ATTACH_SIZE = MAX_ATTACHMENT_BYTES  # 50MB
-MAX_ATTACHMENTS = 3
+MAX_ATTACHMENTS = 5
 
 # 成品 PDF 允许的后缀
 ALLOWED_RESULT_EXTENSIONS = {".pdf"}
@@ -85,7 +87,7 @@ def _safe_attach_name(original: str) -> str:
     if ext not in ALLOWED_ATTACH_EXTENSIONS:
         raise HTTPException(
             status_code=400,
-            detail=f"不支持的附件类型：{ext or '（无后缀）'}，仅支持 PDF / 图片 / Word",
+            detail=f"不支持的附件类型：{ext or '（无后缀）'}，仅支持 PDF / 图片 / Word / 压缩包",
         )
     return f"{uuid.uuid4().hex}{ext}"
 
@@ -227,7 +229,7 @@ async def submit_application(
     recipient: str = Form("", max_length=200, description="收文单位"),
     content: str = Form("", max_length=3000, description="证明正文"),
     extra_request: str = Form("", max_length=1000, description="其他要求"),
-    attachments: list[UploadFile] = File(default=[], description="申请依据附件，最多 3 个"),
+    attachments: list[UploadFile] = File(default=[], description="依据/范本附件，最多 5 个"),
     confirmed: bool = Form(False, description="是否确认信息真实并已联系班委"),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -506,6 +508,64 @@ def admin_attachment(
 
 
 # ---------- 管理员 ----------
+
+@router.post(
+    "/{req_id}/attachments",
+    response_model=CertificateRequestResponse,
+    summary="补录依据/范本附件（管理员）",
+)
+async def append_attachments(
+    req_id: int,
+    files: list[UploadFile] = File(..., description="依据/范本附件，累计不超过 5 个"),
+    user: User = Depends(admin_required),
+    db: Session = Depends(get_db),
+    ip: str = Depends(get_client_ip),
+):
+    """学生提交时依据/范本是选填的，没交或交得不够，由管理员补上。
+
+    只**追加**不替换：替换会把学生原来那批冲掉，补一个丢两个。累计最多 5 个，
+    与提交时同一个上限。补材料不改变审核状态，也不发通知 —— 请假补证明也是这个口径。
+    已撤销的单子不给补，那条记录只剩下归档的意义。
+    """
+    req = db.query(CertificateRequest).filter(CertificateRequest.id == req_id).first()
+    if not req:
+        raise HTTPException(status_code=404, detail="申请不存在")
+    if req.status == STATUS_REVOKED:
+        raise HTTPException(status_code=400, detail="该申请已撤销，不能再补材料")
+
+    items = _load_attachments(req)
+    room = MAX_ATTACHMENTS - len(items)
+    if room <= 0:
+        raise HTTPException(status_code=400, detail=f"依据/范本已达 {MAX_ATTACHMENTS} 个上限")
+
+    # 浏览器没选文件时可能送来一个 filename 为空的空文件，滤掉再判空
+    picked = [f for f in files if f.filename]
+    if not picked:
+        raise HTTPException(status_code=400, detail="请选择要补的文件")
+    if len(picked) > room:
+        raise HTTPException(status_code=400, detail=f"最多还能补 {room} 个")
+
+    saved = await _save_attachments(picked)
+    req.attachments = json.dumps(items + saved, ensure_ascii=False)
+
+    student = db.query(Student).filter(Student.id == req.student_id).first()
+    log_operation(
+        db, user, "补录证明依据",
+        target=student.name if student else f"id={req.student_id}",
+        detail=f"标题：{req.title}，补了 {len(saved)} 个",
+        ip=ip,
+    )
+    try:
+        db.commit()
+    except Exception:
+        # 库里没存上，磁盘上这几个也别留着 —— 没人引用得到
+        db.rollback()
+        for item in saved:
+            (ATTACH_DIR / item["file"]).unlink(missing_ok=True)
+        raise
+    db.refresh(req)
+    return _to_response(db, req)
+
 
 @router.post("/{req_id}/accept", summary="受理申请（管理员）")
 def accept_application(

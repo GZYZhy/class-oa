@@ -2499,12 +2499,19 @@ console.log('\n▶ 请假与电动车：承诺语照抄表上原话，各加一�
     R.includes('handleLeaveProofPicked'),
     '审核页：管理员可以给缺证明的请假补录')
 
-  // 证明开具的附件仍是必填，但文件不在 form 上，星号必须自己画；
-  // el-form-item 的 required 会额外生成一条读 form.attachments 的规则。
-  check(!C.includes('prop="attachments" required') &&
-    C.includes('<template #label><span class="req-star">*</span>申请依据</template>') &&
-    C.includes("validateField('attachments')"),
-    '证明：申请依据同样不靠 required，选好附件能通过校验')
+  // 证明开具的依据也改成了选填（原来必填，学生手里没材料就交不上），
+  // 并且改名「依据/范本」。星号、必填 validator、validateField 全撤掉；
+  // 缺的由管理员在审核页补录，口径跟请假的辅助证明一致
+  check(!C.includes('<span class="req-star">*</span>依据/范本') &&
+    !C.includes("validateField('attachments')") &&
+    !C.includes('validateAttachments') &&
+    C.includes('<template #label>依据/范本</template>') &&
+    C.includes(':limit="MAX_FILES"'),
+    '证明：依据/范本是选填，缺了由管理员后补')
+  check(C.includes('const MAX_FILES = 5'), '证明：份数上限放到 5 个')
+  check(R.includes('uploadCertificateAttachment') && R.includes('pickCertProof') &&
+    R.includes('handleCertProofPicked') && R.includes('const CERT_MAX_FILES = 5'),
+    '审核页：管理员可以给缺依据的证明补录')
 
   for (const f of ['agreed', 'promised', 'signConfirmed']) {
     check(new RegExp(`${f}: mustCheck\\(`).test(L), `请假：${f} 挂了校验`)
@@ -2594,8 +2601,8 @@ console.log('\n▶ 三个办件的顶部说明：办件详情、提交材料、�
       name: '证明开具',
       intro: '开具在读证明、实习介绍信等文书',
       deadline: '7 个工作日（仅供参考）',
-      notice: '仅限班委出具的文书',
-      submitted: '依据材料，PDF / 图片 / Word',
+      notice: '提交前请先与班委联系',
+      submitted: '依据/范本，PDF / 图片 / Word / 压缩包',
       finished: '班委上传的成品（PDF）'
     }
   ]

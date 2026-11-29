@@ -143,6 +143,24 @@ export function uploadCertificateResult(id, file, onProgress) {
 }
 
 /**
+ * 补录依据/范本附件（管理员）
+ * @param {number} id
+ * @param {File[]} files
+ * @param {Function} [onProgress]
+ */
+export function uploadCertificateAttachment(id, files, onProgress) {
+  const formData = new FormData()
+  ;(files || []).forEach((f) => formData.append('files', f))
+  return request({
+    url: `/certificates/${id}/attachments`,
+    method: 'post',
+    data: formData,
+    headers: { 'Content-Type': 'multipart/form-data' },
+    onUploadProgress: progressHandler(onProgress)
+  })
+}
+
+/**
  * 下载附件
  * @param {number} id - 申请 ID
  * @param {number} index - 附件下标

@@ -10,6 +10,15 @@
       style="display: none;"
       @change="handleLeaveProofPicked"
     />
+    <!-- 管理员补录证明依据/范本用的隐藏文件框：可多选，一次只处理一行 -->
+    <input
+      ref="certProofInput"
+      type="file"
+      accept=".pdf,.jpg,.jpeg,.png,.gif,.bmp,.webp,.doc,.docx,.zip,.rar,.7z"
+      multiple
+      style="display: none;"
+      @change="handleCertProofPicked"
+    />
 
     <h3 class="page-title" style="margin-bottom: 12px;">审核审批</h3>
 
@@ -490,11 +499,45 @@
           </el-table-column>
           <el-table-column label="操作" :width="opWidth(280, 220)" class-name="op-cell" fixed="right" align="center">
             <template #default="{ row }">
-              <template v-if="row.attachments?.length">
-                <el-button size="small" link type="primary" @click="viewCertAttachment(row)">
-                  查看附件
+              <!-- 依据/范本最多 5 个，学生交几个都行（选填）；只有一个直接开，多个列出来挑 -->
+              <template v-if="row.attachments?.length === 1">
+                <el-button size="small" link type="primary" @click="viewCertAttachment(row, 0)">
+                  查看依据
                 </el-button>
               </template>
+              <el-dropdown v-else-if="row.attachments?.length > 1" trigger="click">
+                <el-button size="small" link type="primary">
+                  查看依据（{{ row.attachments.length }}）
+                </el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item
+                      v-for="(item, i) in row.attachments"
+                      :key="i"
+                      @click="viewCertAttachment(row, i)"
+                    >
+                      {{ item.name }}
+                    </el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+              <!-- 学生可以不带依据提交，缺的由管理员补；已撤销的单子不给补 -->
+              <el-button
+                v-if="userStore.isAdmin && row.status !== 'revoked' && (row.attachments?.length || 0) < CERT_MAX_FILES"
+                size="small"
+                link
+                type="warning"
+                :loading="certProofUploading === row.id"
+                @click="pickCertProof(row)"
+              >
+                {{ row.attachments?.length ? '补依据' : '上传依据' }}
+              </el-button>
+              <span
+                v-else-if="!userStore.isAdmin && !row.attachments?.length"
+                style="color: var(--el-text-color-disabled); font-size: 12px;"
+              >
+                未上传依据
+              </span>
               <!-- 成品 PDF：仅管理员可见下载，班委不能下 -->
               <template v-if="row.status === 'approved'">
                 <el-button
@@ -933,7 +976,7 @@
       :file-url="certAttachFileUrl"
       :file-name="certAttachFileName"
       :download-name="certAttachDownloadName"
-      title="申请依据附件"
+      title="依据/范本附件"
     />
 
     <!-- 签字图预览弹框（管理员在审批页直接看，不需申请） -->
@@ -1210,6 +1253,7 @@ import {
   approveCertificate,
   rejectCertificate,
   uploadCertificateResult,
+  uploadCertificateAttachment,
   downloadCertificateResult
 } from '@/api/certificate'
 import {
@@ -1550,6 +1594,42 @@ async function handleLeaveProofPicked(event) {
   }
 }
 
+// 管理员补录依据/范本：与请假补证明同一套路，区别是能补多个（累计最多 5 个）
+// 份数上限与后端 certificates.MAX_ATTACHMENTS 对齐
+const CERT_MAX_FILES = 5
+const certProofInput = ref(null)
+const certProofRow = ref(null)
+const certProofUploading = ref(null)
+
+function pickCertProof(row) {
+  certProofRow.value = row
+  if (!certProofInput.value) return
+  certProofInput.value.value = ''
+  certProofInput.value.click()
+}
+
+async function handleCertProofPicked(event) {
+  const files = [...(event.target.files || [])]
+  event.target.value = ''
+  const row = certProofRow.value
+  certProofRow.value = null
+  if (!files.length || !row) return
+  const tooBig = files.find((f) => f.size > 50 * 1024 * 1024)
+  if (tooBig) return ElMessage.warning(`「${tooBig.name}」超过 50MB`)
+  const room = CERT_MAX_FILES - (row.attachments?.length || 0)
+  if (files.length > room) return ElMessage.warning(`最多还能补 ${room} 个`)
+  certProofUploading.value = row.id
+  try {
+    await uploadCertificateAttachment(row.id, files)
+    ElMessage.success(files.length > 1 ? `已补 ${files.length} 个依据` : '依据已补录')
+    fetchCertificateList()
+  } catch (e) {
+    ElMessage.error(e?.response?.data?.detail || '上传失败')
+  } finally {
+    certProofUploading.value = null
+  }
+}
+
 function viewLeaveProof(row) {
   // 打开材料即受理。不 await：别让网络拖慢预览；出错也静默，管理员只是想看眼材料，
   // 不该因为已被别人审掉之类的缘故弹红条（显式的「受理」按钮是兜底）
@@ -1879,17 +1959,18 @@ const certAttachFileUrl = ref('')
 const certAttachFileName = ref('')
 const certAttachDownloadName = ref('')
 
-function viewCertAttachment(row) {
+function viewCertAttachment(row, index = 0) {
   if (!row.attachments?.length) return
   // 打开附件即受理（不 await、出错静默，理由同请假那边）
   if (userStore.isAdmin) acceptCertificate(row.id).then(fetchCertificateList).catch(() => {})
-  const item = row.attachments[0]
+  const item = row.attachments[index] || row.attachments[0]
   // 班委及以上走 admin 路径
-  certAttachFileUrl.value = `/api/certificates/${row.id}/attachment/0/admin`
+  certAttachFileUrl.value = `/api/certificates/${row.id}/attachment/${index}/admin`
   certAttachFileName.value = item.name
   const ext = (item.name || '').match(/\.[^.]+$/)?.[0] || ''
   const dateStr = formatDate(row.created_at).replace(/-/g, '')
-  certAttachDownloadName.value = `${row.student_name}_证明依据_${dateStr}${ext}`
+  const certPart = row.attachments.length > 1 ? `_${index + 1}` : ''
+  certAttachDownloadName.value = `${row.student_name}_证明依据${certPart}_${dateStr}${ext}`
   certAttachViewerVisible.value = true
 }
 

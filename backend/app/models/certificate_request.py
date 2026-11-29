@@ -25,9 +25,9 @@ class CertificateRequest(Base):
     content = Column(Text, comment="证明正文")
     extra_request = Column(Text, comment="其他要求")
 
-    # 申请依据附件：[{"file": "存盘名", "name": "原始名", "size": 字节数}]
+    # 依据/范本附件：[{"file": "存盘名", "name": "原始名", "size": 字节数}]
     # 用 TEXT 存 JSON，和 feedback 附件同模式
-    attachments = Column(Text, default="", comment="附件列表（JSON，最多 3 个）")
+    attachments = Column(Text, default="", comment="附件列表（JSON，最多 5 个）")
 
     # 审核
     status = Column(
