@@ -317,6 +317,10 @@
                 <span v-if="userStore.isAdmin && row.status === 'pending'" style="color: var(--el-text-color-secondary); font-size: 12px;">需先受理</span>
                 <span v-if="!userStore.isAdmin" style="color: var(--el-text-color-secondary); font-size: 12px;">需管理员审批</span>
               </template>
+              <!-- 驳回理由班委及以上都能看：整张表本来就只对班委开放 -->
+              <el-tooltip v-if="row.status === 'rejected' && row.reject_reason" :content="row.reject_reason" placement="top">
+                <span style="font-size: 12px; color: var(--el-text-color-secondary); cursor: help;">驳回理由</span>
+              </el-tooltip>
             </template>
           </el-table-column>
         </el-table>
@@ -451,6 +455,10 @@
                 <!-- 灰按钮得说一句为什么点不动（与请假那边同一句话） -->
                 <span v-if="row.status === 'pending'" style="color: var(--el-text-color-secondary); font-size: 12px;">需先受理</span>
               </template>
+              <!-- 驳回理由班委及以上都能看 -->
+              <el-tooltip v-if="row.status === 'rejected' && row.reject_reason" :content="row.reject_reason" placement="top">
+                <span style="font-size: 12px; color: var(--el-text-color-secondary); cursor: help;">驳回理由</span>
+              </el-tooltip>
             </template>
           </el-table-column>
         </el-table>
@@ -611,6 +619,10 @@
                 <!-- 灰按钮得说一句为什么点不动（与请假那边同一句话） -->
                 <span v-if="row.status === 'pending'" style="color: var(--el-text-color-secondary); font-size: 12px;">需先受理</span>
               </template>
+              <!-- 驳回理由班委及以上都能看：标题正文打了码，但驳回理由本身就是给班委看进度的 -->
+              <el-tooltip v-if="row.status === 'rejected' && row.reject_reason" :content="row.reject_reason" placement="top">
+                <span style="font-size: 12px; color: var(--el-text-color-secondary); cursor: help;">驳回理由</span>
+              </el-tooltip>
             </template>
           </el-table-column>
         </el-table>
@@ -800,7 +812,7 @@
           </el-table-column>
           <el-table-column label="操作" :width="opWidth(280, 220)" class-name="op-cell" fixed="right" align="center">
             <template #default="{ row }">
-              <el-button size="small" link type="primary" @click="openExportDetail(row)">
+              <el-button v-if="userStore.isAdmin" size="small" link type="primary" @click="openExportDetail(row)">
                 详情
               </el-button>
               <template v-if="(row.status === 'generated' || row.status === 'approved') && !row.is_expired && (userStore.isAdmin || row.student_no === userStore.userInfo?.student_no)">
