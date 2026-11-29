@@ -2679,6 +2679,23 @@ console.log('\n▶ 系统管理：水印溯源认得电动车申请表与承诺�
   check(fallback > at, '通用那一支（带 log_matched 的）排在它后面')
 }
 
+console.log('\n▶ 系统管理：计票报告与选票的水印溯源按访问日志核对')
+{
+  // 3.0.12 起这两份也写文件访问日志了，原先那句「不写文件访问日志，水印记录的是
+  // 导出人和导出时间」已经不对：核对到就该报动作和 IP
+  const src = readFileSync(`${ROOT}/src/views/Admin.vue`, 'utf8')
+
+  const at = src.indexOf("['poll', 'poll_tally'].includes(watermarkResult.source_type)")
+  check(at > 0, '水印结果有选票/计票报告这一支')
+  const branch = src.slice(at, at + 1500)
+  check(!branch.includes('不写文件访问日志'), '不再写死「计票报告不写文件访问日志」')
+  check(branch.includes('watermarkResult.log_matched') && branch.includes("watermarkResult.action === 'download'"),
+    '核对到记录时按动作显示「下载 / 在线查看」')
+  check(branch.includes('watermarkResult.ip'), '核对到记录时把 IP 也显示出来')
+  check(branch.includes('watermarkResult.message'),
+    '核不到时用后端那句「从 3.0.12 起才写入文件访问日志」解释，不在前端重写')
+}
+
 console.log('\n▶ 系统管理：水印溯源认得请假审批表')
 {
   // 这块在「文件访问日志」那个 tab 的正文里，SSR 下 tab 正文不渲染 —— 照本节
