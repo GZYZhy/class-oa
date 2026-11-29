@@ -768,6 +768,90 @@ def test_ballot_blank_pdf_download(b):
     assert r.status_code == 400
 
 
+def test_ballot_pdf_check_code_catches_edits(b):
+    """章里那串校验码：验原票通过，票面或章被动一下就过不去"""
+    import pymupdf
+
+    from app.services.ballot_pdf_service import verify_ballot_pdf
+
+    poll = _create(b, anonymous=False)
+    candidates = {c["name"]: c["id"] for c in poll["ballot"]["candidates"]}
+    voter = _client(b, PEOPLE[0][0])
+    assert _submit(voter, poll["id"], [
+        {"candidate_id": candidates["候选人甲"], "mark": "agree"},
+    ]).status_code == 200
+    voter.close()
+
+    r = b.client.get(f"/api/polls/{poll['id']}/ballots/pdf")
+    with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
+        pdf = zf.read(zf.namelist()[0])
+
+    result = verify_ballot_pdf(pdf)
+    assert result["ok"] is True, result
+    code = result["code"]
+    assert len(code) == 11 and code[5] == "-", f"校验码应形如 XXXXX-XXXXX：{code}"
+
+    # 抹掉票面上的候选人名 —— 内容变了，码还是原来那个
+    doc = pymupdf.open(stream=pdf, filetype="pdf")
+    page = doc[1]
+    page.add_redact_annot(page.search_for("候选人甲")[0])
+    page.apply_redactions()
+    assert verify_ballot_pdf(doc.tobytes())["ok"] is False
+
+    # 抹掉封面章的下半截（「经核验本张为有效票」那两行）
+    doc = pymupdf.open(stream=pdf, filetype="pdf")
+    doc[0].add_redact_annot(pymupdf.Rect(40, 500, 264, 548))
+    doc[0].apply_redactions()
+    assert verify_ballot_pdf(doc.tobytes())["ok"] is False
+
+    # 只改码本身也过不去
+    doc = pymupdf.open(stream=pdf, filetype="pdf")
+    doc[0].add_redact_annot(pymupdf.Rect(40, 514, 264, 548))
+    doc[0].apply_redactions()
+    doc[0].insert_text((60, 535), "校验码：AAAAA-AAAAA", fontsize=9)
+    assert verify_ballot_pdf(doc.tobytes())["ok"] is False
+
+
+def test_ballot_check_endpoint(b):
+    """管理员上传核验：真票通过，空白票只说「没有校验码」"""
+    poll = _create(b, anonymous=False)
+    candidates = {c["name"]: c["id"] for c in poll["ballot"]["candidates"]}
+    voter = _client(b, PEOPLE[0][0])
+    assert _submit(voter, poll["id"], [
+        {"candidate_id": candidates["候选人甲"], "mark": "agree"},
+    ]).status_code == 200
+    voter.close()
+
+    r = b.client.get(f"/api/polls/{poll['id']}/ballots/pdf")
+    with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
+        pdf = zf.read(zf.namelist()[0])
+
+    body = b.client.post(
+        "/api/admin/ballot-check", files={"file": ("选票.pdf", pdf, "application/pdf")},
+    ).json()
+    assert body["ok"] is True and body["code"], body
+
+    blank = b.client.get(f"/api/polls/{poll['id']}/ballots/blank.pdf").content
+    body = b.client.post(
+        "/api/admin/ballot-check", files={"file": ("空白票.pdf", blank, "application/pdf")},
+    ).json()
+    assert body["ok"] is False and body["code"] is None
+    assert "没有校验码" in body["reason"]
+
+    body = b.client.post(
+        "/api/admin/ballot-check", files={"file": ("x.txt", b"hello", "text/plain")},
+    ).json()
+    assert body["ok"] is False and "PDF" in body["reason"]
+
+    # 普通学生没有这个口子
+    voter = _client(b, PEOPLE[0][0])
+    r = voter.post(
+        "/api/admin/ballot-check", files={"file": ("选票.pdf", pdf, "application/pdf")},
+    )
+    assert r.status_code == 403
+    voter.close()
+
+
 def test_ballot_pdf_stamp_says_invalid():
     """无效票的戳写「无效票」；张数、计票日期都跟这张票自己对得上"""
     from types import SimpleNamespace

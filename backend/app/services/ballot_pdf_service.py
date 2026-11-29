@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import io
 import os
 import re
@@ -185,14 +187,130 @@ HEADER_COLOR = colors.HexColor("#333333")
 HEADER_TOP = 10 * mm
 
 # 封面左下角那枚「已计入统计」的戳：只有导出已投的票才盖，空白票不盖。
-# 尺寸按四行字排（一行一句），够小、不抢封面，又比页脚显眼
+# 五行的底子（四行说明 + 最后一行校验码），窄了排不下
 STAMP_COLOR = colors.HexColor("#E01B1B")
-STAMP_W = 66 * mm
-STAMP_H = 25 * mm
+STAMP_W = 80 * mm
+STAMP_H = 32 * mm
 STAMP_Y = 18 * mm
 STAMP_PAD = 4 * mm
 STAMP_SIZE = 9.5
 STAMP_LEAD = 5 * mm
+
+# ---- 校验码 ---------------------------------------------------------------
+#
+# 章里最后那行「校验码」是这张票的防伪记号：把票面上**能读出来的全部文字**
+# （正文、章的前四行、页码页脚，除了码自己）揉成一串，用服务端密钥算一个短摘要。
+# 拿到 PDF 的人改得动字，改不动它 —— 不知道密钥就算不出新码，动了任何一个字
+# 旧码立刻对不上。
+#
+# 为什么不用 PDF 的 MD5：
+#   1. 鸡生蛋：码要印在 PDF 上，印上去 PDF 就变了，MD5 必然对不上；
+#   2. 同一张票导两次，字节本来就不同（导出时间、水印时间戳），MD5 每次都变，
+#      没法和「手里这张」对上；
+#   3. 不加密的 MD5 谁都能重算：改完票面顺手把码换掉，等于没设防。
+# 所以取的是「文本指纹 + 密钥」，与字节无关；代价是只认文本层面的改动，
+# 有人把整页换成图片这种，得靠别的手段。
+#
+# 明面上只说「校验码」：算法不写进接口文档、不写进界面文案，代码里写清楚就够了
+CHECK_CODE_LEN = 10
+CHECK_CODE_GROUP = 5
+# Crockford Base32：去掉 I、L、O、U，手抄、口述不会把 1 认成 I、0 认成 O
+_CHECK_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+# 令牌和码两段都写死字符集和长度：令牌用 \S* 会顺着紧挨着的正文一路吃到底，
+# 码用 [0-9A-Z-]+ 又会把挨着的 OA-WM 认成码的一部分
+_TOKEN_RE = re.compile(r"OA-WM:[A-Za-z0-9.:%_\-]+")
+_CODE_RE = re.compile(r"校验码：[0-9A-Z]{5}-[0-9A-Z]{5}")
+_CHECK_FIELDS = {
+    "code": re.compile(r"校验码：([0-9A-Z]{5}-[0-9A-Z]{5})"),
+    "index": re.compile(r"本张选票为第(\d+)张"),
+    "total": re.compile(r"共收到(\d+)张"),
+    "day": re.compile(r"计票时间：(\d+)年(\d+)月(\d+)日"),
+    "valid": re.compile(r"经核验本张为(有效|无效)票"),
+}
+
+
+def _check_key() -> bytes:
+    """校验码的密钥：由会话密钥再派生一份专用子密钥，不直接拿会话密钥用"""
+    from ..config import resolve_session_secret
+
+    secret = resolve_session_secret().encode("utf-8")
+    return hmac.new(secret, b"class-oa/ballot-check/v1", hashlib.sha256).digest()
+
+
+def _flat_text(pdf: bytes) -> str:
+    """一张票能读到的全部文字：空白抹掉、水印剔掉，**保留校验码**
+
+    先抹空白再剔水印：章里的字是拉开排的，取出来常带空格，不先抹掉，
+    正则就认不出「OA-WM:」后面那串。
+    """
+    import pymupdf
+
+    doc = pymupdf.open(stream=pdf, filetype="pdf")
+    try:
+        text = "".join(page.get_text() for page in doc)
+    finally:
+        doc.close()
+    return _TOKEN_RE.sub("", re.sub(r"\s+", "", text))
+
+
+def _fingerprint(pdf: bytes) -> str:
+    """一张票的指纹：`_flat_text` 再把码行去掉
+
+    生成时算的是**不带码**的那一版，核验时算的是手里的这份；两边剔掉的东西
+    一样，剩下的就该一模一样。
+    """
+    return _CODE_RE.sub("", _flat_text(pdf))
+
+
+def ballot_check_code(
+    fingerprint: str, *, index: int, total: int, day: datetime, valid: bool,
+) -> str:
+    """按指纹和章上那几个数算校验码：10 位，5 位一组"""
+    payload = "|".join([
+        "v1",
+        f"fp={fingerprint}",
+        f"idx={index}",
+        f"total={total}",
+        f"day={day.year}{day.month}{day.day}",
+        f"valid={1 if valid else 0}",
+    ])
+    number = int.from_bytes(
+        hmac.new(_check_key(), payload.encode("utf-8"), hashlib.sha256).digest(), "big",
+    )
+    chars = []
+    for _ in range(CHECK_CODE_LEN):
+        chars.append(_CHECK_ALPHABET[number % 32])
+        number //= 32
+    raw = "".join(reversed(chars))
+    return f"{raw[:CHECK_CODE_GROUP]}-{raw[CHECK_CODE_GROUP:]}"
+
+
+def verify_ballot_pdf(pdf: bytes) -> dict:
+    """核验一份选票 PDF 有没有被改过：把码照着票面重算一遍，看对不对得上
+
+    返回 `{"ok", "code", "reason"}`；空白票（本来就没码）和不相干的 PDF
+    也照实说，别把它们说成「被篡改」。
+    """
+    flat = _flat_text(pdf)
+    hits = {name: pattern.search(flat) for name, pattern in _CHECK_FIELDS.items()}
+    code = hits["code"].group(1) if hits["code"] else None
+    if not code:
+        return {"ok": False, "code": None, "reason": "没有校验码：不是从系统导出的已投选票"}
+    if not all(hits[name] for name in ("index", "total", "day", "valid")):
+        return {"ok": False, "code": code, "reason": "章上的字认不全，核验不了"}
+    day = datetime(
+        int(hits["day"].group(1)), int(hits["day"].group(2)), int(hits["day"].group(3)),
+    )
+    expected = ballot_check_code(
+        _CODE_RE.sub("", flat),
+        index=int(hits["index"].group(1)),
+        total=int(hits["total"].group(1)),
+        day=day,
+        valid=hits["valid"].group(1) == "有效",
+    )
+    if expected != code:
+        return {"ok": False, "code": code, "reason": "校验码对不上：票面内容或校验码被改过"}
+    return {"ok": True, "code": code, "reason": "校验码与票面内容一致"}
 
 
 def _numbered_canvas(
@@ -381,28 +499,23 @@ def _ballot_tables(
     return tables
 
 
-def generate_ballot_pdf(
+def _render_ballot(
     poll: Poll,
     config: PollBallotConfig,
     candidates: Iterable[PollBallotCandidate],
-    submission: PollBallotSubmission | None = None,
+    submission: PollBallotSubmission | None,
     *,
-    exported_at: datetime | None = None,
-    index: int = 1,
-    total: int = 1,
-    watermark_token: str | None = None,
-    show_footer: bool = True,
-    show_stamp: bool = True,
+    exported_at: datetime,
+    index: int,
+    total: int,
+    show_footer: bool,
+    stamp: list[str] | None,
+    watermark_token: str | None,
 ) -> bytes:
-    """生成一张选票 PDF；submission 为空时是空白模板
+    """排一张票、产出字节；章上写几行、盖不盖、加不加水印都由调用方定
 
-    `show_footer=False` 用于下载空白票：页脚那行「导出自…导出时间…第x张/共y张」
-    只对「从系统导出的一摞成品票」有意义，空白票是拿去现场发的，印上第几张
-    反倒让人以为是投过的票。页码照旧。
-
-    `show_stamp` 管封面左下角那枚「已计入统计」的戳，和 `show_footer` 不是
-    一回事：戳靠 `submission` 判断这张票算没算进统计，空白票没有 submission，
-    自然不会盖。
+    校验码要印进章里，而码又要覆盖票面 —— 顺序上只能先排一版不带码的算码，
+    再带着码排一版，所以排版这一段抽出来给 `generate_ballot_pdf` 调两次。
     """
     candidates = list(candidates)
     styles = _styles()
@@ -498,23 +611,11 @@ def generate_ballot_pdf(
         date_text = "　　年　　月　　日"
     story.append(Paragraph(date_text, styles["date"]))
 
-    exported_at = exported_at or datetime.now()
     footer = (
         f"导出自“{_site_label()}”，"
         f"导出时间 {exported_at:%Y-%m-%d %H:%M}，"
         f"第{index}张/共{total}张"
     ) if show_footer else ""
-
-    # 封面左下角那枚戳：只盖在已投的票上。四行说清「算进统计了、是第几张、
-    # 什么时候计的、核验下来有没有效」—— 导出后被谁翻到，都认得出这张票的来历
-    stamp = None
-    if show_stamp and submission is not None:
-        stamp = [
-            "本张选票数据已计入统计",
-            f"本张选票为第{index}张，共收到{total}张",
-            f"计票时间：{exported_at.year}年{exported_at.month}月{exported_at.day}日",
-            f"经核验本张为{'无效' if submission.is_valid is False else '有效'}票",
-        ]
 
     doc.build(
         cover + story,
@@ -530,6 +631,65 @@ def generate_ballot_pdf(
     if watermark_token:
         pdf = add_invisible_watermark(pdf, watermark_token)
     return pdf
+
+
+def generate_ballot_pdf(
+    poll: Poll,
+    config: PollBallotConfig,
+    candidates: Iterable[PollBallotCandidate],
+    submission: PollBallotSubmission | None = None,
+    *,
+    exported_at: datetime | None = None,
+    index: int = 1,
+    total: int = 1,
+    watermark_token: str | None = None,
+    show_footer: bool = True,
+    show_stamp: bool = True,
+) -> bytes:
+    """生成一张选票 PDF；submission 为空时是空白模板
+
+    `show_footer=False` 用于下载空白票：页脚那行「导出自…导出时间…第x张/共y张」
+    只对「从系统导出的一摞成品票」有意义，空白票是拿去现场发的，印上第几张
+    反倒让人以为是投过的票。页码照旧。
+
+    `show_stamp` 管封面左下角那枚「已计入统计」的戳，和 `show_footer` 不是
+    一回事：戳靠 `submission` 判断这张票算没算进统计，空白票没有 submission，
+    自然不会盖。
+    """
+    exported_at = exported_at or datetime.now()
+    valid = submission.is_valid is not False if submission is not None else True
+
+    # 封面左下角那枚戳：只盖在已投的票上。前四行说清「算进统计了、是第几张、
+    # 什么时候计的、核验下来有没有效」，第五行是防伪的校验码
+    stamp = None
+    if show_stamp and submission is not None:
+        stamp = [
+            "本张选票数据已计入统计",
+            f"本张选票为第{index}张，共收到{total}张",
+            f"计票时间：{exported_at.year}年{exported_at.month}月{exported_at.day}日",
+            f"经核验本张为{'有效' if valid else '无效'}票",
+        ]
+
+    candidates = list(candidates)
+    if stamp is not None:
+        # 码要覆盖票面，票面得先排出来：先出一版不带码的，拿它的文字算码，
+        # 再带着码重排一版。多排一遍，换「手里的票自己证明自己」
+        base = _render_ballot(
+            poll, config, candidates, submission,
+            exported_at=exported_at, index=index, total=total,
+            show_footer=show_footer, stamp=stamp, watermark_token=None,
+        )
+        stamp = [
+            *stamp,
+            "校验码：" + ballot_check_code(
+                _fingerprint(base), index=index, total=total, day=exported_at, valid=valid,
+            ),
+        ]
+    return _render_ballot(
+        poll, config, candidates, submission,
+        exported_at=exported_at, index=index, total=total,
+        show_footer=show_footer, stamp=stamp, watermark_token=watermark_token,
+    )
 
 
 def generate_ballot_zip(
