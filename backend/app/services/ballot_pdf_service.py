@@ -32,7 +32,6 @@ from reportlab.pdfgen import canvas
 from reportlab.platypus import (
     Image, KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle,
 )
-from reportlab.platypus.flowables import HRFlowable
 
 from ..models import Poll, PollBallotCandidate, PollBallotConfig, PollBallotSubmission
 from ..config import BASE_DIR, settings
@@ -609,21 +608,47 @@ def _render_ballot(
     if submission is not None and not poll.anonymous:
         voter_name = (submission.student_name or "").strip()
     if not poll.anonymous:
-        # 记名票：「投票人姓名」下面一条横线，名字压在线上面 —— 和纸质票
-        # 「投票人姓名 ______」一个样子。空白票（拿去现场发的模板）名字位
-        # 留空、只印横线，让人当场手写；不记名票整行都不印，印了等于要求署名
+        # 记名票：「投票人姓名」右侧一条给人写名字的横线，名字压在线上面 ——
+        # 和纸质票「投票人姓名 ______」一个样子。空白票（拿去现场发的模板）
+        # 名字留空、只印横线，让人当场手写；不记名票整行都不印，印了等于
+        # 要求署名
+        #
+        # 线用表格格子的下框线画，不用 HRFlowable 凑：Flowable 是照着「当前
+        # 光标位置」下笔的，配个负的 spaceBefore 才能压到字底，字号、行高、
+        # 页边距一变，线就飘到字的腰上或者拖出正文框；表格的框线跟着格子走，
+        # 名字换行、字号变化都在格子底边，怎么调都不歪
         style = styles["voter"]
-        story.append(Paragraph(
-            f"投票人姓名：{escape(voter_name)}" if voter_name else "投票人姓名：", style,
-        ))
-        line_w = pdfmetrics.stringWidth(voter_name, style.fontName, style.fontSize)
-        # 横线单独画、只比名字宽一点 —— `<u>` 只划字本身，空格不划，
-        # 划出来像加了个粗体下划线，不像给人填的线。空白票给够两三个字的宽度
-        story.append(HRFlowable(
-            width=min(line_w + 8 * mm, 48 * mm) if voter_name else 30 * mm,
-            thickness=0.8, color=colors.black,
-            hAlign="RIGHT", spaceBefore=-27, spaceAfter=6,
-        ))
+        # 名字贴着「投票人姓名：」左起写，线从名字左端往右画出去 ——
+        # 名字若右对齐，会跑到线的另一端，读起来像线是空的、名字是另写的
+        left_style = ParagraphStyle("voter_left", parent=style, alignment=TA_LEFT)
+        name_style = ParagraphStyle("voter_name", parent=style, alignment=TA_CENTER)
+        label = "投票人姓名："
+        label_w = pdfmetrics.stringWidth(label, style.fontName, style.fontSize)
+        name_w = (
+            pdfmetrics.stringWidth(voter_name, style.fontName, style.fontSize)
+            if voter_name else 0
+        )
+        # 线比名字宽出一截，留着手写的余地；名字太长时封顶，别顶到页边
+        line_w = min(max(name_w + 18 * mm, 42 * mm), 80 * mm)
+        voter_row = Table(
+            [[
+                Paragraph(label, left_style),
+                Paragraph(escape(voter_name) or "&#160;", name_style),
+            ]],
+            colWidths=[label_w + 2, line_w],
+            hAlign="LEFT",
+        )
+        voter_row.setStyle(TableStyle([
+            ("LINEBELOW", (1, 0), (1, 0), 0.8, colors.black),
+            ("VALIGN", (0, 0), (-1, -1), "BOTTOM"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 0),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+            ("TOPPADDING", (0, 0), (-1, -1), 0),
+            # 名字与底线之间留 2pt：贴着线写字，字脚会和线糊成一道
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+        ]))
+        story.append(voter_row)
+        story.append(Spacer(1, 6))
 
     marks, writeins = _mark_map(submission)
     # 候选人与另选他人放在同一张表里，中间不再出现第二张表的间隙；
@@ -1077,12 +1102,15 @@ def _fit_title_style(base: ParagraphStyle, size: float) -> ParagraphStyle:
 
 
 def _title_paragraph(text: str, styles: dict, usable: float) -> Paragraph:
-    """报告标题：先缩字号求一行，实在装不下才折行，折行时别让末行只剩一个字
+    """报告标题：先缩字号求一行，装不下再折两行，折在词尾、末行别剩一个字
 
     22pt 放不下就依次试 20/18/16 —— 20 字左右的标题压到 18pt 能占一行，比折成
-    两行体面。16pt 还装不下就只能折行，这时从 22pt 往下退一档，挑末行不止一个
-    字的字号：41 个字用 22pt 折成「20+20+1」，最后一行孤零零一个「某」；退到 21pt
-    就是「21+20」，字号只小 1pt，末行落满。
+    两行体面。16pt 还装不下就折行，但**不交给 reportlab 按宽度切**：它逐字断，
+    会折出「…总支部委 / 员会委员选举…」这种把「委员会」劈开的行。这里沿用封面
+    大字那套断点（`_heading_break`），对半分并在半个字的范围里找词尾，读着顺。
+
+    两行都装不下（标题长得离谱）才退回老办法：从 22pt 往下退一档，挑末行不止
+    一个字的字号 —— 41 个字用 22pt 折成「20+20+1」，最后一行孤零零一个「某」。
     """
     font = styles["title"].fontName
     for size in (22, 20, 18, 16):
@@ -1090,6 +1118,16 @@ def _title_paragraph(text: str, styles: dict, usable: float) -> Paragraph:
             if size == styles["title"].fontSize:
                 return Paragraph(text, styles["title"])
             return Paragraph(text, _fit_title_style(styles["title"], size))
+    for size in range(22, 15, -1):
+        pos = _heading_break(text, font, size, usable)
+        head, tail = text[:pos], text[pos:]
+        if (pdfmetrics.stringWidth(head, font, size) <= usable
+                and pdfmetrics.stringWidth(tail, font, size) <= usable):
+            style = (
+                styles["title"] if size == styles["title"].fontSize
+                else _fit_title_style(styles["title"], size)
+            )
+            return Paragraph(f"{escape(head)}<br/>{escape(tail)}", style)
     for size in range(22, 13, -1):
         if _last_line_chars(text, font, size, usable) >= 2:
             if size == styles["title"].fontSize:
