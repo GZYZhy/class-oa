@@ -124,17 +124,77 @@ def _styles():
     }
 
 
+def _fit_heading_style(base: ParagraphStyle, size: int) -> ParagraphStyle:
+    if size == base.fontSize:
+        return base
+    return ParagraphStyle("cover-fit", parent=base, fontSize=size, leading=size * 1.45)
+
+
+# 折行的优先断点：断在这些字后面，多半落在词尾（「委员会 / 第一次…」），
+# 比硬按一半切（「委员会第一 / 次党员…」）读着顺。
+# 不收「学」：「大学」后面断开固然好，「学生」后面断开却是把词劈了
+_BREAK_AFTER = "，。、；：的和与及会后部门院组室委局处司厅届"
+
+
+def _heading_break(text: str, font: str, size: float, usable: float) -> int:
+    """在字数一半附近挑个断点：半个字差以内优先落在词尾，都不行就正中切"""
+    mid = (len(text) + 1) // 2
+    picks = sorted(
+        (p for p in range(max(1, mid - 3), min(len(text), mid + 3) + 1)
+         if text[p - 1] in _BREAK_AFTER),
+        key=lambda p: abs(p - mid),
+    )
+    for p in picks:
+        if (pdfmetrics.stringWidth(text[:p], font, size) <= usable
+                and pdfmetrics.stringWidth(text[p:], font, size) <= usable):
+            return p
+    return mid
+
+
+def _fit_heading(
+    text: str, base: ParagraphStyle, usable: float, sizes: tuple[int, ...],
+) -> Paragraph:
+    """封面大字：先缩字号压成一行，压不住再折成两行，两行尽量一样长
+
+    封面只有半页宽，长机构名、长票名一行放不下很常见。先按档位缩字号
+    （最小到 20pt/17pt —— 再小就不像封面标题了），缩到底还放不下才折行。
+    折行不是让 reportlab 按宽度切到哪算哪：那样会折出「…学生代表大 /
+    会代表选举选票」，一行顶满、一行剩个零头；这里对半分，并在断点附近
+    找词尾，读起来顺、两行也齐。
+    """
+    font = base.fontName
+    for size in sizes:
+        if pdfmetrics.stringWidth(text, font, size) <= usable:
+            return Paragraph(text, _fit_heading_style(base, size))
+    for size in sizes:
+        p = _heading_break(text, font, size, usable)
+        head, tail = text[:p], text[p:]
+        if (pdfmetrics.stringWidth(head, font, size) <= usable
+                and pdfmetrics.stringWidth(tail, font, size) <= usable):
+            return Paragraph(f"{head}<br/>{tail}", _fit_heading_style(base, size))
+    return Paragraph(text, base)
+
+
 PAGE_NO_SIZE = 8
 PAGE_NO_COLOR = colors.HexColor("#666666")
+# 续页页眉（票名 + 续表）：9pt 小字，压在正文上边距里，比正文低一档
+HEADER_SIZE = 9
+HEADER_COLOR = colors.HexColor("#333333")
+HEADER_TOP = 10 * mm
 
 
-def _numbered_canvas(footer: str, *, page_w: float, right_x: float, y: float, skip: int):
+def _numbered_canvas(
+    footer: str, *, page_w: float, page_h: float, left_x: float, right_x: float,
+    y: float, skip: int, header: str = "",
+):
     """页脚带「第x页，共y页」的 canvas
 
     总页数得等所有页排完才知道，所以先把每页的绘制状态攒下来，最后统一回填：
     边排边写只能写出「第x页」，写不出「共y页」。
 
     前 `skip` 页是封面 —— 封面不写页脚、也不占页数，正文才从「第1页」算起。
+    传了 `header` 的（选票）从正文第二页起在页顶补一行：左边票名、右边「续表」，
+    换页后单看这一页也知道是哪张票、接着哪张表。
     """
 
     class _PageNumberedCanvas(canvas.Canvas):
@@ -152,6 +212,8 @@ def _numbered_canvas(footer: str, *, page_w: float, right_x: float, y: float, sk
                 self.__dict__.update(state)
                 if no > skip:
                     self._draw_footing(no - skip, total)
+                    if header and no > skip + 1:
+                        self._draw_header()
                 super().showPage()
             super().save()
 
@@ -162,6 +224,15 @@ def _numbered_canvas(footer: str, *, page_w: float, right_x: float, y: float, sk
             self.drawCentredString(page_w / 2, y, footer)
             # 页码靠右对齐到正文右缘，和居中的那行各占一边，互不压字
             self.drawRightString(right_x, y, f"第{page_no}页，共{total}页")
+            self.restoreState()
+
+        def _draw_header(self) -> None:
+            # 只写票名，不写机构名：一行小字，够认票、不抢版面
+            self.saveState()
+            self.setFont(_ballot_font(), HEADER_SIZE)
+            self.setFillColor(HEADER_COLOR)
+            self.drawString(left_x, page_h - HEADER_TOP, header)
+            self.drawRightString(right_x, page_h - HEADER_TOP, "续表")
             self.restoreState()
 
     return _PageNumberedCanvas
@@ -290,9 +361,11 @@ def generate_ballot_pdf(
     half = usable / 2
     cover_rows = []
     if org:
-        cover_rows.append([Paragraph(org, styles["cover_org"])])
+        cover_rows.append([_fit_heading(org, styles["cover_org"], half, (21, 19, 17))])
         cover_rows.append([Spacer(1, 12)])
-    cover_rows.append([Paragraph(title, styles["cover_title"])])
+    cover_rows.append([
+        _fit_heading(title, styles["cover_title"], half, (26, 24, 22, 20)),
+    ])
     cover: list = [
         Spacer(1, 150),
         Table(
@@ -357,9 +430,12 @@ def generate_ballot_pdf(
 
     doc.build(
         cover + story,
-        # 封面是第一页：页脚和页码都从那之后算（skip=1）
+        # 封面是第一页：页脚和页码都从那之后算（skip=1）；
+        # 票面换页时页眉补一行「票名 + 续表」
         canvasmaker=_numbered_canvas(
-            footer, page_w=page_w, right_x=page_w - margin, y=7 * mm, skip=1,
+            footer, page_w=page_w, page_h=page_h,
+            left_x=margin, right_x=page_w - margin, y=7 * mm, skip=1,
+            header=title,
         ),
     )
     pdf = buf.getvalue()
@@ -847,11 +923,12 @@ def generate_tally_report_pdf(
         f"导出时间 {exported_at:%Y-%m-%d %H:%M}"
     )
 
-    # 计票报告没有封面，页码就从第一页数起（skip=0）
+    # 计票报告没有封面，页码就从第一页数起（skip=0）；续表标在表格里，不用页眉
     doc.build(
         story,
         canvasmaker=_numbered_canvas(
-            footer, page_w=page_w, right_x=page_w - margin_x, y=9 * mm, skip=0,
+            footer, page_w=page_w, page_h=page_h,
+            left_x=margin_x, right_x=page_w - margin_x, y=9 * mm, skip=0,
         ),
     )
     pdf = buf.getvalue()
