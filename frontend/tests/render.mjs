@@ -2690,8 +2690,10 @@ console.log('\n▶ 系统管理：水印溯源认得电动车申请表与承诺�
   // 两份共用一个 source_type，到底是哪一份靠后端写好的 file_title 分
   check(branch.includes('watermarkResult.file_title'),
     '这一支直接显示后端写好的标题（「某某的电动车通行证申请表（日期）」）')
-  check(branch.includes('电动车申请表与承诺书不写文件访问日志'),
-    '顺带说明「不写日志是按设计的」，免得当成日志丢了')
+  // 「不写日志」是设计如此，界面上不再解释这一句：提它反而让人以为该去日志里
+  // 找一条本来就不存在的记录
+  check(!branch.includes('不写文件访问日志'),
+    '不再解释「为什么没有访问日志」，只显示谁于何时下载')
   check(branch.includes('下载'), '说的是「谁于何时下载的」')
 
   // 顺序要紧：这一支必须排在那个通用 v-else 之前，排后面就永远轮不到它
@@ -2773,8 +2775,8 @@ console.log('\n▶ 系统管理：水印溯源认得请假审批表')
     '这一支的措辞是「请假审批表」，不是笼统的「文件」')
   // 请假表的水印时间戳是**下载那一刻**现打的（不像导出是生成时间），措辞必须跟着分
   check(leaveBranch.slice(0, 1200).includes('下载'), '说的是「谁于何时下载的」')
-  check(leaveBranch.slice(0, 1200).includes('不写文件访问日志'),
-    '顺带说明「不写日志是按设计的」，免得当成日志丢了')
+  check(!leaveBranch.slice(0, 1200).includes('不写文件访问日志'),
+    '不再解释「为什么没有访问日志」，只显示谁于何时下载')
 
   // 顺序要紧：这一支必须排在那个通用 v-else 之前，排后面就永远轮不到它
   const at = src.indexOf("watermarkResult.source_type === 'leave'")

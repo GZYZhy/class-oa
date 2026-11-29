@@ -245,7 +245,9 @@
               </template>
 
               <!-- 请假审批表也不进文件访问日志，但它的时间戳是**真的下载时间**
-                   （令牌是下载那一刻现打的），所以这里能直接说「谁于何时下载的」 -->
+                   （令牌是下载那一刻现打的），所以这里能直接说「谁于何时下载的」。
+                   「为什么不写日志」是设计如此，界面上不再解释 —— 说了也只是让管理员
+                   去回忆一件本来就查不到的事 -->
               <template v-else-if="watermarkResult.source_type === 'leave'">
                 <el-icon><CircleCheck /></el-icon>
                 检测到水印：请假审批表「{{ watermarkResult.file_title }}」
@@ -253,25 +255,18 @@
                   <strong>{{ watermarkResult.user_name || watermarkResult.user_no }}</strong>
                   于 <strong>{{ formatDateTime(watermarkResult.accessed_at) }}</strong> 下载
                 </div>
-                <div class="extract-hint">
-                  请假审批表不写文件访问日志（申请人本人和管理员下到的是同一份文件），
-                  凭水印即可确定是谁下载的
-                </div>
               </template>
 
               <!-- 电动车的申请表与承诺书和请假表一个待遇：不写访问日志，
                    时间戳也是**真的下载时间**。source_type 是 "evpass"，
-                   到底是哪一份看 file_title（后端已经写成「某某的电动车通行证申请表（日期）」） -->
+                   到底是哪一份看 file_title（后端已经写成「某某的电动车通行证申请表（日期）」）。
+                   同样不在界面上解释「为什么不写日志」—— 只显示谁于何时下载 -->
               <template v-else-if="watermarkResult.source_type === 'evpass'">
                 <el-icon><CircleCheck /></el-icon>
                 检测到水印：{{ watermarkResult.file_title }}
                 <div class="extract-hint">
                   <strong>{{ watermarkResult.user_name || watermarkResult.user_no }}</strong>
                   于 <strong>{{ formatDateTime(watermarkResult.accessed_at) }}</strong> 下载
-                </div>
-                <div class="extract-hint">
-                  电动车申请表与承诺书不写文件访问日志（申请人本人和班委下到的是同一份文件），
-                  凭水印即可确定是谁下载的
                 </div>
               </template>
 
