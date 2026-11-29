@@ -16,6 +16,7 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 from typing import Iterable
+from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
@@ -29,6 +30,7 @@ from reportlab.pdfgen import canvas
 from reportlab.platypus import (
     Image, KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle,
 )
+from reportlab.platypus.flowables import HRFlowable
 
 from ..models import Poll, PollBallotCandidate, PollBallotConfig, PollBallotSubmission
 from ..config import BASE_DIR, settings
@@ -182,10 +184,20 @@ HEADER_SIZE = 9
 HEADER_COLOR = colors.HexColor("#333333")
 HEADER_TOP = 10 * mm
 
+# 封面左下角那枚「已计入统计」的戳：只有导出已投的票才盖，空白票不盖。
+# 尺寸按四行字排（一行一句），够小、不抢封面，又比页脚显眼
+STAMP_COLOR = colors.HexColor("#E01B1B")
+STAMP_W = 66 * mm
+STAMP_H = 25 * mm
+STAMP_Y = 18 * mm
+STAMP_PAD = 4 * mm
+STAMP_SIZE = 9.5
+STAMP_LEAD = 5 * mm
+
 
 def _numbered_canvas(
     footer: str, *, page_w: float, page_h: float, left_x: float, right_x: float,
-    y: float, skip: int, header: str = "",
+    y: float, skip: int, header: str = "", stamp: list[str] | None = None,
 ):
     """页脚带「第x页，共y页」的 canvas
 
@@ -195,6 +207,9 @@ def _numbered_canvas(
     前 `skip` 页是封面 —— 封面不写页脚、也不占页数，正文才从「第1页」算起。
     传了 `header` 的（选票）从正文第二页起在页顶补一行：左边票名、右边「续表」，
     换页后单看这一页也知道是哪张票、接着哪张表。
+
+    传了 `stamp` 的在封面左下角盖一枚戳 —— 那是「这张票已经算进统计了」的
+    凭证，所以只给导出已投的票，空白票不盖。
     """
 
     class _PageNumberedCanvas(canvas.Canvas):
@@ -210,6 +225,10 @@ def _numbered_canvas(
             total = len(self._pages) - skip
             for no, state in enumerate(self._pages, start=1):
                 self.__dict__.update(state)
+                if stamp and no <= skip:
+                    # 封面（skip=1 时是第 1 页）左下角盖章：位置是页坐标，
+                    # 不跟正文的排版走，所以放在 canvas 这一层画
+                    self._draw_stamp(stamp)
                 if no > skip:
                     self._draw_footing(no - skip, total)
                     if header and no > skip + 1:
@@ -226,6 +245,43 @@ def _numbered_canvas(
                 self.drawCentredString(page_w / 2, y, footer)
             # 页码靠右对齐到正文右缘，和居中的那行各占一边，互不压字
             self.drawRightString(right_x, y, f"第{page_no}页，共{total}页")
+            self.restoreState()
+
+        def _draw_stamp(self, lines: list[str]) -> None:
+            # 仿印章画法：外框一条粗红线，四行字共用一个字距、各自居中。
+            # 字距按最长那行反解，不长不短各排各的 —— 各排各的会一行紧一行散，
+            # 而且字距一拉开，PDF 取文字时能把一行拆成一行一个字
+            font = _title_font()
+            usable = STAMP_W - 2 * STAMP_PAD
+            block = (len(lines) - 1) * STAMP_LEAD + STAMP_SIZE
+            first = STAMP_Y + STAMP_H - (STAMP_H - block) / 2 - STAMP_SIZE * 0.72
+            widths = [
+                [pdfmetrics.stringWidth(ch, font, STAMP_SIZE) for ch in line]
+                for line in lines
+            ]
+            gap = min(
+                (usable - sum(ws)) / max(1, len(line) - 1)
+                for ws, line in zip(widths, lines)
+            )
+            gap = max(0.4 * mm, min(gap, 2.0 * mm))
+            self.saveState()
+            self.setStrokeColor(STAMP_COLOR)
+            self.setFillColor(STAMP_COLOR)
+            self.setLineWidth(1.4)
+            self.rect(left_x, STAMP_Y, STAMP_W, STAMP_H, stroke=1, fill=0)
+            self.setFont(font, STAMP_SIZE)
+            # 字距没有跨版本的 canvas API，干脆一个字一个字摆：
+            # 位置自己算，行宽也自己算得准
+            for row, (line, ws) in enumerate(zip(lines, widths)):
+                width = sum(ws) + gap * (len(line) - 1)
+                x = left_x + (STAMP_W - width) / 2
+                base_y = first - row * STAMP_LEAD
+                for ch, ch_w in zip(line, ws):
+                    # 同一个字压两遍、第二遍右移一丝，笔画粗一档：
+                    # 像盖上去的戳，不像打印机打的字
+                    self.drawString(x, base_y, ch)
+                    self.drawString(x + 0.2, base_y, ch)
+                    x += ch_w + gap
             self.restoreState()
 
         def _draw_header(self) -> None:
@@ -336,12 +392,17 @@ def generate_ballot_pdf(
     total: int = 1,
     watermark_token: str | None = None,
     show_footer: bool = True,
+    show_stamp: bool = True,
 ) -> bytes:
     """生成一张选票 PDF；submission 为空时是空白模板
 
     `show_footer=False` 用于下载空白票：页脚那行「导出自…导出时间…第x张/共y张」
     只对「从系统导出的一摞成品票」有意义，空白票是拿去现场发的，印上第几张
     反倒让人以为是投过的票。页码照旧。
+
+    `show_stamp` 管封面左下角那枚「已计入统计」的戳，和 `show_footer` 不是
+    一回事：戳靠 `submission` 判断这张票算没算进统计，空白票没有 submission，
+    自然不会盖。
     """
     candidates = list(candidates)
     styles = _styles()
@@ -402,8 +463,16 @@ def generate_ballot_pdf(
     if submission is not None and not poll.anonymous:
         voter_name = (submission.student_name or "").strip()
     if voter_name:
-        story.append(Paragraph(f"投票人姓名：{voter_name}", styles["voter"]))
-        story.append(Spacer(1, 6))
+        # 记名票的名字压在一条横线上：和纸质票「投票人姓名 ______」一个样子。
+        # 横线单独画、只比名字宽一点 —— `<u>` 只划字本身，空格不划，
+        # 划出来像加了个粗体下划线，不像给人填的线
+        style = styles["voter"]
+        story.append(Paragraph(f"投票人姓名：{escape(voter_name)}", style))
+        line_w = pdfmetrics.stringWidth(voter_name, style.fontName, style.fontSize)
+        story.append(HRFlowable(
+            width=min(line_w + 8 * mm, 48 * mm), thickness=0.8, color=colors.black,
+            hAlign="RIGHT", spaceBefore=-27, spaceAfter=6,
+        ))
 
     marks, writeins = _mark_map(submission)
     # 候选人与另选他人放在同一张表里，中间不再出现第二张表的间隙；
@@ -436,14 +505,25 @@ def generate_ballot_pdf(
         f"第{index}张/共{total}张"
     ) if show_footer else ""
 
+    # 封面左下角那枚戳：只盖在已投的票上。四行说清「算进统计了、是第几张、
+    # 什么时候计的、核验下来有没有效」—— 导出后被谁翻到，都认得出这张票的来历
+    stamp = None
+    if show_stamp and submission is not None:
+        stamp = [
+            "本张选票数据已计入统计",
+            f"本张选票为第{index}张，共收到{total}张",
+            f"计票时间：{exported_at.year}年{exported_at.month}月{exported_at.day}日",
+            f"经核验本张为{'无效' if submission.is_valid is False else '有效'}票",
+        ]
+
     doc.build(
         cover + story,
         # 封面是第一页：页脚和页码都从那之后算（skip=1）；
-        # 票面换页时页眉补一行「票名 + 续表」
+        # 票面换页时页眉补一行「票名 + 续表」；封面左下角盖章
         canvasmaker=_numbered_canvas(
             footer, page_w=page_w, page_h=page_h,
             left_x=margin, right_x=page_w - margin, y=7 * mm, skip=1,
-            header=title,
+            header=title, stamp=stamp,
         ),
     )
     pdf = buf.getvalue()
