@@ -26,7 +26,6 @@ from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
-from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.lib.units import mm
 from reportlab.pdfgen import canvas
 from reportlab.platypus import (
@@ -35,8 +34,26 @@ from reportlab.platypus import (
 
 from ..models import Poll, PollBallotCandidate, PollBallotConfig, PollBallotSubmission
 from ..config import BASE_DIR, settings
-from ..utils.pdf_kit import _font, _title_font
+from ..utils.pdf_kit import _font, _mix, _title_font
 from .pdf_watermark_service import add_invisible_watermark
+
+
+class _MixedParagraph(Paragraph):
+    """票面段落：主字体缺的字（○、① 这类符号）自动换成补字字体
+
+    朱雀仿宋没有 U+25CB「○」—— 选票上「同意的画○」和符号栏会印成空白。补字逻辑本来
+    只挂在 pdf_kit._Paragraph 上，而票面用的是原生 Paragraph（不参与避头尾规则），
+    所以在这儿补一层：_mix 只把缺字的字符包成 <font name=补字字体>，全角 1em 宽，
+    折行位置一个都不动。
+    """
+
+    def __init__(self, text, style=None, *args, **kw):
+        super().__init__(_mix(text), style, *args, **kw)
+
+
+# 本模块后面所有 Paragraph(...) 一律走补字版，不用逐处改
+Paragraph = _MixedParagraph
+
 
 def _site_label() -> str:
     """页脚「导出自」后面的名字：站点大标题，不是选举名
@@ -62,20 +79,13 @@ def _block_sizes(total: int, max_cols: int) -> list[int]:
     blocks = (total + max_cols - 1) // max_cols
     base, extra = divmod(total, blocks)
     return [base + 1] * extra + [base] * (blocks - extra)
-FANGSONG_FONT = "FangSong"
-FANGSONG_PATH = BASE_DIR / "assets" / "fonts" / "ZhuqueFangsong-Regular.ttf"
-_fangsong_registered = False
-
-
 def _ballot_font() -> str:
-    """优先仿宋；字体文件缺失时退回项目已有的宋体，别让导出直接挂掉"""
-    global _fangsong_registered
-    if _fangsong_registered:
-        return FANGSONG_FONT
-    if FANGSONG_PATH.exists():
-        pdfmetrics.registerFont(TTFont(FANGSONG_FONT, str(FANGSONG_PATH)))
-        _fangsong_registered = True
-        return FANGSONG_FONT
+    """票面字体 = 正文那套朱雀仿宋（由 pdf_kit 统一注册，这儿不再各存一份）
+
+    以前这里单独注册了一份字体（FANGSONG_FONT / FANGSONG_PATH），与 pdf_kit 各存一份；
+    同一个字在进程里挂两个字体名，一旦两边字宽不一样，_shrink 与
+    盖章定位就会各算各的，出了问题还看不出是哪份字体干的。
+    """
     return _font()
 
 

@@ -457,17 +457,19 @@ def test_empty_config_prints_blank_not_none(kind):
 
 
 @pytest.mark.parametrize("kind,title", [("pass", PASS_TITLE), ("promise", PROMISE_TITLE)])
-def test_only_the_title_is_zhongsong(kind, title):
-    """两份材料只有标题是思源宋体，正文一律仿宋
+def test_only_the_title_is_semibold(kind, title):
+    """两份材料只有标题是思源宋体 SemiBold，正文一律朱雀仿宋
 
     标题是纯中文（全角等宽，换字体不挪位置），正文含车牌 / 学号这些 ASCII，
-    而标题字体的 ASCII 是比例宽度，换过去会重新折行、行高跟着变（见 pdf_kit.TITLE_FONT_NAME）。
+    而思源宋体的 ASCII 比朱雀仿宋宽三成，换过去会重新折行、行高跟着变
+    （见 pdf_kit.TITLE_FONT_NAME）。
     """
     student, req = _sample()
     page = (_pass_page(student, req) if kind == "pass" else _promise_page(student, req))[0]
     spans = _spans(page)
 
     titles = [s for s in spans if title in s["text"]]
-    assert titles and all(s["font"] == "NotoSerifSC-SemiBold" for s in titles), "标题该是思源宋体"
+    assert titles and all(s["font"] == "NotoSerifSC-SemiBold" for s in titles), \
+        "标题该是思源宋体 SemiBold"
     others = {s["font"] for s in spans if title not in s["text"]}
     assert others == {"ZhuqueFangsong-Regular"}, f"正文里混进了别的字体：{others}"
