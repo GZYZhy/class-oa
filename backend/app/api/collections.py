@@ -74,7 +74,15 @@ from ..schemas import (
     CollectionUpdate,
     CollectionWithdrawResponse,
 )
-from ..services import account_name, log_operation, notify, recipients, settle_topic
+from ..services import (
+    TOKEN_SOURCE_COLLECTION,
+    account_name,
+    log_operation,
+    make_watermark_token,
+    notify,
+    recipients,
+    settle_topic,
+)
 from ..services.collection_service import (
     CHOICE_TYPES,
     duration_stats,
@@ -125,6 +133,7 @@ from ..services.collection_service import (
 from ..services.list_filters import keyword_like
 from ..services.share_service import share_path
 from ..utils.media_type import guess_media_type
+from ..utils.pdf_download import watermarked_download_response
 from .deps import (
     admin_required,
     committee_required,
@@ -1321,11 +1330,15 @@ def get_response_file(
             path = COLLECTION_FILE_DIR / str(collection.id) / Path(meta["name"]).name
             if not path.is_file():
                 raise HTTPException(status_code=404, detail="图片不存在")
-            return FileResponse(
+            # 答卷里的附件可能是 PDF，一样要能溯源：是 PDF 就盖水印，
+            # 图片照旧原样给（见 utils/pdf_download）
+            return watermarked_download_response(
                 path,
                 media_type=guess_media_type(meta.get("original"), meta["name"]),
                 filename=meta.get("original") or meta["name"],
-                headers={"Cache-Control": "no-store"},
+                token=make_watermark_token(
+                    collection.id, user.student_no, source=TOKEN_SOURCE_COLLECTION,
+                ),
             )
         index -= len(files)
     raise HTTPException(status_code=404, detail="图片不存在")

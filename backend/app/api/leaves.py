@@ -36,6 +36,7 @@ from ..schemas import (
 )
 from ..services import (
     TOKEN_SOURCE_LEAVE,
+    TOKEN_SOURCE_LEAVE_PROOF,
     add_invisible_watermark,
     clip,
     display_name,
@@ -62,6 +63,7 @@ from ..services.signer_service import copy_signature, signer_options
 from ..services.student_photo_service import sign_photo_path
 from ..utils.leave_pdf import generate_leave_pdf
 from ..utils.media_type import guess_media_type
+from ..utils.pdf_download import watermarked_download_response
 from .deps import (
     admin_required,
     committee_required,
@@ -399,12 +401,17 @@ def my_proof(
     file_path = LEAVE_DIR / leave.proof_file
     if not file_path.exists():
         raise HTTPException(status_code=404, detail="证明文件不存在")
-    return FileResponse(
-        str(file_path),
+    # 证明材料是学生传上来的 PDF，一样要能溯源：是 PDF 就盖水印，
+    # 照片/Word 照旧原样给（见 utils/pdf_download）
+    return watermarked_download_response(
+        file_path,
         # 显式给类型：猜不出来时 Starlette 兜底成 text/plain，
         # 存成 .txt 的证明材料是打不开的（见 utils/media_type.py）
         media_type=guess_media_type(leave.proof_original_name, leave.proof_file),
         filename=leave.proof_original_name or leave.proof_file,
+        token=make_watermark_token(
+            leave.id, student.student_no, source=TOKEN_SOURCE_LEAVE_PROOF,
+        ),
     )
 
 
@@ -562,7 +569,7 @@ async def upload_proof(
 @router.get("/{leave_id}/proof/admin", summary="下载请假证明文件（班委及以上）")
 def admin_proof(
     leave_id: int,
-    _: User = Depends(committee_required),
+    user: User = Depends(committee_required),
     db: Session = Depends(get_db),
 ):
     leave = db.query(LeaveRequest).filter(LeaveRequest.id == leave_id).first()
@@ -573,12 +580,16 @@ def admin_proof(
     file_path = LEAVE_DIR / leave.proof_file
     if not file_path.exists():
         raise HTTPException(status_code=404, detail="证明文件不存在")
-    return FileResponse(
-        str(file_path),
+    # 和申请人下到的是同一份文件，谁取走的靠水印认（班委、管理员都可能是取件人）
+    return watermarked_download_response(
+        file_path,
         # 显式给类型：猜不出来时 Starlette 兜底成 text/plain，
         # 存成 .txt 的证明材料是打不开的（见 utils/media_type.py）
         media_type=guess_media_type(leave.proof_original_name, leave.proof_file),
         filename=leave.proof_original_name or leave.proof_file,
+        token=make_watermark_token(
+            leave.id, user.student_no, source=TOKEN_SOURCE_LEAVE_PROOF,
+        ),
     )
 
 

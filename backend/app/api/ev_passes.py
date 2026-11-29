@@ -31,6 +31,7 @@ from ..schemas import (
 )
 from ..services import (
     TOKEN_SOURCE_EV_APPLY,
+    TOKEN_SOURCE_EV_LICENSE,
     TOKEN_SOURCE_EV_PROMISE,
     account_name,
     add_invisible_watermark,
@@ -65,6 +66,7 @@ from .deps import (
 )
 from ..utils.ev_pass_pdf import generate_pass_pdf, generate_promise_pdf
 from ..utils.media_type import guess_media_type
+from ..utils.pdf_download import watermarked_download_response
 
 router = APIRouter(prefix="/api/ev-passes", tags=["电动车通行证"])
 
@@ -265,12 +267,16 @@ def my_license(
         raise HTTPException(status_code=404, detail="行驶证文件不存在")
     # 交给 FileResponse 处理文件名：它会按 RFC 5987 编码，中文名才不会炸
     # （别手拼 Content-Disposition，HTTP 头只装得下 latin-1）
-    return FileResponse(
-        str(file_path),
+    # 行驶证是学生传上来的 PDF，一样要能溯源：是 PDF 就盖水印，照片原样给
+    return watermarked_download_response(
+        file_path,
         # 显式给类型：猜不出来时 Starlette 兜底成 text/plain（见 utils/media_type.py）
         media_type=guess_media_type(req.license_original_name, req.license_file),
         filename=req.license_original_name or req.license_file,
-        content_disposition_type="inline",
+        token=make_watermark_token(
+            req.id, user.student_no, source=TOKEN_SOURCE_EV_LICENSE,
+        ),
+        disposition="inline",
     )
 
 
@@ -848,10 +854,14 @@ def admin_license(
     file_path = EV_PASS_DIR /Path(req.license_file).name
     if not file_path.exists():
         raise HTTPException(status_code=404, detail="行驶证文件不存在")
-    return FileResponse(
-        str(file_path),
+    # 行驶证是学生传上来的 PDF，一样要能溯源：是 PDF 就盖水印，照片原样给
+    return watermarked_download_response(
+        file_path,
         # 显式给类型：猜不出来时 Starlette 兜底成 text/plain（见 utils/media_type.py）
         media_type=guess_media_type(req.license_original_name, req.license_file),
         filename=req.license_original_name or req.license_file,
-        content_disposition_type="inline",
+        token=make_watermark_token(
+            req.id, user.student_no, source=TOKEN_SOURCE_EV_LICENSE,
+        ),
+        disposition="inline",
     )

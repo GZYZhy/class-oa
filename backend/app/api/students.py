@@ -34,6 +34,7 @@ from ..schemas import (
     student_list_item,
 )
 from ..services import (
+    TOKEN_SOURCE_STUDENT_REMARK,
     get_student,
     get_student_by_no,
     get_students,
@@ -44,6 +45,7 @@ from ..services import (
     update_student,
     delete_student,
     log_operation,
+    make_watermark_token,
 )
 from ..services.student_service import SENSITIVE_SORT_FIELDS
 from ..services.archive_access_service import (
@@ -53,6 +55,7 @@ from ..services.archive_access_service import (
 # 三个办件的「没办结」口径（含受理、待补正两档），与红点、列表 open 档同源
 from ..services.review_flow import STATUS_PENDING, UNFINISHED
 from ..utils.media_type import guess_media_type
+from ..utils.pdf_download import watermarked_download_response
 from ..utils.student_fields import describe_changes
 from ..services.student_import_service import (
     parse_excel,
@@ -701,11 +704,15 @@ def download_remark_attachment(
         raise HTTPException(status_code=404, detail="附件文件不存在")
 
     display_name = item.get("name", safe_name)
-    return FileResponse(
-        str(file_path),
+    # 备注附件里可能有 PDF（证明材料复印件之类），出系统时一律留痕：
+    # 令牌记「谁取走的」，file_id 挂在学生身上（来源码 sra）
+    return watermarked_download_response(
+        file_path,
         media_type=guess_media_type(display_name, safe_name),
         filename=display_name,
-        content_disposition_type="attachment",
+        token=make_watermark_token(
+            student.id, user.student_no, source=TOKEN_SOURCE_STUDENT_REMARK,
+        ),
     )
 
 
