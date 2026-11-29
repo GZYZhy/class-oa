@@ -203,6 +203,19 @@ def student_files(db: Session, student_id: int) -> list[Path]:
     return paths
 
 
+def _mask_middle(text: str | None) -> str | None:
+    """打码成「首＊＊尾」：留首尾各一个字，中间逐字换成＊
+
+    全码成「＊＊＊＊」等于什么都没说，审核的人连这单大概是办什么都不知道；
+    留首尾既挡住了细节，又看得出个大概。两字以内的没中间可留，整串打掉。
+    """
+    if not text:
+        return text
+    if len(text) <= 2:
+        return "＊" * len(text)
+    return text[0] + "＊" * (len(text) - 2) + text[-1]
+
+
 def _to_response(db: Session, req: CertificateRequest) -> dict:
     """把 ORM 对象转成响应体（补上学生姓名/学号 + 解析附件）"""
     student = db.query(Student).filter(Student.id == req.student_id).first()
@@ -506,12 +519,15 @@ def list_applications(
     items = [_to_response(db, r) for r in rows]
     if not is_admin(user):
         # 班委在这张表上做不了任何操作（受理、审批、看附件、下成品全归管理员），
-        # 那申请内容就不该给他看：标题、收文单位、正文、附件一律遮掉，
-        # 只留「谁、什么时候、办到哪一步」。前端按角色再画一层打码
+        # 那申请内容就不该给他看：标题与收文单位只留首尾各一个字，正文、附件、
+        # 驳回理由整段遮掉。自己交的单子不遮 —— 那本来就是他自己的申请
+        mine = db.query(Student.id).filter(Student.student_no == user.student_no).scalar()
         for item in items:
+            if mine is not None and item["student_id"] == mine:
+                continue
             item.update(
-                title=None,
-                recipient=None,
+                title=_mask_middle(item["title"]),
+                recipient=_mask_middle(item["recipient"]),
                 content=None,
                 extra_request=None,
                 attachments=[],

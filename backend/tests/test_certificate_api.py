@@ -186,18 +186,37 @@ def test_attachment_access_is_by_owner_and_by_admin(cp):
 
 
 def test_committee_only_sees_a_masked_list(cp):
-    """班委只看得到「谁、什么时候、办到哪一步」，申请内容一律脱敏"""
+    """班委只看得到「谁、什么时候、办到哪一步」；标题与收文单位留首尾，其余遮掉"""
     rid = submit(cp)
     rows = cp.cm.get("/api/certificates").json()
     assert [x["id"] for x in rows] == [rid]
     assert rows[0]["student_name"] == "丙"
-    assert rows[0]["title"] is None and rows[0]["recipient"] is None
+    # 不全码：留首尾各一个字，连起来还看得出大概办的什么
+    assert rows[0]["title"] == "在＊＊明"
+    assert rows[0]["recipient"] == "某＊＊＊＊＊＊＊部"
     assert rows[0]["content"] is None and rows[0]["extra_request"] is None
     assert rows[0]["attachments"] == [] and rows[0]["result_original_name"] is None
 
+    # 两字以内的没中间可留，整串打掉
+    submit(cp, title="证明")
+    assert cp.cm.get("/api/certificates").json()[0]["title"] == "＊＊"
+
     # 管理员看到的还是原样
-    row = cp.b.client.get("/api/certificates").json()[0]
+    row = [x for x in cp.b.client.get("/api/certificates").json() if x["id"] == rid][0]
     assert row["title"] == "在读证明" and row["recipient"] == FORM["recipient"]
+    assert len(row["attachments"]) == 1
+
+
+def test_committee_sees_their_own_application_unmasked(cp):
+    """自己交的单子不用遮 —— 本来就是他自己的申请"""
+    r = cp.cm.post("/api/certificates", data=FORM,
+                   files={"attachments": ("basis.png", PNG, "image/png")})
+    assert r.status_code == 200, r.text
+    mine = r.json()["id"]
+
+    row = [x for x in cp.cm.get("/api/certificates").json() if x["id"] == mine][0]
+    assert row["title"] == FORM["title"] and row["recipient"] == FORM["recipient"]
+    assert row["content"] == FORM["content"]
     assert len(row["attachments"]) == 1
 
 
