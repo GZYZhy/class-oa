@@ -89,6 +89,10 @@ def test_committee_export_still_waits_for_admin(export_backend):
         })
         assert r.status_code == 200, r.text
         assert r.json()["status"] == "pending"
+        # 详情只对管理员开放：班委连自己提交的那条也读不到被导出人名单
+        assert client.get(
+            f"/api/export-requests/{r.json()['id']}/detail"
+        ).status_code == 403
         detail = b.client.get(f"/api/export-requests/{r.json()['id']}/detail").json()
         labels = [f["label"] for f in detail["sensitive_fields"]]
         assert labels == ["身份证号", "家庭通信地址"]

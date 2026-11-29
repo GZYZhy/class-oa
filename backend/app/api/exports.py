@@ -371,7 +371,7 @@ def my_requests(
 def request_detail(
     req_id: int,
     db: Session = Depends(get_db),
-    user: User = Depends(committee_required),
+    user: User = Depends(admin_required),
 ):
     """审批前看清这次导出到底包含谁、导出哪些字段，以及是否越权"""
     req = db.query(ExportRequest).filter(ExportRequest.id == req_id).first()
