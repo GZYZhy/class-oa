@@ -1,6 +1,6 @@
 # API 参考
 
-> 版本 3.0.13，共 342 个接口。
+> 版本 3.0.14，共 343 个接口。
 > 本文由 `scripts/gen_api_docs.py` 从 FastAPI 的 OpenAPI 描述自动生成，接口变动后重新运行该脚本即可。
 
 ## 通用约定
@@ -32,7 +32,7 @@
 - 未读红点（1）
 - 电动车通行证（17）
 - 学生信息导出（8）
-- 证明开具（16）
+- 证明开具（17）
 - 办件空间（3）
 - 站内信（5）
 - 生日关怀（4）
@@ -2792,7 +2792,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 | `recipient` | string | 否 | 收文单位 |
 | `content` | string | 否 | 证明正文 |
 | `extra_request` | string | 否 | 其他要求 |
-| `attachments` | string[] | 否 | 申请依据附件，最多 3 个 |
+| `attachments` | string[] | 否 | 依据/范本附件，最多 5 个 |
 | `confirmed` | boolean | 否 | 是否确认信息真实并已联系班委 |
 
 **响应**
@@ -2912,6 +2912,29 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 **响应**
 
 - `200` — 成功
+
+### 补录依据/范本附件（管理员）
+
+`POST /api/certificates/{req_id}/attachments`
+
+学生提交时依据/范本是选填的，没交或交得不够，由管理员补上。 只**追加**不替换：替换会把学生原来那批冲掉，补一个丢两个。累计最多 5 个， 与提交时同一个上限。补材料不改变审核状态，也不发通知 —— 请假补证明也是这个口径。 已撤销的单子不给补，那条记录只剩下归档的意义。
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `req_id` | path | 是 | integer |  |
+
+**请求体**（`multipart/form-data`，文件上传）
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `files` | string[] | 是 | 依据/范本附件，累计不超过 5 个 |
+
+**响应**
+
+- `200` `CertificateRequestResponse` — 成功
+  - 字段：`id`、`student_id`、`student_name`、`student_no`、`title`、`recipient`、`content`、`extra_request`、`attachments`、`status`、`created_at`、`reviewer_name`、`reviewed_at`、`reject_reason`、`correction_reason`、`result_original_name`
 
 ### 受理申请（管理员）
 
@@ -5969,5 +5992,5 @@ App 里显示的 6 位码对得上，才把密钥搬到账号上并生成恢复�
 **响应**
 
 ```json
-{"status": "ok", "app": "班级信息管理系统", "version": "3.0.13"}
+{"status": "ok", "app": "班级信息管理系统", "version": "3.0.14"}
 ```

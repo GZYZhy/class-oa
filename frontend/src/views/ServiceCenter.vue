@@ -42,7 +42,7 @@
           </div>
           <div class="service-info">
             <h4 class="service-title">证明开具</h4>
-            <p class="service-desc">提交开具申请与依据材料，审批后下载成品 PDF</p>
+            <p class="service-desc">提交开具申请与依据/范本，审批后下载成品 PDF</p>
           </div>
           <div class="service-arrow">
             <el-icon><ArrowRight /></el-icon>

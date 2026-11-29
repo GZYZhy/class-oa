@@ -145,9 +145,9 @@ def test_submit_needs_the_confirmation_but_not_the_attachments(cp):
 
 
 def test_attachments_are_capped_and_type_checked(cp):
-    four = [("f1.png", PNG, "image/png"), ("f2.png", PNG, "image/png"),
-            ("f3.png", PNG, "image/png"), ("f4.png", PNG, "image/png")]
-    r = cp.applicant.post("/api/certificates", data=FORM, files=[("attachments", f) for f in four])
+    # 上限是 5 个：第 6 个就过线了
+    six = [(f"f{i}.png", PNG, "image/png") for i in range(6)]
+    r = cp.applicant.post("/api/certificates", data=FORM, files=[("attachments", f) for f in six])
     assert r.status_code == 400 and "最多" in r.json()["detail"]
 
     r = cp.applicant.post("/api/certificates", data=FORM,
@@ -157,12 +157,14 @@ def test_attachments_are_capped_and_type_checked(cp):
     # 校验没过的那一趟不能留下孤儿文件：盘上还是空的
     assert list(cp.attach_dir.iterdir()) == []
 
-    # 三个以内、后缀合法就收，响应里带回原始文件名与字节数
-    rid = submit(cp, files=[("a.png", PNG, "image/png"), ("b.pdf", PDF, "application/pdf")])
+    # 五个以内、后缀合法就收，响应里带回原始文件名与字节数。
+    # 压缩包也算合法依据 —— 一包扫描件不用拆成一个个文件传
+    rid = submit(cp, files=[("a.png", PNG, "image/png"), ("b.pdf", PDF, "application/pdf"),
+                            ("扫描件.zip", b"PK\x03\x04stub", "application/zip")])
     items = attachments_of(cp, rid)
-    assert [item["name"] for item in items] == ["a.png", "b.pdf"]
+    assert [item["name"] for item in items] == ["a.png", "b.pdf", "扫描件.zip"]
     assert items[0]["size"] == len(PNG)
-    assert len(list(cp.attach_dir.iterdir())) == 2
+    assert len(list(cp.attach_dir.iterdir())) == 3
 
 
 # ---------- 谁能看附件 ----------
@@ -302,3 +304,70 @@ def test_the_status_filter_has_a_closed_bucket(cp):
     assert ids("correcting") == {made["correcting"]}
     assert ids("closed") == {made["approved"], made["rejected"]}, "已办结 = 已通过 + 已驳回"
     assert ids("") == set(made.values()), "不传 status 就是全部"
+
+
+# ---------- 管理员补录申请依据 ----------
+
+def test_admin_can_append_the_missing_attachment(cp):
+    """依据是选填的：学生一份都不带也能交，缺的由管理员后补
+
+    补的语义是「追加」不是「替换」—— 补一个把原来那批冲掉，等于让学生重交。
+    """
+    rid = submit(cp, files=None)
+    assert attachments_of(cp, rid) == []
+
+    r = cp.b.client.post(f"/api/certificates/{rid}/attachments",
+                         files={"files": ("依据.pdf", PDF, "application/pdf")})
+    assert r.status_code == 200, r.text
+    assert [a["name"] for a in attachments_of(cp, rid)] == ["依据.pdf"]
+
+    r = cp.b.client.post(f"/api/certificates/{rid}/attachments",
+                         files={"files": ("补充.png", PNG, "image/png")})
+    assert r.status_code == 200, r.text
+    assert [a["name"] for a in attachments_of(cp, rid)] == ["依据.pdf", "补充.png"]
+
+    # 补材料不动审核状态，也不该把人从「已受理」推回去
+    assert status_of(cp, rid) == "pending"
+    assert cp.b.client.post(f"/api/certificates/{rid}/accept").status_code == 200
+    r = cp.b.client.post(f"/api/certificates/{rid}/attachments",
+                         files={"files": ("再补.png", PNG, "image/png")})
+    assert r.status_code == 200, r.text
+    assert status_of(cp, rid) == "accepted"
+
+
+def test_append_is_capped_by_the_five_in_total(cp):
+    rid = submit(cp, files=(("a.png", PNG, "image/png"), ("b.png", PNG, "image/png")))
+    r = cp.b.client.post(
+        f"/api/certificates/{rid}/attachments",
+        files=[("files", (f"c{i}.png", PNG, "image/png")) for i in range(4)],
+    )
+    assert r.status_code == 400 and "最多还能补 3" in r.json()["detail"]
+    assert len(attachments_of(cp, rid)) == 2, "拒了就不许留下半个文件"
+
+    # 正好填满可以
+    r = cp.b.client.post(
+        f"/api/certificates/{rid}/attachments",
+        files=[("files", (f"c{i}.png", PNG, "image/png")) for i in range(3)],
+    )
+    assert r.status_code == 200, r.text
+    assert len(attachments_of(cp, rid)) == 5
+
+    # 满了就再没有补的入口，后端也不能松
+    r = cp.b.client.post(f"/api/certificates/{rid}/attachments",
+                         files={"files": ("d.png", PNG, "image/png")})
+    assert r.status_code == 400 and "上限" in r.json()["detail"]
+
+
+def test_only_an_admin_can_append_and_not_after_revoked(cp):
+    rid = submit(cp, files=None)
+    files = {"files": ("依据.pdf", PDF, "application/pdf")}
+
+    # 班委和学生本人都不是这个口子的主人：这是管理员补材料的入口
+    assert cp.cm.post(f"/api/certificates/{rid}/attachments", files=files).status_code == 403
+    assert cp.applicant.post(f"/api/certificates/{rid}/attachments", files=files).status_code == 403
+
+    # 撤销后只剩归档的意义，不再给补
+    approve(cp, rid)
+    assert cp.b.client.post(f"/api/certificates/{rid}/revoke").status_code == 200
+    r = cp.b.client.post(f"/api/certificates/{rid}/attachments", files=files)
+    assert r.status_code == 400 and "撤销" in r.json()["detail"]

@@ -4,8 +4,8 @@
       <ServiceIntro
         intro="开具在读证明、实习介绍信等文书。"
         deadline="7 个工作日（仅供参考）"
-        :notice="'仅限班委出具的文书；学院或学校证明请另行办理。\n提交前请先与班委联系。'"
-        submitted="依据材料，PDF / 图片 / Word，单个 ≤50MB，最多 3 个，必填"
+        notice="提交前请先与班委联系。"
+        submitted="依据/范本，PDF / 图片 / Word / 压缩包，单个 ≤50MB，最多 5 个，选填（可后补）"
         finished="班委上传的成品（PDF），审批后可下载"
       />
 
@@ -44,18 +44,20 @@
                 show-word-limit
               />
             </el-form-item>
-            <!-- 同请假页：附件不在 form 上。星号自己画，不能交给 required ——
-                 它会额外追一条读 form.attachments 的必填规则，选好文件也提交不了 -->
+            <!-- 同请假页：附件不在 form 上，所以不能给 el-form-item 加 required ——
+                 它会额外追一条读 form.attachments 的必填规则，选好文件也提交不了。
+                 依据本身是选填：实在没有可以先交申请，之后由管理员补录 -->
             <el-form-item prop="attachments">
-              <template #label><span class="req-star">*</span>申请依据</template>
+              <template #label>依据/范本</template>
               <el-upload
                 ref="uploadRef"
                 :auto-upload="false"
-                :limit="3"
+                :limit="MAX_FILES"
                 :on-change="handleFileChange"
                 :on-remove="handleFileRemove"
+                :on-exceed="handleFileExceed"
                 :file-list="fileList"
-                accept=".pdf,.jpg,.jpeg,.png,.gif,.bmp,.webp,.doc,.docx"
+                accept=".pdf,.jpg,.jpeg,.png,.gif,.bmp,.webp,.doc,.docx,.zip,.rar,.7z"
                 multiple
               >
                 <el-button type="primary" plain>
@@ -64,10 +66,10 @@
                 </el-button>
                 <template #tip>
                   <div v-if="editingId" class="el-upload__tip">
-                    支持 PDF / 图片 / Word，每个文件不超过 50MB，最多 3 个。超过 1MB 的图片会自动压缩；不重选就沿用当前那批
+                    支持 PDF / 图片 / Word / 压缩包，每个文件不超过 50MB，最多 {{ MAX_FILES }} 个。超过 1MB 的图片会自动压缩；不重选就沿用当前那批
                   </div>
                   <div v-else class="el-upload__tip">
-                    支持 PDF / 图片 / Word，每个文件不超过 50MB，最多 3 个。超过 1MB 的图片会自动压缩
+                    支持 PDF / 图片 / Word / 压缩包，每个文件不超过 50MB，最多 {{ MAX_FILES }} 个。超过 1MB 的图片会自动压缩
                   </div>
                 </template>
               </el-upload>
@@ -106,16 +108,33 @@
             </el-table-column>
             <el-table-column label="操作" min-width="340" align="center">
               <template #default="{ row }">
-                <template v-if="row.attachments?.length">
+                <!-- 依据/范本最多 5 个（管理员还能后补）：只有一个就直接开，多个列出来挑 -->
+                <template v-if="row.attachments?.length === 1">
                   <el-button
                     type="primary"
                     link
                     size="small"
                     @click="viewAttachment(row, 0)"
                   >
-                    查看附件
+                    查看依据
                   </el-button>
                 </template>
+                <el-dropdown v-else-if="row.attachments?.length > 1" trigger="click">
+                  <el-button type="primary" link size="small">
+                    查看依据（{{ row.attachments.length }}）
+                  </el-button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item
+                        v-for="(item, i) in row.attachments"
+                        :key="i"
+                        @click="viewAttachment(row, i)"
+                      >
+                        {{ item.name }}
+                      </el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
                 <template v-if="row.status === 'approved'">
                   <el-button
                     v-if="row.result_original_name"
@@ -175,7 +194,7 @@
       v-model="attachmentViewerVisible"
       :file-url="attachmentFileUrl"
       :file-name="attachmentFileName"
-      title="申请依据附件"
+      title="依据/范本附件"
     />
   </div>
 </template>
@@ -223,19 +242,17 @@ const form = reactive({
   confirmed: false
 })
 
-// 文件列表（el-upload 格式）
+// el-upload 的绑定列表。这里**不往里写**：它是单向绑定，内部增删不会回写这个 ref，
+// 我们回写又会触发它内部的 watch 重建条目（压缩替换过的 raw 会丢）。它只在
+// resetForm 时被置空一次，用来把内部列表一起清掉
 const fileList = ref([])
-// 实际提交用的 File 对象数组
+// 实际提交用的 File 对象数组（顺序即选择顺序）
 const selectedFiles = ref([])
+// 份数上限，与后端 certificates.MAX_ATTACHMENTS 对齐
+const MAX_FILES = 5
+// 还没落地的图片压缩任务；提交前要等它们
+const compressTasks = ref([])
 
-const validateAttachments = (_rule, _value, callback) => {
-  // 修改时可以不重选：不选就沿用原来那批（后端 PUT 的 attachments 字段就是这么定的）
-  if (selectedFiles.value.length === 0 && !editingId.value) {
-    callback(new Error('请至少上传一个申请依据附件'))
-  } else {
-    callback()
-  }
-}
 const validateConfirmed = (_rule, _value, callback) => {
   if (!form.confirmed) callback(new Error('请勾选确认'))
   else callback()
@@ -243,21 +260,28 @@ const validateConfirmed = (_rule, _value, callback) => {
 
 const { markSaved } = useUnsavedChanges(() => ({
   ...form,
-  files: fileList.value.map((file) => [file.uid, file.name, file.size])
+  files: selectedFiles.value.map((file) => [file.name, file.size])
 }))
 
 const rules = {
   title: [{ required: true, message: '请填写证明标题', trigger: 'blur' }],
   recipient: [{ required: true, message: '请填写收文单位', trigger: 'blur' }],
   content: [{ required: true, message: '请填写证明正文', trigger: 'blur' }],
-  attachments: [{ validator: validateAttachments, trigger: 'change' }],
   confirmed: [{ validator: validateConfirmed, trigger: 'change' }]
 }
 
-function handleFileChange(file) {
+/** el-upload 内部列表 → 待提交的 File 数组（on-change / on-remove 的第二个参数就是它） */
+function syncSelected(files) {
+  selectedFiles.value = (files || []).map((f) => f.raw).filter(Boolean)
+}
+
+function handleFileChange(file, files) {
   if (!file.raw) return
-  // 图片附件先压小（PDF / Word 原样，规则见 utils/imageCompress.js）。
-  // 任务挂在文件上，提交时会等它
+  // 用 el-upload 传进来的 files，不看 fileList：早先拿 fileList.value 算待传文件，
+  // 而它是单向绑定、永远是空的 —— 选了文件也被当成没选
+  syncSelected(files)
+  // 图片附件先压小（PDF / Word / 压缩包原样，规则见 utils/imageCompress.js）。
+  // 任务挂在文件上，提交前会等它
   file.__compressTask = (async () => {
     const compressed = await compressImage(file.raw)
     if (compressed === file.raw) return
@@ -265,23 +289,26 @@ function handleFileChange(file) {
     file.name = compressed.name
     file.size = compressed.size
   })()
+  compressTasks.value.push(file.__compressTask)
 
-  file.__compressTask.then(() => {
+  task.then(() => {
     if (file.raw.size > 50 * 1024 * 1024) {
       ElMessage.error(`文件「${file.name}」超过 50MB`)
-      // 从 fileList 里移除
-      fileList.value = fileList.value.filter(f => f.uid !== file.uid)
+      // 交给 el-upload 自己删：它会带上最新的 files 回调 on-remove
+      uploadRef.value?.handleRemove(file)
       return
     }
-    // 保持顺序
-    selectedFiles.value = fileList.value.map(f => f.raw).filter(Boolean)
-    formRef.value?.validateField('attachments')
+    syncSelected(files)
   })
 }
 
-function handleFileRemove(file) {
-  selectedFiles.value = fileList.value.filter(f => f.uid !== file.uid).map(f => f.raw).filter(Boolean)
-  formRef.value?.validateField('attachments')
+function handleFileRemove(file, files) {
+  syncSelected(files)
+}
+
+/** 超出份数上限时 el-upload 只会静默不接，得自己说一句 */
+function handleFileExceed() {
+  ElMessage.warning(`最多上传 ${MAX_FILES} 个文件`)
 }
 
 /** 清空表单，回到「新建」状态 */
@@ -293,6 +320,7 @@ function resetForm() {
   form.confirmed = false
   fileList.value = []
   selectedFiles.value = []
+  compressTasks.value = []
   editingId.value = null
   uploadRef.value?.clearFiles()
   markSaved()
@@ -308,6 +336,7 @@ function startEdit(row) {
   // 附件不预填（拿不到原来的 File 对象），不重选后端就沿用原来那批
   fileList.value = []
   selectedFiles.value = []
+  compressTasks.value = []
   // 「信息真实有效、已与班委联系」是每次提交都要认一遍的话，不替申请人预勾
   form.confirmed = false
   uploadRef.value?.clearFiles()
@@ -330,8 +359,7 @@ async function handleSubmit() {
   uploadProgress.value = 0
   try {
     // 刚选的图可能还在压：等它们落地再校验、再取文件，别把原图或空列表交上去
-    await Promise.all(fileList.value.map((f) => f.__compressTask).filter(Boolean))
-    selectedFiles.value = fileList.value.map((f) => f.raw).filter(Boolean)
+    await Promise.all(compressTasks.value)
     try {
       await formRef.value.validate()
     } catch {
