@@ -42,28 +42,33 @@ logger = logging.getLogger(__name__)
 
 # ---------- 字体 ----------
 
-# 正文一律朱雀仿宋。两份模板（请假审批表、电动车那两份）原件里本来就是仿宋/宋体混排，
-# 换字体只改字形，**不改任何版式数值**：这两套字体同属 GB2312 体系，逐字符等宽
-# （全角 1em、半角 0.5em，实测连 ASCII、全角空格、标点都一模一样），所以换行位置、
-# 行高、缩进、签字行的余量算术全都不用动。
-FONT_NAME = "FangSong"
-# 朱雀仿宋带全套 GB18030，理论上不缺字；姓名里的生僻字（堃、喆、玥、赟…）也都在里面。
-# 缺字时把那几个字单独换成宋体（也逐字符等宽，所以混排同样不动版式）。
+# 正文一律朱雀仿宋（Zhuque Fangsong，SIL OFL 1.1），授权见 assets/fonts/README.md。
+#
+# 换字体**不改任何版式数值**，因为版心按 em 算：中文全角恒为 1em，各字体一样宽，
+# 换行位置、行高、缩进、签字行的余量算术全都不用动。**但 ASCII 会变**：朱雀仿宋的数字
+# 是比例宽度（约 0.449em），比全角汉字（1em）窄得多 —— 余量只会变大，
+# 不会溢出格子；凡是需要精确宽度的地方一律走 _w()（stringWidth）现算，不吃字面常量。
+FONT_NAME = "ZhuqueFangsong"
+# 朱雀仿宋带全套 GB18030 汉字，理论上不缺字；补字仍留着当保险 —— 万一遇到它没有的
+# 字（罕用字、异体字），换成思源宋体 Regular 顶上去。**补字只用于全角汉字**，而全角
+# 1em 各家一致，所以单字换字体不改变任何一行的总宽（见 _mix）。
 # 找不到补字字体时就不补 —— 生僻字会印成空格，但表照常出得来。
-SUPPLEMENT_NAME = "NotoSerifSC-Regular"
+SUPPLEMENT_NAME = "NotoSerifSC"
 # 找不到字体文件时的兜底：reportlab 内置的中文 CID 字体，**不嵌入**（换机器可能变方块）。
 # 正常走不到这儿 —— assets/fonts 随镜像走（backend/Dockerfile 是 COPY . .）
 FALLBACK_FONT = "STSong-Light"
 FONT_PATH = BASE_DIR / "assets" / "fonts" / "ZhuqueFangsong-Regular.ttf"
 SUPPLEMENT_PATH = BASE_DIR / "assets" / "fonts" / "NotoSerifSC-Regular.ttf"
 
-# 思源宋体：**只给标题用**（请假表、电动车那两份的抬头行，计票单 / 计票报告的标题）。
+# 标题一律思源宋体 SemiBold：**只给标题用**（请假表、电动车那两份的抬头行，
+# 计票单 / 计票报告的标题）。它承担「方正、笔画较粗的宋体」这个角色。
 #
-# 为什么正文不能跟着换：标题字体的 ASCII 是**比例宽度**（数字 0.62em、字母 0.56em 上下），
-# 不像仿宋/宋体那样钉在 0.5em —— 请假表里的「2026年10月17日」用 12pt 排，仿宋 84pt 宽、
-# 标题字体 95.5pt。学号、电话、身份证、车次全是 ASCII，真换过去这些格子会重新折行、缩字号，
-# 行高和版面就跟着变了。标题行是纯中文（全角 1em，两套字体一样），所以换过去一行都不动。
-TITLE_FONT_NAME = "NotoSerifSC-SemiBold"
+# 600 是从 Noto Serif SC 的可变字体切出来的静态实例：**reportlab 只认静态实例**，
+# 直接把可变字体注册进去会按默认实例（400）排，标题就细了。
+# 为什么正文不能跟着换：标题行是**纯中文**（全角 1em，各家一样宽），换过去一行都不动；
+# 正文里有学号、电话、身份证、车次这些 ASCII，思源宋体的 ASCII 约 0.582em，比朱雀仿宋
+# 的 0.449em 宽 30%，换过去这些格子会重新折行、缩字号，行高和版面就跟着变了。
+TITLE_FONT_NAME = "NotoSerifSCBold"
 TITLE_FONT_PATH = BASE_DIR / "assets" / "fonts" / "NotoSerifSC-SemiBold.ttf"
 
 # _p() / _style() 的默认字号与行距，见模块头上那段说明
@@ -109,7 +114,7 @@ def _font() -> str:
 
 
 def _title_font() -> str:
-    """注册标题用的思源宋体（进程内一次），返回字体名
+    """注册标题用的思源宋体 SemiBold（进程内一次），返回字体名
 
     字体文件不在就退回正文那套仿宋 —— 标题字形差一点可以接受，出不了 PDF 不行。
     """
@@ -130,7 +135,7 @@ def _title_font() -> str:
 
 
 def _title_style(size: float, leading: float, align=TA_CENTER, **kw) -> ParagraphStyle:
-    """标题样式：字号 / 行距照旧，只把字体换成思源宋体（见 TITLE_FONT_NAME 那段）"""
+    """标题样式：字号 / 行距照旧，只把字体换成思源宋体 SemiBold（见 TITLE_FONT_NAME 那段）"""
     return _style(size, leading, align, fontName=_title_font(), **kw)
 
 
@@ -154,16 +159,20 @@ _TAG_RE = re.compile(r"<[^<>]*>")
 
 
 def _mix(text: str, main_cmap: set[int] | None = None) -> str:
-    """把主字体里没有的字用内联 ``<font name="NotoSerifSC-Regular">`` 包起来，其余一个字不动
+    """把主字体里没有的字用内联 ``<font name="NotoSerifSC">`` 包起来，其余一个字不动
 
-    为什么要包：朱雀仿宋也会缺极少数罕用字，学生姓名、事由里的生僻字（堃、喆、玥…）
-    它没有字形，直接排会印成空白 —— 那比字体不统一严重得多（名字缺字 = 单据作废）。
+    为什么要包：朱雀仿宋覆盖全套 GB18030，正常情况下不该缺字；但罕用字 / 异体字仍有
+    漏网的可能（选票上的「○」就真的缺），一旦缺字 reportlab 直接印成空白 —— 那比字体
+    不统一严重得多（名字缺字 = 单据作废）。所以留这条兜底：主字体没有、补字字体有的
+    字符单独换成思源宋体。
 
-    为什么可以包：两套字体逐字符等宽（见上面 FONT_NAME 那段），单字换字体不改变任何
-    一行的总宽，所以折行位置、缩进、签字行余量都不会跟着变。段落里若一个缺字都没有
-    （绝大多数情况），返回的就是原串，reportlab 那边连 frags 都不会多切一份。
+    为什么可以包：**只对全角汉字生效** —— 全角恒为 1em，各家字体一样宽，单字换字体
+    不改变任何一行的总宽，折行位置、缩进、签字行余量都不会跟着变。ASCII 不走这条路
+    （朱雀本来就有），所以「朱雀 ASCII 比思源窄」这点差异进不来。段落里若一个缺字都
+    没有（绝大多数情况），返回的就是原串，reportlab 那边连 frags 都不会多切一份。
 
-    *main_cmap* 是「这段文字的主字体字表」，默认正文那套仿宋；标题行传标题字体的（见 _Paragraph）。
+    *main_cmap* 是「这段文字的主字体字表」，默认正文那套朱雀仿宋；标题行传思源宋体的
+    （见 _Paragraph）。
     """
     supp = _supplement()
     if supp is None or not text:
@@ -199,6 +208,10 @@ def _sp(n: int) -> str:
     **不能直接用半角空格**：reportlab 把连续空格（含全角「　」）折叠成一个，实测
     `"a" + " "*10 + "b"` 与 `"a b"` 排出来一模一样 —— 模板里那套「几十个空格」会整段失效。
     这里用 U+00A0（就是 XML 里的 &nbsp;），量宽和排版用同一个字符，算术才对得上。
+
+    **这个函数假设 U+00A0 宽 0.5em**（模板里「n 个半角空格」的老算术）。换字体时得确
+    认新字体的空格也是 0.5em —— 朱雀仿宋原本只有 0.2em，已经在字体文件里改过
+    （见 assets/fonts/README.md），否则签字行会短一截。
     """
     return "\u00a0" * n   # 显式转义：别写成字面量字符，编辑器"顺手改成空格"就静默失效了
 
@@ -250,7 +263,7 @@ class _Paragraph(Paragraph):
 
     def __init__(self, text, style=None, *args, **kw):
         # 生僻字在这就把字体换成补字字体（见 _mix），wrap / draw 一个字都不用改。
-        # 标题行是思源宋体，它自己的字表跟仿宋不一样，缺字得按**它的** cmap 判；比字体名
+        # 标题行是思源宋体，它自己的字表跟朱雀仿宋不一样，缺字得按**它的** cmap 判；比字体名
         # 而不是比 _title_font() —— 后者在字体文件缺失时会返回仿宋，那样正文段落会被误判成标题。
         # `and _title_cmap`：表是空的（没注册成功）就当普通段落处理，空表会把每个字都判成缺字
         title_cmap = _title_cmap if (

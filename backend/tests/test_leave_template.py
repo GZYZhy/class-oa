@@ -72,7 +72,7 @@ def _x(page, text: str) -> float:
 # ---------- 生成模板放哪儿 ----------
 
 def _font_of(page, text: str) -> str:
-    """某段文字用的字体名（内嵌子集的 PS 名，如 NotoSerifSC-SemiBold / ZhuqueFangsong-Regular）"""
+    """某段文字用的字体名（内嵌子集的 PS 名，如 NotoSerifSC-SemiBold）"""
     for span in (s for b in page.get_text("dict")["blocks"]
                  for line in b.get("lines", []) for s in line["spans"]):
         if text in span["text"]:
@@ -80,12 +80,12 @@ def _font_of(page, text: str) -> str:
     raise AssertionError(f"PDF 里找不到「{text}」")
 
 
-def test_title_uses_zhongsong_and_body_stays_fangsong():
-    """标题是思源宋体，正文仍是仿宋
+def test_title_uses_semibold_and_body_stays_fangsong():
+    """标题是思源宋体 SemiBold，正文仍是朱雀仿宋（两份都是 OFL 字库）
 
-    标题行是纯中文（全角 1em，两套字体一样宽），所以换成标题字体一个字都不会挪；
-    正文里有学号、电话、日期这些 ASCII，标题字体的 ASCII 是比例宽度，换过去会重新折行
-    —— 理由写在 pdf_kit.TITLE_FONT_NAME 那段，别「顺手统一一下字体」。
+    标题行是纯中文（全角 1em，各家字体一样宽），所以换标题字体一个字都不会挪；
+    正文里有学号、电话、日期这些 ASCII，思源宋体的 ASCII 比朱雀仿宋宽三成，混用会
+    重新折行 —— 理由写在 pdf_kit.TITLE_FONT_NAME 那段，别「顺手统一一下字体」。
     """
     student, leave = _sample()
     page = _doc(student, leave)[0]
