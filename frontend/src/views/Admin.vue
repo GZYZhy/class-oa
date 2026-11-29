@@ -311,15 +311,11 @@
                 <template v-else>
                   <el-tag type="info" size="small">动作未知</el-tag>
                 </template>
-                <!-- 文件已从「文件公开」里删掉：公告表查不到那一行，令牌里的
-                     「谁、何时、取了哪一号文件」还说得清，但标题没处取，也不能
-                     再拿「文件#5」搪塞 —— 那个编号此刻已经指不回任何东西了 -->
+                <!-- 文件已从「文件公开」里删掉：公告表查不到那一行、日志也一并清了。
+                     令牌里的「谁、何时」还说得清，标题没处取，编号此刻也指不回任何
+                     东西 —— 一句话说完，别铺开解释 -->
                 <template v-if="watermarkResult.file_deleted">
-                  取过一份已删除的公开文件
-                  <div class="extract-hint">
-                    这份文件（编号 {{ watermarkResult.file_id }}）已从「文件公开」里删除，
-                    它的查看/下载记录也一并清理了，所以不能确定是查看还是下载
-                  </div>
+                  该文件已被删除
                 </template>
                 <template v-else>
                   「{{ watermarkResult.file_title || '文件#' + watermarkResult.file_id }}」
@@ -389,7 +385,7 @@
                 </template>
               </div>
               <div class="extract-hint">
-                <el-button size="small" type="primary" plain :loading="loadingCodePdf" @click="handleCodeLookupPdf">
+                <el-button size="small" type="primary" plain @click="handleCodeLookupPdf">
                   查看应有{{ checkLookupResult.data.kind === 'tally' ? '报告' : '票面' }}
                 </el-button>
               </div>
@@ -1437,6 +1433,14 @@
         <div class="tip">记录自功能上线起保存，更早的查不到。</div>
       </div>
     </el-dialog>
+
+    <!-- 应有票面/报告：和「文件公开」同一套用法 —— 内嵌查看器渲染，
+         不给下载按钮，查看器上盖着「谁在看」的可见水印 -->
+    <PdfViewer
+      v-model="codePdfVisible"
+      :file-url="codePdfUrl"
+      :title="codePdfTitle"
+    />
   </div>
 </template>
 
@@ -1473,7 +1477,6 @@ import {
   getFileAccessLogs,
   extractWatermark,
   getCodeLookup,
-  getCodeLookupPdf,
   getDataHealth,
   cleanupOrphanFiles,
   getAboutConfig,
@@ -1497,6 +1500,7 @@ import { useIsMobile } from '@/composables/useIsMobile'
 import ScheduleBatchPanel from '@/components/ScheduleBatchPanel.vue'
 import WeatherRuleForm from '@/components/WeatherRuleForm.vue'
 import MapPicker from '@/components/MapPicker.vue'
+import PdfViewer from '@/components/PdfViewer.vue'
 import AccountEventTag from '@/components/AccountEventTag.vue'
 import { hasAmap } from '@/utils/amap'
 
@@ -2052,7 +2056,10 @@ const NO_LOG_SOURCES = [
 // 选票校验：输章里那串码查记录，和水印溯源互不相干，各存各的结果
 const checkCode = ref('')
 const lookingUpCode = ref(false)
-const loadingCodePdf = ref(false)
+// 「应有票面/报告」交给内嵌查看器打开（和文件公开同一个组件、同一套水印）
+const codePdfVisible = ref(false)
+const codePdfUrl = ref('')
+const codePdfTitle = ref('')
 const checkLookupResult = ref(null)
 const watermarkFileInput = ref(null)
 const extractingWatermark = ref(false)
@@ -2146,20 +2153,19 @@ async function handleCodeLookup() {
   }
 }
 
-/** 把码对应的「应有票面/报告」拉下来打开：选票是按库记录重排的副本，报告是存档原件 */
-async function handleCodeLookupPdf() {
-  loadingCodePdf.value = true
-  try {
-    const res = await getCodeLookupPdf(checkCode.value.trim())
-    const url = URL.createObjectURL(new Blob([res], { type: 'application/pdf' }))
-    window.open(url, '_blank')
-    // 新窗口已经拿到内容，URL 留一会儿再回收：立刻 revoke 有的浏览器会白屏
-    setTimeout(() => URL.revokeObjectURL(url), 60000)
-  } catch (e) {
-    ElMessage.error('调不出应有的票面：' + (e.response?.data?.detail || e.message))
-  } finally {
-    loadingCodePdf.value = false
-  }
+/** 把码对应的「应有票面/报告」交给内嵌查看器：选票是按库记录重排的副本，报告是存档原件
+ *
+ *  和「文件公开」一处用法：PDF.js 渲染在 canvas 上，能叠可见水印、不放下载按钮、
+ *  禁右键另存。以前 window.open 走浏览器原生查看器，右上角就是下载和打印，
+ *  水印也没地方盖
+ */
+function handleCodeLookupPdf() {
+  const code = checkCode.value.trim()
+  if (!code) return
+  const isTally = checkLookupResult.value?.data?.kind === 'tally'
+  codePdfUrl.value = `/api/admin/code-lookup/pdf?code=${encodeURIComponent(code)}`
+  codePdfTitle.value = isTally ? '应有的计票报告' : '应有的票面'
+  codePdfVisible.value = true
 }
 
 /** 导出文件溯源用到的两个中文名。溯源接口返回的是内部代号，

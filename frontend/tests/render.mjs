@@ -2726,8 +2726,8 @@ console.log('\n▶ 系统管理：选票校验按校验码查记录')
   check(src.includes('选票校验：'), '文件访问日志 tab 里有「选票校验」入口')
   check(!src.includes('watermarkResult.check'),
     '校验码不再挂在水印结果里（水印说「谁取的」，校验码说「该长什么样」）')
-  check(api.includes("url: '/admin/code-lookup'") && api.includes("url: '/admin/code-lookup/pdf'"),
-    '码查询与取「应有票面」各有一个接口')
+  check(api.includes("url: '/admin/code-lookup'"),
+    '按码查记录有一个接口')
 
   const lookupAt = src.indexOf('async function handleCodeLookup()')
   check(lookupAt > 0, '有按码查记录的方法')
@@ -2735,11 +2735,16 @@ console.log('\n▶ 系统管理：选票校验按校验码查记录')
   check(lookupBody.includes('e.response?.data?.detail'),
     '码抄错、选举已删这类话照抄后端，不在前端另编')
 
-  const pdfAt = src.indexOf('async function handleCodeLookupPdf()')
+  const pdfAt = src.indexOf('function handleCodeLookupPdf()')
   check(pdfAt > 0, '有取「应有票面」的方法')
   const pdfBody = src.slice(pdfAt, pdfAt + 1200)
-  check(pdfBody.includes('URL.createObjectURL') && pdfBody.includes('revokeObjectURL'),
-    'PDF 用 blob 打开，用完回收')
+  check(pdfBody.includes('codePdfVisible.value = true') &&
+    pdfBody.includes('/api/admin/code-lookup/pdf?code='),
+    '票面/报告交给内嵌查看器打开，地址由页面拼好')
+  check(!src.includes("window.open(url, '_blank')"),
+    '不另开新标签页 —— 那边只有浏览器自带的下载和打印')
+  check(src.includes('<PdfViewer') && src.includes(':file-url="codePdfUrl"'),
+    '票面走内嵌查看器，和「文件公开」同一个组件、同一层可见水印')
 
   // 「不记名」这一支必须在显示姓名的分支之前判断，否则匿名票也能露出投票人
   const anonAt = src.indexOf('checkLookupResult.data.anonymous')
@@ -2801,13 +2806,15 @@ console.log('\n▶ 文件公开：删掉的文件，水印溯源要说得出「�
 
   const generic = admin.indexOf('动作未知')
   check(generic > 0, '通用那一支还在（「动作未知」那个兜底）')
-  // 通用分支那一段（到这一支收尾为止，够长就行）
-  const branch = admin.slice(generic, generic + 1200)
   check(admin.includes('watermarkResult.file_deleted'), '通用那一支里分了「文件已删除」')
-  check(branch.includes('已从「文件公开」里删除'),
-    '明说这份文件是从「文件公开」删掉的，不是「查无此人」')
-  check(branch.includes('一并清理'),
-    '顺带说明记录也一并清了 —— 否则会被当成「日志丢了」')
+  // 这一支就一句话：文件没了、记录也没了，编号此刻指不回任何东西，
+  // 逐条解释「所以不能确定是查看还是下载」只是废话
+  const deletedAt = admin.indexOf('watermarkResult.file_deleted')
+  const deletedBranch = admin.slice(deletedAt, deletedAt + 300)
+  check(deletedBranch.includes('该文件已被删除'),
+    '只说「该文件已被删除」')
+  check(!deletedBranch.includes('不能确定是查看还是下载'),
+    '不再铺开解释查不到动作')
 
   // 顺序要紧：这一支得排在「动作未知」**之后**，也就是落在通用分支内部。
   // 提到前面（比如做成 leave / evpass 那几支的兄弟节点）不会报错，
@@ -2815,9 +2822,9 @@ console.log('\n▶ 文件公开：删掉的文件，水印溯源要说得出「�
   check(admin.indexOf('watermarkResult.file_deleted') > generic,
     '「已删除」这一支落在通用分支里，没拦在正常文件前面')
 
-  // 通用分支里那句「核不到」的解释也要跟上新的保留期口径
-  check(branch.includes('只保留最近一个月'),
-    '把「记录只留一个月」写出来，管理员才知道为什么更早的核不到')
+  // 通用分支里那句「核不到」的解释也只留一句，不再逐条交代可能性
+  check(admin.includes('日志查找失败，可能已被清理'),
+    '通用分支只说「日志查找失败，可能已被清理」')
 
   // 删确认框：删完之后「文件访问日志」里再也查不到这份文件，管理员溯源时只会看到
   // 「已删除」—— 先说清楚，免得事后翻旧账

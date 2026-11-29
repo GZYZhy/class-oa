@@ -290,16 +290,6 @@ export function getCodeLookup(code) {
   return request({ url: '/admin/code-lookup', method: 'get', params: { code } })
 }
 
-/** 按校验码取「应有票面/报告」：选票按库记录重排，报告给存档原件 */
-export function getCodeLookupPdf(code) {
-  return request({
-    url: '/admin/code-lookup/pdf',
-    method: 'get',
-    params: { code },
-    responseType: 'blob'
-  })
-}
-
 // ==================== 数据体检 ====================
 
 /**

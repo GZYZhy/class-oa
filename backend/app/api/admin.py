@@ -1594,7 +1594,7 @@ async def extract_watermark_from_pdf(
             else f"{what}的下载记录从 3.0.12 起才写入文件访问日志，这份早于该版本，核不到动作和 IP"
         )
     elif file_deleted:
-        message = "该文件已从「文件公开」中删除，它的访问记录也已一并清理"
+        message = "该文件已被删除"
     else:
         message = "水印提取成功"
 
