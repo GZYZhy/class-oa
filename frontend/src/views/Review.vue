@@ -513,7 +513,19 @@
           </el-table-column>
           <el-table-column label="操作" :width="opWidth(280, 220)" class-name="op-cell" fixed="right" align="center">
             <template #default="{ row }">
-              <!-- 附件、成品、受理、审批全归管理员；班委在这张表上什么都不能做，
+              <!-- 正文与「其他要求」决定要开什么内容，只有开证明的管理员需要看；
+                   班委只看标题和收文单位（还是打码的），点开详情接口也不会给他 -->
+              <el-button
+                v-if="userStore.isAdmin"
+                size="small"
+                link
+                type="primary"
+                @click="openCertDetail(row)"
+              >
+                详情
+              </el-button>
+              <!-- 依据/范本的查看、下载都收进「详情」弹窗了，行上只留能直接改状态的按钮。
+                   附件、成品、受理、审批全归管理员；班委在这张表上什么都不能做，
                    连「看」都不给，只留一句说明，免得他以为按钮只是没显示出来 -->
               <span
                 v-if="!userStore.isAdmin"
@@ -521,32 +533,6 @@
               >
                 仅管理员可操作
               </span>
-              <!-- 依据/范本最多 5 个，学生交几个都行（选填）；只有一个直接开，多个列出来挑 -->
-              <template v-else-if="row.attachments?.length === 1">
-                <el-button size="small" link type="primary" @click="viewCertAttachment(row, 0)">
-                  查看依据
-                </el-button>
-              </template>
-              <el-dropdown v-else-if="row.attachments?.length > 1" trigger="click">
-                <el-button size="small" link type="primary">
-                  查看依据（{{ row.attachments.length }}）
-                </el-button>
-                <template #dropdown>
-                  <el-dropdown-menu>
-                    <el-dropdown-item
-                      v-for="(item, i) in row.attachments"
-                      :key="i"
-                      @click="viewCertAttachment(row, i)"
-                    >
-                      {{ item.name }}
-                    </el-dropdown-item>
-                    <!-- 多附件时逐个另存太费事，一次打成一个 zip 带走 -->
-                    <el-dropdown-item divided @click="downloadCertAttachmentsZip(row)">
-                      打包下载全部（{{ row.attachments.length }} 个）
-                    </el-dropdown-item>
-                  </el-dropdown-menu>
-                </template>
-              </el-dropdown>
               <!-- 学生可以不带依据提交，缺的由管理员补；已撤销的单子不给补 -->
               <el-button
                 v-if="userStore.isAdmin && row.status !== 'revoked' && (row.attachments?.length || 0) < CERT_MAX_FILES"
@@ -845,6 +831,14 @@
                   驳回
                 </el-button>
               </template>
+              <!-- 详情和审批都归管理员，班委这行只剩自己申请的「下载」，
+                   用一句灰字说明兜住，口径跟证明开具那张表一致 -->
+              <span
+                v-if="!userStore.isAdmin"
+                style="color: var(--el-text-color-disabled); font-size: 12px;"
+              >
+                仅管理员可操作
+              </span>
             </template>
           </el-table-column>
         </el-table>
@@ -1056,6 +1050,105 @@
       </template>
     </el-dialog>
 
+    <!-- 证明申请详情：学生在办件中心填的标题、收文单位、正文、其他要求全在这里，
+         依据/范本的查看与下载也收进来了。班委看不到这个按钮，列表接口也不给他正文 -->
+    <el-dialog append-to-body v-model="certDetailVisible" title="证明申请详情" width="640px">
+      <div v-if="certDetail" class="detail-content">
+        <div class="detail-header">
+          <h4>{{ certDetail.student_name }}（{{ certDetail.student_no }}）</h4>
+          <div class="detail-meta">
+            <span>申请于 {{ formatDateTime(certDetail.created_at) }}</span>
+          </div>
+        </div>
+
+        <div class="detail-field">
+          <div class="detail-field-head">
+            <span class="detail-label">证明标题</span>
+            <el-button size="small" link type="primary" @click="copyText(certDetail.title)">
+              复制
+            </el-button>
+          </div>
+          <div class="detail-value">{{ certDetail.title }}</div>
+        </div>
+
+        <div class="detail-field">
+          <div class="detail-field-head">
+            <span class="detail-label">收文单位</span>
+            <el-button size="small" link type="primary" @click="copyText(certDetail.recipient)">
+              复制
+            </el-button>
+          </div>
+          <div class="detail-value">{{ certDetail.recipient }}</div>
+        </div>
+
+        <div class="detail-field">
+          <div class="detail-field-head">
+            <span class="detail-label">证明正文</span>
+            <el-button size="small" link type="primary" @click="copyText(certDetail.content)">
+              复制
+            </el-button>
+          </div>
+          <div class="detail-value">{{ certDetail.content }}</div>
+        </div>
+
+        <div class="detail-field">
+          <div class="detail-field-head">
+            <span class="detail-label">其他要求</span>
+            <el-button
+              v-if="certDetail.extra_request"
+              size="small"
+              link
+              type="primary"
+              @click="copyText(certDetail.extra_request)"
+            >
+              复制
+            </el-button>
+          </div>
+          <div class="detail-value">{{ certDetail.extra_request || '未填写' }}</div>
+        </div>
+
+        <div class="attachment-block">
+          <div class="attachment-title">
+            <span>依据/范本{{ certDetail.attachments?.length ? `（${certDetail.attachments.length}）` : '' }}</span>
+            <!-- 多附件时逐个另存太费事，一次打成一个 zip 带走 -->
+            <el-button
+              v-if="certDetail.attachments?.length > 1"
+              size="small"
+              link
+              type="primary"
+              :loading="isDownloading(`cert-zip-${certDetail.id}`)"
+              @click="downloadCertAttachmentsZip(certDetail)"
+            >
+              打包下载
+            </el-button>
+          </div>
+          <div v-if="!certDetail.attachments?.length" class="attachment-empty">未上传依据/范本</div>
+          <div
+            v-for="(item, i) in certDetail.attachments || []"
+            :key="i"
+            class="attachment-item"
+          >
+            <el-icon><Paperclip /></el-icon>
+            <span class="attachment-name" @click="viewCertAttachment(certDetail, i)">
+              {{ item.name }}
+            </span>
+            <span class="attachment-size">{{ formatFileSize(item.size) }}</span>
+            <el-button
+              size="small"
+              link
+              type="primary"
+              @click="downloadCertAttachmentFile(certDetail, i)"
+            >
+              下载
+            </el-button>
+          </div>
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="certDetailVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 批准 / 补签字弹框：同一套表单，两个入口
          「通过」走 approve（顺带填意见、选签字），「补签字」走 advisor-sign（只补这两样） -->
     <el-dialog append-to-body v-model="leaveDialogVisible" :title="leaveDialogTitle" width="560px">
@@ -1254,6 +1347,7 @@ import {
 } from '@/api/evPass'
 import { FIELD_LABELS, PHOTO_FIELD, STATUS_LABELS, STATUS_TYPES } from '@/utils/changeFields'
 import { formatDate, formatDateTime, formatFileSize } from '@/utils/format'
+import { copyText } from '@/utils/clipboard'
 import Watermark from '@/components/Watermark.vue'
 import FileViewer from '@/components/FileViewer.vue'
 import ReviewSearch from '@/components/ReviewSearch.vue'
@@ -1278,6 +1372,7 @@ import {
   rejectCertificate,
   uploadCertificateResult,
   uploadCertificateAttachment,
+  downloadCertificateAttachment,
   downloadCertificateAttachmentsZip,
   downloadCertificateResult
 } from '@/api/certificate'
@@ -1966,6 +2061,15 @@ async function fetchCertificateList() {
   }
 }
 
+// 证明详情：列表对管理员本来就带着正文和其他要求，直接拿当前行渲染，不再多打一次接口
+const certDetailVisible = ref(false)
+const certDetail = ref(null)
+
+function openCertDetail(row) {
+  certDetail.value = row
+  certDetailVisible.value = true
+}
+
 const {
   accept: handleAcceptCertificate,
   unaccept: handleUnacceptCertificate,
@@ -2010,6 +2114,23 @@ async function downloadCertAttachmentsZip(row) {
     })
   } catch (e) {
     ElMessage.error(await blobErrorDetail(e, '打包下载失败'))
+  }
+}
+
+// 详情弹窗里下载单个附件：文件名口径和预览时另存的一致
+async function downloadCertAttachmentFile(row, index) {
+  const item = row.attachments?.[index]
+  if (!item) return
+  try {
+    await runDownload(`cert-att-${row.id}-${index}`, async () => {
+      const blob = await downloadCertificateAttachment(row.id, index, true)
+      const ext = (item.name || '').match(/\.[^.]+$/)?.[0] || ''
+      const dateStr = formatDate(row.created_at).replace(/-/g, '')
+      const certPart = row.attachments.length > 1 ? `_${index + 1}` : ''
+      saveBlob(blob, `${row.student_name}_证明依据${certPart}_${dateStr}${ext}`)
+    })
+  } catch (e) {
+    ElMessage.error(await blobErrorDetail(e, '下载失败'))
   }
 }
 
@@ -2748,6 +2869,38 @@ onMounted(handleTabChange)
   word-break: break-word;
 }
 
+/* 证明详情里「证明正文 / 其他要求」的小标题 */
+.detail-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--el-text-color-regular);
+  margin-bottom: 6px;
+}
+
+/* 证明详情逐条展示，每条右上角一个复制 */
+.detail-field {
+  margin-bottom: 16px;
+}
+
+.detail-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.detail-value {
+  line-height: 1.8;
+  color: var(--el-text-color-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.attachment-empty {
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+}
+
 .attachment-block {
   margin-top: 16px;
   padding-top: 12px;
@@ -2755,6 +2908,9 @@ onMounted(handleTabChange)
 }
 
 .attachment-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   font-size: 13px;
   font-weight: 600;
   color: var(--el-text-color-regular);

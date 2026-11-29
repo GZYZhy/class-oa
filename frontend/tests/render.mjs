@@ -2517,11 +2517,13 @@ console.log('\n▶ 请假与电动车：承诺语照抄表上原话，各加一�
   // 打码（留首尾）在接口里做，前端直接显示后端给的值，不再按角色二次判断
   check(R.includes('仅管理员可操作') &&
     R.includes('{{ row.title }}') && R.includes('{{ row.recipient }}') &&
-    !R.includes("'＊＊＊＊'") && !R.includes('未上传依据'),
+    !R.includes("'＊＊＊＊'"),
     '审核页：班委看到的是接口打码后的列表，没有任何操作')
-  // 多附件时一次打包下载，不用一个个另存
-  check(R.includes('downloadCertAttachmentsZip') && R.includes('打包下载全部'),
-    '审核页：多附件可以打包成一个 zip 下载')
+  // 依据/范本的查看与下载都收进了「详情」弹窗（仅管理员可见），
+  // 行上不再单独开下拉；多附件仍能在弹窗里一次打成 zip
+  check(R.includes('downloadCertAttachmentsZip') && R.includes('打包下载') &&
+    R.includes('viewCertAttachment(certDetail') && R.includes('downloadCertAttachmentFile'),
+    '审核页：多附件可以在详情弹窗里打包成一个 zip 下载')
   // 成品不限于 PDF：盖章拍照、整包扫描件都算
   check(R.includes('accept=".pdf,.jpg,.jpeg,.png,.gif,.bmp,.webp,.zip,.rar,.7z"'),
     '审核页：成品可以是图片或压缩包')
