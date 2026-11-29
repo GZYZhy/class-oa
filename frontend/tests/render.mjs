@@ -2524,6 +2524,11 @@ console.log('\n▶ 请假与电动车：承诺语照抄表上原话，各加一�
   check(R.includes('downloadCertAttachmentsZip') && R.includes('打包下载') &&
     R.includes('viewCertAttachment(certDetail') && R.includes('downloadCertAttachmentFile'),
     '审核页：多附件可以在详情弹窗里打包成一个 zip 下载')
+  // 这两个弹窗里是私事和整班名单，截出去得有主：弹窗内容第一层就压水印
+  check(/<el-dialog[^>]*v-model="exportDetailVisible"[\s\S]{0,600}<Watermark :text="watermarkText"/.test(R),
+    '审核页：导出详情弹窗带水印')
+  check(/<el-dialog[^>]*v-model="certDetailVisible"[\s\S]{0,600}<Watermark :text="watermarkText"/.test(R),
+    '审核页：证明详情弹窗带水印')
   // 成品不限于 PDF：盖章拍照、整包扫描件都算
   check(R.includes('accept=".pdf,.jpg,.jpeg,.png,.gif,.bmp,.webp,.zip,.rar,.7z"'),
     '审核页：成品可以是图片或压缩包')
