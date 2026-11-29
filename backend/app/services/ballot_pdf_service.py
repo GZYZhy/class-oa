@@ -25,8 +25,9 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.lib.units import mm
+from reportlab.pdfgen import canvas
 from reportlab.platypus import (
-    Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle,
+    Image, KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle,
 )
 
 from ..models import Poll, PollBallotCandidate, PollBallotConfig, PollBallotSubmission
@@ -111,7 +112,59 @@ def _styles():
         "voter": ParagraphStyle(
             "voter", fontName=font, fontSize=10.5, leading=16, alignment=TA_RIGHT,
         ),
+        # 封面：机构名 21pt、票名 26pt，和纸质封面一样只放这两行大字
+        "cover_org": ParagraphStyle(
+            "cover_org", fontName=font, fontSize=21, leading=32,
+            alignment=TA_CENTER, spaceAfter=10,
+        ),
+        "cover_title": ParagraphStyle(
+            "cover_title", fontName=title_font, fontSize=26, leading=38,
+            alignment=TA_CENTER,
+        ),
     }
+
+
+PAGE_NO_SIZE = 8
+PAGE_NO_COLOR = colors.HexColor("#666666")
+
+
+def _numbered_canvas(footer: str, *, page_w: float, right_x: float, y: float, skip: int):
+    """页脚带「第x页，共y页」的 canvas
+
+    总页数得等所有页排完才知道，所以先把每页的绘制状态攒下来，最后统一回填：
+    边排边写只能写出「第x页」，写不出「共y页」。
+
+    前 `skip` 页是封面 —— 封面不写页脚、也不占页数，正文才从「第1页」算起。
+    """
+
+    class _PageNumberedCanvas(canvas.Canvas):
+        def __init__(self, *args, **kwargs):
+            self._pages: list[dict] = []
+            super().__init__(*args, **kwargs)
+
+        def showPage(self):
+            self._pages.append(dict(self.__dict__))
+            self._startPage()
+
+        def save(self):
+            total = len(self._pages) - skip
+            for no, state in enumerate(self._pages, start=1):
+                self.__dict__.update(state)
+                if no > skip:
+                    self._draw_footing(no - skip, total)
+                super().showPage()
+            super().save()
+
+        def _draw_footing(self, page_no: int, total: int) -> None:
+            self.saveState()
+            self.setFont(_ballot_font(), PAGE_NO_SIZE)
+            self.setFillColor(PAGE_NO_COLOR)
+            self.drawCentredString(page_w / 2, y, footer)
+            # 页码靠右对齐到正文右缘，和居中的那行各占一边，互不压字
+            self.drawRightString(right_x, y, f"第{page_no}页，共{total}页")
+            self.restoreState()
+
+    return _PageNumberedCanvas
 
 
 def _mark_map(submission: PollBallotSubmission | None) -> tuple[dict[int, str], list[tuple[int, str, str]]]:
@@ -224,11 +277,18 @@ def generate_ballot_pdf(
         author="class-oa",
     )
     usable = page_w - 2 * margin
-    story = []
-
     org = (config.org_name or "").strip()
     title = (config.ballot_title or poll.title or "选票").strip()
     subtitle = (config.subtitle or "").strip()
+
+    # 每张票配一张封面：印机构名和票名两行大字，和纸质票的封面一个样子。
+    # 封面单独一页、不占页数（页码从正文算起），所以放在正文 story 前面
+    cover: list = [Spacer(1, 150)]
+    if org:
+        cover.append(Paragraph(org, styles["cover_org"]))
+    cover += [Paragraph(title, styles["cover_title"]), PageBreak()]
+
+    story = []
     if org:
         story.append(Paragraph(org, styles["org"]))
     story.append(Paragraph(title, styles["title"]))
@@ -276,14 +336,13 @@ def generate_ballot_pdf(
         f"第{index}张/共{total}张"
     )
 
-    def _draw_footer(canvas, doc_obj):
-        canvas.saveState()
-        canvas.setFont(_ballot_font(), 8)
-        canvas.setFillColor(colors.HexColor("#666666"))
-        canvas.drawCentredString(page_w / 2, 7 * mm, footer)
-        canvas.restoreState()
-
-    doc.build(story, onFirstPage=_draw_footer, onLaterPages=_draw_footer)
+    doc.build(
+        cover + story,
+        # 封面是第一页：页脚和页码都从那之后算（skip=1）
+        canvasmaker=_numbered_canvas(
+            footer, page_w=page_w, right_x=page_w - margin, y=7 * mm, skip=1,
+        ),
+    )
     pdf = buf.getvalue()
     if watermark_token:
         pdf = add_invisible_watermark(pdf, watermark_token)
@@ -378,6 +437,100 @@ def _report_styles() -> dict:
     }
 
 
+_CONT_STYLE: ParagraphStyle | None = None
+# 「续表」那一行的高度：上下 padding 各 4 + 10pt 字 14 的行高，再放 2 点余量
+_CONT_ROW_H = 24.0
+
+
+def _cont_label() -> Paragraph:
+    """表格续页顶上的「续表」：10pt 仿宋靠右
+
+    reportlab 的 repeatRows 只把表头抄到下一页，偏不说这是续表 —— 翻过去
+    第一眼是表头，冷不丁当成又开了一张新表。纸面上要点明「续表」。
+    """
+    global _CONT_STYLE
+    if _CONT_STYLE is None:
+        _CONT_STYLE = ParagraphStyle(
+            "r-cont", fontName=_ballot_font(), fontSize=10, leading=14,
+            alignment=TA_RIGHT,
+        )
+    return Paragraph("续表", _CONT_STYLE)
+
+
+def _vote_table_style(has_cont_row: bool) -> TableStyle:
+    """得票表的线框：带「续表」行时，那一行不画框、不涂底色，只当个标签"""
+    cmds = [
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]
+    if has_cont_row:
+        cmds += [
+            ("SPAN", (0, 0), (-1, 0)),
+            ("GRID", (0, 1), (-1, -1), 0.8, colors.black),
+            ("BACKGROUND", (0, 1), (-1, 1), colors.Color(0.94, 0.94, 0.94)),
+        ]
+    else:
+        cmds += [
+            ("GRID", (0, 0), (-1, -1), 0.8, colors.black),
+            ("BACKGROUND", (0, 0), (-1, 0), colors.Color(0.94, 0.94, 0.94)),
+        ]
+    return TableStyle(cmds)
+
+
+def _is_cont_row(row) -> bool:
+    """这一行是不是「续表」标签行：整行只有第一格有字，其余全空"""
+    return not any(row[1:])
+
+
+def _with_cont_row(part: Table) -> Table:
+    """把续段顶上补一行跨列的「续表」，让这行长在表格里
+
+    做成表格的第一行才能跟着表格一起分页：单排成一个独立 flowable 的话，
+    上一页末尾若还剩十几点空间，它就孤零零留在页脚上方，跟表头分了家。
+    续段的 `_cellvalues` 里本来就有表头（reportlab 把表头行一路抄下去），
+    所以只往前面插这一行，`repeatRows` 随之变成 2。
+    """
+    ncols = len(part._colWidths)
+    head = [_cont_label()] + [""] * (ncols - 1)
+    table = _VoteTable(
+        [head] + [list(row) for row in part._cellvalues],
+        colWidths=list(part._colWidths),
+        hAlign=part.hAlign,
+        repeatRows=2,  # 再换页时「续表」和表头一起抄到下一页
+    )
+    table._is_continuation = True
+    table.setStyle(_vote_table_style(True))
+    return table
+
+
+class _VoteTable(Table):
+    """得票情况表：换页时续页顶上带一行「续表」
+
+    续段是 reportlab 用 `self.__class__(...)` 现造的，构造参数里没有我们的标记，
+    所以 `_is_continuation` 只能由 split 自己往造出来的续段上打。
+    """
+
+    _is_continuation = False
+
+    def split(self, availWidth, availHeight):
+        # 首段是原表开头，不需要续表，整页给满；续段要加一行续表，得先把那行的
+        # 高度让出来 —— 让不出来就顶出页面，续段被再拆一次、再补一行，一页缩一行。
+        # 已经补过续表的表（数据第一行就是续表），那行的高度已算在表内，不再让
+        has_cont = _is_cont_row(self._cellvalues[0])
+        extra = _CONT_ROW_H if self._is_continuation and not has_cont else 0.0
+        parts = super().split(availWidth, availHeight - extra)
+        if len(parts) <= 1:
+            return parts
+        out = [parts[0]]
+        for part in parts[1:]:
+            part._is_continuation = True
+            # 补过续表的表，续段里那一行跟着数据一起被抄过来了，不能再补一条 ——
+            # 补了就成「续表 / 续表」，repeatRows=2 重复的全是续表，表头被挤掉
+            out.append(part if _is_cont_row(part._cellvalues[0]) else _with_cont_row(part))
+        return out
+
+
 def _vote_table(rows: list[dict], styles: dict, usable: float) -> Table:
     """得票情况表：和页面上的票数表同一份数据、同样的列
 
@@ -399,19 +552,13 @@ def _vote_table(rows: list[dict], styles: dict, usable: float) -> Table:
             Paragraph(str(row.get("abstain", 0)), styles["cell"]),
             Paragraph(f'{row.get("percent", 0)}%', styles["cell"]),
         ])
-    table = Table(
+    table = _VoteTable(
         data,
         colWidths=[usable * 0.4] + [usable * 0.15] * 4,
         hAlign="CENTER",
         repeatRows=1,  # 候选人多到要换页时，表头跟着翻到下一页
     )
-    table.setStyle(TableStyle([
-        ("GRID", (0, 0), (-1, -1), 0.8, colors.black),
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("BACKGROUND", (0, 0), (-1, 0), colors.Color(0.94, 0.94, 0.94)),
-        ("TOPPADDING", (0, 0), (-1, -1), 4),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-    ]))
+    table.setStyle(_vote_table_style(False))
     return table
 
 
@@ -506,6 +653,9 @@ def _signature_blocks(
         rows,
         colWidths=[label_w, name_w, sign_w],
         hAlign="RIGHT",
+        # 两行不许拆到两页：候选人一多，表格正好占满一页时 reportlab 会把
+        # 「监票人」留在上页、「计票人」翻到次页 —— 落款分家的凭证没人敢签
+        splitByRow=0,
     )
     table.setStyle(TableStyle([
         ("ALIGN", (0, 0), (0, -1), "RIGHT"),   # 标签贴着姓名
@@ -520,20 +670,47 @@ def _signature_blocks(
     return table
 
 
-def _title_paragraph(text: str, styles: dict, usable: float) -> Paragraph:
-    """报告标题：长标题自动缩字号，别让最后只剩一个字掉到第二行
+def _last_line_chars(text: str, font: str, size: float, usable: float) -> int:
+    """按字折行，算出最后一行的字数
 
-    22pt 放不下就依次试 20/18/16，实在还放不下才允许折行 —— 折行本身没问题，
-    难看的是一行末尾只剩一个「告」。
+    中文标题逐字断行，reportlab 也是这么折的；标题里偶尔夹的 ASCII 也按单字宽算，
+    这里只要判断「末行是不是只剩一个字」，不必精确到分。
     """
+    count, width = 0, 0.0
+    for ch in text:
+        w = pdfmetrics.stringWidth(ch, font, size)
+        if count and width + w > usable:
+            count, width = 1, w
+        else:
+            count += 1
+            width += w
+    return count
+
+
+def _fit_title_style(base: ParagraphStyle, size: float) -> ParagraphStyle:
+    return ParagraphStyle("r-title-fit", parent=base, fontSize=size, leading=size * 1.5)
+
+
+def _title_paragraph(text: str, styles: dict, usable: float) -> Paragraph:
+    """报告标题：先缩字号求一行，实在装不下才折行，折行时别让末行只剩一个字
+
+    22pt 放不下就依次试 20/18/16 —— 20 字左右的标题压到 18pt 能占一行，比折成
+    两行体面。16pt 还装不下就只能折行，这时从 22pt 往下退一档，挑末行不止一个
+    字的字号：41 个字用 22pt 折成「20+20+1」，最后一行孤零零一个「某」；退到 21pt
+    就是「21+20」，字号只小 1pt，末行落满。
+    """
+    font = styles["title"].fontName
     for size in (22, 20, 18, 16):
-        if pdfmetrics.stringWidth(text, styles["title"].fontName, size) <= usable:
-            if size != styles["title"].fontSize:
-                style = ParagraphStyle(
-                    "r-title-fit", parent=styles["title"], fontSize=size, leading=size * 1.5,
-                )
-                return Paragraph(text, style)
-            return Paragraph(text, styles["title"])
+        if pdfmetrics.stringWidth(text, font, size) <= usable:
+            if size == styles["title"].fontSize:
+                return Paragraph(text, styles["title"])
+            return Paragraph(text, _fit_title_style(styles["title"], size))
+    for size in range(22, 13, -1):
+        if _last_line_chars(text, font, size, usable) >= 2:
+            if size == styles["title"].fontSize:
+                return Paragraph(text, styles["title"])
+            return Paragraph(text, _fit_title_style(styles["title"], size))
+    # 退到 14pt 仍然要孤字：那是标题长得离谱，按原字号折行，别再缩了
     return Paragraph(text, styles["title"])
 
 
@@ -622,20 +799,28 @@ def generate_tally_report_pdf(
             f"经清点核对：有效票{valid}张，无效票{invalid}张。",
             styles["body"],
         ),
-        # 先交代这次是等额还是差额，再看票数 —— 读者判断「得票够不够」的前提
-        *([Paragraph(election_note, styles["body"])] if election_note else []),
-        Paragraph("得票情况如下：", styles["body"]),
+        # 先交代这次是等额还是差额，再看票数 —— 读者判断「得票够不够」的前提。
+        # 「得票情况如下：」接在这句后面同一段，不换段：它本来就是那句话的落点，
+        # 另起一段读起来像换了个话题
+        Paragraph(
+            f"{election_note}得票情况如下：" if election_note else "得票情况如下：",
+            styles["body"],
+        ),
         Spacer(1, 8),
         _vote_table(list(result.get("candidates") or []), styles, usable),
         Spacer(1, 14),
-        Paragraph("以上计票结果已经监票人、计票人共同核对无误。", styles["body"]),
-        Paragraph("特此报告。", styles["body"]),
-        Spacer(1, 24),
-        _signature_blocks(supervisor_name, supervisor_sign, counter_name, counter_sign, styles),
-        Paragraph(
-            f"{exported_at.year}年{exported_at.month}月{exported_at.day}日",
-            styles["date"],
-        ),
+        # 收尾这几行是一整块：结语、落款、日期被表格挤散到两页，纸上就成了
+        # 「特此报告」在上一页、签字在下一页。整块挪到下一页比拆开体面
+        KeepTogether([
+            Paragraph("以上计票结果已经监票人、计票人共同核对无误。", styles["body"]),
+            Paragraph("特此报告。", styles["body"]),
+            Spacer(1, 24),
+            _signature_blocks(supervisor_name, supervisor_sign, counter_name, counter_sign, styles),
+            Paragraph(
+                f"{exported_at.year}年{exported_at.month}月{exported_at.day}日",
+                styles["date"],
+            ),
+        ]),
     ]
 
     footer = (
@@ -643,14 +828,13 @@ def generate_tally_report_pdf(
         f"导出时间 {exported_at:%Y-%m-%d %H:%M}"
     )
 
-    def _draw_footer(canvas, doc_obj):
-        canvas.saveState()
-        canvas.setFont(_ballot_font(), 8)
-        canvas.setFillColor(colors.HexColor("#666666"))
-        canvas.drawCentredString(page_w / 2, 9 * mm, footer)
-        canvas.restoreState()
-
-    doc.build(story, onFirstPage=_draw_footer, onLaterPages=_draw_footer)
+    # 计票报告没有封面，页码就从第一页数起（skip=0）
+    doc.build(
+        story,
+        canvasmaker=_numbered_canvas(
+            footer, page_w=page_w, right_x=page_w - margin_x, y=9 * mm, skip=0,
+        ),
+    )
     pdf = buf.getvalue()
     if watermark_token:
         pdf = add_invisible_watermark(pdf, watermark_token)

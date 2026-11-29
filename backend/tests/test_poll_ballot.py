@@ -320,6 +320,103 @@ def test_tally_report_pdf(b, tmp_path):
     assert "监票人" in detail and "计票人" in detail
 
 
+def test_tally_report_paginates():
+    """候选人多到要换页时：续页带「续表」和表头、数据一行不丢、落款不拆行
+
+    跨页只重复表头的话，翻过去看不出这是续表；签字表以前还允许按行拆，
+    「监票人」和「计票人」会分到两页。这里拿 200 名候选人逼出多页，逐页核对。
+    """
+    from datetime import datetime
+    from types import SimpleNamespace
+
+    import pymupdf
+
+    from app.services.ballot_pdf_service import generate_tally_report_pdf
+
+    rows = [
+        {"name": f"候选人{i:03d}", "agree": 30, "disagree": 1, "abstain": 0, "percent": 96}
+        for i in range(200)
+    ]
+    pdf = generate_tally_report_pdf(
+        SimpleNamespace(id=1, title="全体代表选举"),
+        {"total_submissions": 33, "valid_count": 32, "invalid_count": 1, "candidates": rows},
+        attendees_expected=35, attendees_present=33,
+        candidate_total=200, seats=10,
+        supervisor_name="张三", counter_name="李四",
+        exported_at=datetime(2026, 11, 29, 14, 30),
+        watermark_token="pvt.testtoken",
+    )
+    doc = pymupdf.open(stream=pdf, filetype="pdf")
+    assert doc.page_count > 2, "200 名候选人不该只排得一两页"
+
+    seen = 0
+    for i, page in enumerate(doc):
+        text = page.get_text()
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        assert "pvt.testtoken" in text, f"第{i + 1}页没有水印"
+        assert any("导出时间" in line for line in lines), f"第{i + 1}页没有页脚"
+        assert f"第{i + 1}页，共{doc.page_count}页" in text, f"第{i + 1}页页码不对"
+        data = [line for line in lines if line.startswith("候选人") and line != "候选人"]
+        seen += len(data)
+        if not data:
+            continue  # 收尾页：表格已排完，只剩结语和落款
+        # 这一页接着排表格行 → 表头（repeatRows）要跟过来，还要写明这是续表
+        assert "候选人" in lines, f"第{i + 1}页表格跨页丢了表头"
+        assert ("续表" in lines) == (i > 0), f"第{i + 1}页的「续表」标记不对"
+
+    assert seen == 200, f"表格跨页丢行：只排出 {seen} 行"
+    assert any(
+        "监票人" in page.get_text() and "计票人" in page.get_text() for page in doc
+    ), "监票人与计票人落款被拆到了两页"
+
+
+def test_tally_report_title_fit():
+    """标题太长：先缩字号求一行，实在要折行也不能让末行只剩一个字
+
+    22pt 放不下就依次试 20/18/16；16pt 也放不下才折行，并从 22pt 往下退一档
+    挑末行不止一个字的字号 —— 41 个字用 22pt 会折成「20+20+1」，最后一行孤零零
+    一个「某」，退到 21pt 就是「21+20」。
+    """
+    from datetime import datetime
+    from types import SimpleNamespace
+
+    import pymupdf
+
+    from app.services.ballot_pdf_service import generate_tally_report_pdf
+
+    base = "中共某某大学某某学院委员会选举计票报告"
+    rows = [{"name": "甲", "agree": 5, "disagree": 0, "abstain": 0, "percent": 100}]
+
+    def title_metrics(title):
+        pdf = generate_tally_report_pdf(
+            SimpleNamespace(id=1, title="测试"),
+            {"total_submissions": 5, "valid_count": 5, "invalid_count": 0, "candidates": rows},
+            title=title, attendees_expected=5, attendees_present=5,
+            candidate_total=1, seats=1,
+            supervisor_name="张三", counter_name="李四",
+            exported_at=datetime(2026, 11, 29, 14, 30), watermark_token="pvt.tk",
+        )
+        page = pymupdf.open(stream=pdf, filetype="pdf")[0]
+        spans = [
+            s for bl in page.get_text("dict")["blocks"]
+            for line in bl.get("lines", []) for s in line["spans"]
+        ]
+        big = [s for s in spans if s["size"] >= 15]  # 标题 22pt，缩字号后最小 16pt
+        ys = sorted({round(s["bbox"][1], 1) for s in big})
+        last = "".join(s["text"] for s in big if round(s["bbox"][1], 1) == ys[-1])
+        return {round(s["size"], 1) for s in big}, len(ys), len(last)
+
+    # 26 字：22pt 一行放不下，缩到 16pt 正好一行 —— 比折成两行体面
+    sizes, lines, _ = title_metrics((base * 3)[:26])
+    assert lines == 1 and sizes == {16.0}, f"26 字该缩到 16pt 排一行，实际 {sizes} / {lines} 行"
+
+    # 41 字：怎么缩都放不下一行，折行时别让末行只剩一个字
+    sizes, lines, tail = title_metrics((base * 3)[:41])
+    assert lines == 2, f"41 字该折两行，实际 {lines} 行"
+    assert tail >= 2, f"末行只剩 {tail} 个字，成孤字了"
+    assert all(14 <= s <= 22 for s in sizes), f"字号跑出合理区间：{sizes}"
+
+
 def test_tally_report_file_missing(b, tmp_path):
     """报告文件被人删了：下载直接报错，不偷偷重生成（「一次」不能这么绕过去）"""
     report_path = tmp_path / "tally_reports"
@@ -538,11 +635,17 @@ def test_ballot_pdf_zip_named_and_anonymous(b):
         pdf = zf.read(names[0])
         assert pdf.startswith(b"%PDF")
         import pymupdf
-        text = pymupdf.open(stream=pdf, filetype="pdf")[0].get_text()
+        doc = pymupdf.open(stream=pdf, filetype="pdf")
+        # 一张票 = 一页封面 + 一页票面；封面不占页数，所以票面是「第1页，共1页」
+        assert doc.page_count == 2, "选票 PDF 应该是封面加票面两页"
+        cover = doc[0].get_text()
+        assert "测试党支部委员会委员选票" in cover, "封面要印票名"
+        assert "导出自" not in cover, "封面不写页脚"
+        page = doc[1]
+        text = page.get_text()
         assert "测试党支部委员会委员选票" in text
         assert "候选人甲" in text
         assert "○" in text
-        page = pymupdf.open(stream=pdf, filetype="pdf")[0]
         assert page.rect.width > page.rect.height, "选票 PDF 应为横版"
         end = datetime.fromisoformat(poll["end_at"])
         assert f"{end.year}年{end.month}月{end.day}日" in text
@@ -551,6 +654,7 @@ def test_ballot_pdf_zip_named_and_anonymous(b):
         assert f"导出自“{site}”" in text
         assert "导出自投票" not in text, "页脚只写站点大标题，不再写投票名"
         assert "第1张/共1张" in text
+        assert "第1页，共1页" in text, "票面页脚要有页码，封面不计入页数"
         assert "投票人姓名：学生02" in text
         from app.services.pdf_watermark_service import (
             TOKEN_SOURCE_POLL_BALLOT, extract_watermark, parse_watermark_token,
@@ -571,8 +675,10 @@ def test_ballot_pdf_zip_named_and_anonymous(b):
     with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
         assert zf.namelist() == ["选票_0001.pdf"]
         import pymupdf
-        anonymous_text = pymupdf.open(stream=zf.read("选票_0001.pdf"), filetype="pdf")[0].get_text()
+        anonymous_doc = pymupdf.open(stream=zf.read("选票_0001.pdf"), filetype="pdf")
+        anonymous_text = anonymous_doc[1].get_text()  # 第 1 页是封面
         assert "投票人姓名" not in anonymous_text
+        assert "第1页，共1页" in anonymous_text
 
 
 def test_ballot_pdf_rows_split_evenly_and_fill_width():
