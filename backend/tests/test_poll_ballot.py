@@ -681,6 +681,58 @@ def test_ballot_pdf_zip_named_and_anonymous(b):
         assert "第1页，共1页" in anonymous_text
 
 
+def test_ballot_blank_pdf_download(b):
+    """空白票：不带「导出自…第x张/共y张」那行，但页码、水印、访问日志照旧
+
+    空白票是拿去现场印、现场发的，不是某一摞导出成品里的一张 —— 印上
+    「第x张/共y张」反倒让人以为是投过的票。
+    """
+    poll = _create(b)
+    # 一张票都没投也能下：会前印空白票是最常见的用法
+    r = b.client.get(f"/api/polls/{poll['id']}/ballots/blank.pdf")
+    assert r.status_code == 200, r.text
+    assert r.headers["content-type"].startswith("application/pdf")
+
+    import pymupdf
+    doc = pymupdf.open(stream=r.content, filetype="pdf")
+    assert doc.page_count == 2, "空白票也是封面加票面两页"
+    page = doc[1].get_text()
+    assert "测试党支部委员会委员选票" in page
+    assert "候选人甲" in page
+    assert "投票人姓名" not in page, "空白票不印投票人"
+    assert "导出自" not in page, "空白票去掉导出信息那行"
+    assert "导出时间" not in page
+    assert "张/共" not in page, "空白票不带「第x张/共y张」"
+    assert "第1页，共1页" in page, "页码照旧"
+
+    from app.services.pdf_watermark_service import (
+        TOKEN_SOURCE_POLL_BALLOT, extract_watermark, parse_watermark_token,
+    )
+    parsed = parse_watermark_token(extract_watermark(r.content) or "")
+    assert parsed and parsed["source"] == TOKEN_SOURCE_POLL_BALLOT
+    assert parsed["user_no"] == ADMIN
+
+    # 一样记文件访问日志：靠标题里的「空白选票」和导出选票区分
+    rows = b.rows(
+        "SELECT source, file_title FROM file_access_logs WHERE file_id = ?", poll["id"],
+    )
+    assert ("poll_ballot", "支部委员选举_空白选票.pdf") in rows
+
+    # 非选举模式的投票没有空白票
+    now = datetime.now()
+    plain = b.client.post("/api/polls", json={
+        "title": "普通投票",
+        "mode": "questionnaire",
+        "start_at": (now - timedelta(hours=1)).strftime("%Y-%m-%d %H:%M"),
+        "end_at": (now + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M"),
+        "targets": [ADMIN],
+        "questions": [{"title": "选一个", "options": ["A", "B"]}],
+    })
+    assert plain.status_code == 200, plain.text
+    r = b.client.get(f"/api/polls/{plain.json()['id']}/ballots/blank.pdf")
+    assert r.status_code == 400
+
+
 def test_ballot_pdf_cover_long_heading_wraps_at_word():
     """长机构名、长票名压不进半页时折两行，断点落在词尾，不把词劈开
 
