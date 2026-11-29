@@ -482,8 +482,17 @@
               <div style="font-size: 12px; color: var(--el-text-color-secondary);">{{ row.student_no }}</div>
             </template>
           </el-table-column>
-          <el-table-column prop="title" label="证明标题" min-width="160" show-overflow-tooltip align="left" />
-          <el-table-column prop="recipient" label="收文单位" min-width="140" show-overflow-tooltip align="left" />
+          <!-- 班委只看得到「有人交了一份证明申请」，标题与收文单位属于申请内容，打码 -->
+          <el-table-column label="证明标题" min-width="160" show-overflow-tooltip align="left">
+            <template #default="{ row }">
+              {{ userStore.isAdmin ? row.title : '＊＊＊＊' }}
+            </template>
+          </el-table-column>
+          <el-table-column label="收文单位" min-width="140" show-overflow-tooltip align="left">
+            <template #default="{ row }">
+              {{ userStore.isAdmin ? row.recipient : '＊＊＊＊' }}
+            </template>
+          </el-table-column>
           <el-table-column label="申请时间" width="160" align="center">
             <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
           </el-table-column>
@@ -499,8 +508,16 @@
           </el-table-column>
           <el-table-column label="操作" :width="opWidth(280, 220)" class-name="op-cell" fixed="right" align="center">
             <template #default="{ row }">
+              <!-- 附件、成品、受理、审批全归管理员；班委在这张表上什么都不能做，
+                   连「看」都不给，只留一句说明，免得他以为按钮只是没显示出来 -->
+              <span
+                v-if="!userStore.isAdmin"
+                style="color: var(--el-text-color-disabled); font-size: 12px;"
+              >
+                仅管理员可操作
+              </span>
               <!-- 依据/范本最多 5 个，学生交几个都行（选填）；只有一个直接开，多个列出来挑 -->
-              <template v-if="row.attachments?.length === 1">
+              <template v-else-if="row.attachments?.length === 1">
                 <el-button size="small" link type="primary" @click="viewCertAttachment(row, 0)">
                   查看依据
                 </el-button>
@@ -518,6 +535,10 @@
                     >
                       {{ item.name }}
                     </el-dropdown-item>
+                    <!-- 多附件时逐个另存太费事，一次打成一个 zip 带走 -->
+                    <el-dropdown-item divided @click="downloadCertAttachmentsZip(row)">
+                      打包下载全部（{{ row.attachments.length }} 个）
+                    </el-dropdown-item>
                   </el-dropdown-menu>
                 </template>
               </el-dropdown>
@@ -532,13 +553,7 @@
               >
                 {{ row.attachments?.length ? '补依据' : '上传依据' }}
               </el-button>
-              <span
-                v-else-if="!userStore.isAdmin && !row.attachments?.length"
-                style="color: var(--el-text-color-disabled); font-size: 12px;"
-              >
-                未上传依据
-              </span>
-              <!-- 成品 PDF：仅管理员可见下载，班委不能下 -->
+              <!-- 成品：仅管理员可见下载，班委不能下 -->
               <template v-if="row.status === 'approved'">
                 <el-button
                   v-if="userStore.isAdmin && row.result_original_name"
@@ -1153,7 +1168,7 @@
           :limit="1"
           :on-change="handleCertResultFileChange"
           :on-exceed="handleCertResultExceed"
-          accept=".pdf"
+          accept=".pdf,.jpg,.jpeg,.png,.gif,.bmp,.webp,.zip,.rar,.7z"
           drag
         >
           <el-icon class="el-icon--upload"><UploadFilled /></el-icon>
@@ -1186,7 +1201,7 @@ import { usePageState } from '@/composables/usePageState'
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { blobErrorDetail } from '@/utils/download'
+import { blobErrorDetail, saveBlob } from '@/utils/download'
 import { Right, ChatDotRound, Paperclip, UploadFilled } from '@element-plus/icons-vue'
 import {
   getChangeRequests,
@@ -1254,6 +1269,7 @@ import {
   rejectCertificate,
   uploadCertificateResult,
   uploadCertificateAttachment,
+  downloadCertificateAttachmentsZip,
   downloadCertificateResult
 } from '@/api/certificate'
 import {
@@ -1913,7 +1929,7 @@ function handleRevokeEvPass(row) {
 }
 
 // —— 证明开具 ——
-// 班委能看列表、看附件，但不能下载成品 PDF、不能审批
+// 班委只能看到列表（标题与收文单位脱敏）；附件、成品、受理、审批全部归管理员
 const certificateList = ref([])
 const certificateStatus = ref('')
 const certificateKeyword = ref('')
@@ -1964,7 +1980,7 @@ function viewCertAttachment(row, index = 0) {
   // 打开附件即受理（不 await、出错静默，理由同请假那边）
   if (userStore.isAdmin) acceptCertificate(row.id).then(fetchCertificateList).catch(() => {})
   const item = row.attachments[index] || row.attachments[0]
-  // 班委及以上走 admin 路径
+  // 附件只有管理员看得到，走 admin 路径（班委在列表里连按钮都没有）
   certAttachFileUrl.value = `/api/certificates/${row.id}/attachment/${index}/admin`
   certAttachFileName.value = item.name
   const ext = (item.name || '').match(/\.[^.]+$/)?.[0] || ''
@@ -1972,6 +1988,20 @@ function viewCertAttachment(row, index = 0) {
   const certPart = row.attachments.length > 1 ? `_${index + 1}` : ''
   certAttachDownloadName.value = `${row.student_name}_证明依据${certPart}_${dateStr}${ext}`
   certAttachViewerVisible.value = true
+}
+
+// 多附件时打包成一个 zip 下载（逐个另存太费事）
+async function downloadCertAttachmentsZip(row) {
+  if ((row.attachments?.length || 0) < 2) return
+  try {
+    await runDownload(`cert-zip-${row.id}`, async (onProgress) => {
+      const blob = await downloadCertificateAttachmentsZip(row.id, onProgress)
+      const dateStr = formatDate(row.created_at).replace(/-/g, '')
+      saveBlob(blob, `${row.student_name}_证明依据_${dateStr}.zip`)
+    })
+  } catch (e) {
+    ElMessage.error(await blobErrorDetail(e, '打包下载失败'))
+  }
 }
 
 // 下载成品 PDF（管理员用）

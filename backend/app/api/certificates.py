@@ -1,9 +1,12 @@
 """证明（介绍信）开具 API"""
+import io
 import json
 import os
 import uuid
 from datetime import date, datetime
 from pathlib import Path
+from urllib.parse import quote
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from fastapi import (
     APIRouter,
@@ -16,7 +19,7 @@ from fastapi import (
     Query,
     UploadFile,
 )
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -48,6 +51,7 @@ from .deps import (
     committee_required,
     get_client_ip,
     get_current_user,
+    is_admin,
     is_committee,
 )
 from ..utils.media_type import guess_media_type
@@ -76,8 +80,13 @@ ALLOWED_ATTACH_EXTENSIONS = {
 MAX_ATTACH_SIZE = MAX_ATTACHMENT_BYTES  # 50MB
 MAX_ATTACHMENTS = 5
 
-# 成品 PDF 允许的后缀
-ALLOWED_RESULT_EXTENSIONS = {".pdf"}
+# 成品允许的后缀：PDF / 图片 / 压缩包。
+# 章盖好之后拍两张照片交过来、或者整包扫描件压成一个 zip，都是实际会发生的事，
+# 没道理逼人先转成 PDF（Word 还是不收 —— 成品是要发给对方的正式件）
+ALLOWED_RESULT_EXTENSIONS = {
+    ".pdf", ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp",
+    ".zip", ".rar", ".7z",
+}
 MAX_RESULT_SIZE = MAX_ATTACHMENT_BYTES
 
 
@@ -93,12 +102,12 @@ def _safe_attach_name(original: str) -> str:
 
 
 def _safe_result_name(original: str) -> str:
-    """校验成品 PDF 后缀并生成安全存盘名"""
+    """校验成品后缀并生成安全存盘名"""
     ext = Path(original).suffix.lower() if original else ""
     if ext not in ALLOWED_RESULT_EXTENSIONS:
         raise HTTPException(
             status_code=400,
-            detail=f"成品文件只能是 PDF，当前类型：{ext or '（无后缀）'}",
+            detail=f"成品文件只能是 PDF / 图片 / 压缩包，当前类型：{ext or '（无后缀）'}",
         )
     return f"{uuid.uuid4().hex}{ext}"
 
@@ -151,6 +160,21 @@ def _load_attachments(req: CertificateRequest) -> list[dict]:
         return items if isinstance(items, list) else []
     except (json.JSONDecodeError, TypeError):
         return []
+
+
+def _unique_arcname(name: str, used: set[str]) -> str:
+    """压缩包内重名时加序号 —— 两个都叫「扫描件.jpg」的话，解压时后一个会盖掉前一个"""
+    base = Path(name).name or "附件"
+    if base not in used:
+        used.add(base)
+        return base
+    stem, ext = Path(base).stem, Path(base).suffix
+    i = 2
+    while f"{stem}({i}){ext}" in used:
+        i += 1
+    arcname = f"{stem}({i}){ext}"
+    used.add(arcname)
+    return arcname
 
 
 def student_files(db: Session, student_id: int) -> list[Path]:
@@ -479,14 +503,32 @@ def list_applications(
     query = created_between(query, CertificateRequest.created_at, start, end)
 
     rows = query.order_by(CertificateRequest.id.desc()).all()
-    return [_to_response(db, r) for r in rows]
+    items = [_to_response(db, r) for r in rows]
+    if not is_admin(user):
+        # 班委在这张表上做不了任何操作（受理、审批、看附件、下成品全归管理员），
+        # 那申请内容就不该给他看：标题、收文单位、正文、附件一律遮掉，
+        # 只留「谁、什么时候、办到哪一步」。前端按角色再画一层打码
+        for item in items:
+            item.update(
+                title=None,
+                recipient=None,
+                content=None,
+                extra_request=None,
+                attachments=[],
+                reject_reason=None,
+                correction_reason=None,
+                result_original_name=None,
+            )
+    return items
 
 
-@router.get("/{req_id}/attachment/{index}/admin", summary="查看申请附件（班委及以上）")
+# ---------- 管理员 ----------
+
+@router.get("/{req_id}/attachment/{index}/admin", summary="查看申请附件（管理员）")
 def admin_attachment(
     req_id: int,
     index: int = PathParam(..., ge=0, description="附件下标"),
-    user: User = Depends(committee_required),
+    user: User = Depends(admin_required),
     db: Session = Depends(get_db),
 ):
     req = db.query(CertificateRequest).filter(CertificateRequest.id == req_id).first()
@@ -507,7 +549,52 @@ def admin_attachment(
     )
 
 
-# ---------- 管理员 ----------
+@router.get("/{req_id}/attachments/zip", summary="打包下载依据/范本（管理员）")
+def download_attachments_zip(
+    req_id: int,
+    user: User = Depends(admin_required),
+    db: Session = Depends(get_db),
+):
+    """把这条申请的依据/范本打成一个 zip 带走
+
+    学生一次交五个附件是常事，审核的人一个个点开、再一个个另存太费事；
+    多附件时前端直接给这个口子。压缩包里保留原始文件名，重名的自动加序号
+    （同名文件存一起，解压时后一个会把前一个盖掉）。
+    """
+    req = db.query(CertificateRequest).filter(CertificateRequest.id == req_id).first()
+    if not req:
+        raise HTTPException(status_code=404, detail="申请不存在")
+    items = _load_attachments(req)
+    if not items:
+        raise HTTPException(status_code=404, detail="这条申请没有附件")
+
+    buf = io.BytesIO()
+    packed = 0
+    with ZipFile(buf, "w", ZIP_DEFLATED) as bundle:
+        used: set[str] = set()
+        for item in items:
+            # 存盘名是 uuid，取 basename 防目录穿越；原始名只进压缩包，不碰磁盘路径
+            path = ATTACH_DIR / Path(item.get("file") or "").name
+            if not path.exists():
+                continue
+            arcname = _unique_arcname(item.get("name") or path.name, used)
+            bundle.write(path, arcname=arcname)
+            packed += 1
+    if not packed:
+        raise HTTPException(status_code=404, detail="附件文件不存在")
+
+    student = db.query(Student).filter(Student.id == req.student_id).first()
+    who = student.name if student else f"id={req.student_id}"
+    filename = f"{who}_证明依据_{req.id}.zip"
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": "attachment; filename*=utf-8''" + quote(filename),
+            "Cache-Control": "no-store",
+        },
+    )
+
 
 @router.post(
     "/{req_id}/attachments",

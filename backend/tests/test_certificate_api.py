@@ -11,12 +11,14 @@
    这条在这里钉住（这正是 POST /{id}/accept 存在的理由）。
 2. approve / reject 原先那两个漏洞：只挡「已通过」的 approve、一句检查都没有的 reject。
    现在两者共用 require_accepted，回归断言在这里（通用语义那侧也有）。
-3. 成品 PDF 的下载口子：学生本人、且**已通过**才能下；班委能看申请附件、但下不了成品
-   （成品走 admin_required，班委不是 admin）。
+3. 成品的下载口子：学生本人、且**已通过**才能下；班委连申请附件都看不到
+   （附件与成品都走 admin_required），列表里标题/收文单位也是脱敏的。
 """
+import io
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import unquote
+from zipfile import ZipFile
 
 import httpx
 import pytest
@@ -25,7 +27,7 @@ from conftest import png_bytes
 
 PW = "initpass123"
 ADMIN = "2024000001"
-CM = "2024000002"         # 班委：能看列表和申请附件，审批与成品都轮不到他
+CM = "2024000002"         # 班委：只能看脱敏列表，附件/成品/审批都轮不到他
 APPLICANT = "2024000003"
 CLASSMATE = "2024000004"  # 同班同学：别人的证明附件绝不该看得到
 ROSTER = [
@@ -169,7 +171,7 @@ def test_attachments_are_capped_and_type_checked(cp):
 
 # ---------- 谁能看附件 ----------
 
-def test_attachment_access_is_by_owner_and_by_committee(cp):
+def test_attachment_access_is_by_owner_and_by_admin(cp):
     rid = submit(cp)
     assert cp.applicant.get(f"/api/certificates/{rid}/attachment/0").status_code == 200
     assert cp.applicant.get(f"/api/certificates/{rid}/attachment/9").status_code == 404
@@ -178,8 +180,52 @@ def test_attachment_access_is_by_owner_and_by_committee(cp):
     assert cp.classmate.get(f"/api/certificates/{rid}/attachment/0/admin").status_code == 403
     assert cp.classmate.get("/api/certificates").status_code == 403, "普通学生看不到列表"
 
-    assert cp.cm.get(f"/api/certificates/{rid}/attachment/0/admin").status_code == 200
-    assert cp.cm.get("/api/certificates").json()[0]["id"] == rid
+    # 班委在这张表上什么都做不了，那附件也不该给他看
+    assert cp.cm.get(f"/api/certificates/{rid}/attachment/0/admin").status_code == 403
+    assert cp.b.client.get(f"/api/certificates/{rid}/attachment/0/admin").status_code == 200
+
+
+def test_committee_only_sees_a_masked_list(cp):
+    """班委只看得到「谁、什么时候、办到哪一步」，申请内容一律脱敏"""
+    rid = submit(cp)
+    rows = cp.cm.get("/api/certificates").json()
+    assert [x["id"] for x in rows] == [rid]
+    assert rows[0]["student_name"] == "丙"
+    assert rows[0]["title"] is None and rows[0]["recipient"] is None
+    assert rows[0]["content"] is None and rows[0]["extra_request"] is None
+    assert rows[0]["attachments"] == [] and rows[0]["result_original_name"] is None
+
+    # 管理员看到的还是原样
+    row = cp.b.client.get("/api/certificates").json()[0]
+    assert row["title"] == "在读证明" and row["recipient"] == FORM["recipient"]
+    assert len(row["attachments"]) == 1
+
+
+def test_multiple_attachments_come_down_as_one_zip(cp):
+    """学生一次交五个附件，审核的人不想一个个另存 —— 打包成 zip 一次带走"""
+    rid = submit(cp, files=[("一.png", PNG, "image/png"), ("二.png", PNG, "image/png"),
+                            ("三.pdf", PDF, "application/pdf")])
+    assert len(attachments_of(cp, rid)) == 3
+
+    r = cp.b.client.get(f"/api/certificates/{rid}/attachments/zip")
+    assert r.status_code == 200, r.text
+    assert r.headers["content-type"] == "application/zip"
+    with ZipFile(io.BytesIO(r.content)) as bundle:
+        assert bundle.namelist() == ["一.png", "二.png", "三.pdf"]
+        assert bundle.read("三.pdf") == PDF
+    assert ".zip" in unquote(r.headers["content-disposition"])
+
+    # 包里是申请材料：班委拿不到，学生本人也不走这个口子
+    assert cp.cm.get(f"/api/certificates/{rid}/attachments/zip").status_code == 403
+    assert cp.applicant.get(f"/api/certificates/{rid}/attachments/zip").status_code == 403
+
+
+def test_zip_keeps_same_named_files_apart(cp):
+    """两个都叫「扫描件.jpg」时不能互相覆盖"""
+    rid = submit(cp, files=[("扫描件.jpg", PNG, "image/png"), ("扫描件.jpg", PNG, "image/png")])
+    r = cp.b.client.get(f"/api/certificates/{rid}/attachments/zip")
+    with ZipFile(io.BytesIO(r.content)) as bundle:
+        assert bundle.namelist() == ["扫描件.jpg", "扫描件(2).jpg"]
 
 
 # ---------- 受理到成品 ----------
@@ -194,7 +240,7 @@ def test_the_whole_flow_from_submit_to_download(cp):
     assert r.status_code == 400 and "受理" in r.json()["detail"]
     assert status_of(cp, rid) == "pending"
 
-    # 班委能看，但审批轮不到他
+    # 审批轮不到班委
     assert cp.cm.post(f"/api/certificates/{rid}/approve").status_code == 403
     assert cp.cm.post(f"/api/certificates/{rid}/accept").status_code == 403
 
@@ -233,6 +279,22 @@ def test_the_result_can_only_be_uploaded_after_approval(cp):
 
     assert cp.b.client.get(f"/api/certificates/{rid}/result/admin").status_code == 404, "还没传"
     assert cp.applicant.get(f"/api/certificates/{rid}/result").status_code == 404
+
+
+def test_the_result_can_be_an_image_or_an_archive(cp):
+    """盖完章拍张照、或整包扫描件压成 zip，都是成品；Word 还是不收（要发给对方的正式件）"""
+    rid = submit(cp)
+    approve(cp, rid)
+
+    assert upload_result(cp, rid, name="拍照.jpg", data=PNG).status_code == 200
+    assert cp.applicant.get(f"/api/certificates/{rid}/result").content == PNG
+
+    packed = b"PK\x03\x04stub"
+    assert upload_result(cp, rid, name="成品.zip", data=packed).status_code == 200
+    assert cp.applicant.get(f"/api/certificates/{rid}/result").content == packed
+
+    r = upload_result(cp, rid, name="成品.docx", data=b"PK\x03\x04")
+    assert r.status_code == 400 and "PDF" in r.json()["detail"]
 
 
 def test_uploading_a_new_result_replaces_the_old_one(cp):

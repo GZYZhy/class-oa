@@ -178,6 +178,20 @@ export function downloadCertificateAttachment(id, index, admin = false) {
 }
 
 /**
+ * 打包下载申请的全部依据/范本（管理员）
+ * @param {number} id
+ * @param {Function} [onProgress] - 下载进度回调
+ */
+export function downloadCertificateAttachmentsZip(id, onProgress) {
+  return request({
+    url: `/certificates/${id}/attachments/zip`,
+    method: 'get',
+    responseType: 'blob',
+    onDownloadProgress: progressHandler(onProgress)
+  })
+}
+
+/**
  * 下载成品证明 PDF
  * @param {number} id
  * @param {boolean} [admin=false]
