@@ -332,10 +332,79 @@
                   </div>
                 </template>
               </template>
+
             </template>
             <template v-else>
               <el-icon><Warning /></el-icon>
               {{ watermarkResult.message || '未检测到水印' }}
+            </template>
+          </div>
+        </div>
+
+        <!-- 选票校验：章里那串码就是这张票/这份报告在库里的位置。纸是死的、
+             没有 PDF 原件可重算，只能反过来查 —— 输码把这条记录应有的样子
+             调出来，拿手里的纸逐项对。和水印溯源是两件事，各占一块 -->
+        <div class="watermark-extract-box">
+          <span class="extract-label">选票校验：</span>
+          <el-input
+            v-model="checkCode"
+            placeholder="输章里/落款处的校验码，如 ABCD-EFGH-JKMN"
+            clearable
+            style="width: 300px; margin-right: 12px;"
+            @keyup.enter="handleCodeLookup"
+            @input="checkLookupResult = null"
+          />
+          <el-button type="primary" :loading="lookingUpCode" @click="handleCodeLookup">校验</el-button>
+          <div
+            v-if="checkLookupResult"
+            class="extract-result"
+            :class="checkLookupResult.found ? 'found' : 'not-found'"
+          >
+            <template v-if="checkLookupResult.found">
+              <el-icon><CircleCheck /></el-icon>
+              {{ checkLookupResult.data.kind === 'tally' ? '计票报告' : '选票' }}：
+              「{{ checkLookupResult.data.title }}」
+              <div v-if="checkLookupResult.data.kind === 'ballot'" class="extract-hint">
+                第 <strong>{{ checkLookupResult.data.index }}</strong> 张，共
+                <strong>{{ checkLookupResult.data.total }}</strong> 张；
+                <template v-if="checkLookupResult.data.anonymous">
+                  不记名投票，码只指回票面，不显示投票人
+                </template>
+                <template v-else-if="checkLookupResult.data.owner">
+                  投票人 <strong>{{ checkLookupResult.data.owner.name }}</strong>
+                  <template v-if="checkLookupResult.data.owner.no">（{{ checkLookupResult.data.owner.no }}）</template>
+                </template>
+                ；提交于 {{ formatDateTime(checkLookupResult.data.submitted_at) }}，
+                {{ checkLookupResult.data.valid ? '计为有效票' : '计为无效票' }}
+              </div>
+              <div v-else class="extract-hint">
+                生成于 {{ formatDateTime(checkLookupResult.data.generated_at) }}
+                <template v-if="checkLookupResult.data.generated_by">
+                  ，由 {{ checkLookupResult.data.generated_by }} 签署
+                </template>
+              </div>
+              <div v-if="checkLookupResult.data.kind === 'ballot'" class="extract-hint">
+                <el-tag
+                  v-for="row in checkLookupResult.data.marks"
+                  :key="row.name"
+                  size="small"
+                  :type="row.mark === 'agree' ? 'success' : row.mark === 'disagree' ? 'danger' : 'info'"
+                  style="margin-right: 6px;"
+                >
+                  {{ row.name }}：{{ row.mark === 'agree' ? '同意' : row.mark === 'disagree' ? '反对' : '弃权' }}
+                </el-tag>
+              </div>
+              <div class="extract-hint">
+                <el-button size="small" type="primary" plain :loading="loadingCodePdf" @click="handleCodeLookupPdf">
+                  查看应有{{ checkLookupResult.data.kind === 'tally' ? '报告' : '票面' }}
+                </el-button>
+                对着纸核票名、姓名、勾选、章上四数和日期。选票的副本不印「导出自…导出时间」
+                那行（那是当时导出人的信息，纸上有），其余与原件一致
+              </div>
+            </template>
+            <template v-else>
+              <el-icon><Warning /></el-icon>
+              {{ checkLookupResult.message }}
             </template>
           </div>
         </div>
@@ -1411,6 +1480,8 @@ import {
   revokeResourceShare,
   getFileAccessLogs,
   extractWatermark,
+  getCodeLookup,
+  getCodeLookupPdf,
   getDataHealth,
   cleanupOrphanFiles,
   getAboutConfig,
@@ -1981,6 +2052,11 @@ const fileAccessPageSize = ref(50)
 const fileAccessFilter = reactive({ user: '', file: '', action: '' })
 // 水印提取结果
 const watermarkResult = ref(null)
+// 选票校验：输章里那串码查记录，和水印溯源互不相干，各存各的结果
+const checkCode = ref('')
+const lookingUpCode = ref(false)
+const loadingCodePdf = ref(false)
+const checkLookupResult = ref(null)
 const watermarkFileInput = ref(null)
 const extractingWatermark = ref(false)
 // 上传进度百分比（浏览器算不出总大小时为 0，此时只显示「正在上传」不显示数字）
@@ -2046,6 +2122,46 @@ async function handleWatermarkExtract(e) {
     extractingWatermark.value = false
     // 重置 input，方便下次选同一个文件也能触发 change
     e.target.value = ''
+  }
+}
+
+/** 按校验码查记录：拿手里的纸对屏幕，看这条码指向的票/报告本该长什么样 */
+async function handleCodeLookup() {
+  const code = checkCode.value.trim()
+  if (!code) {
+    ElMessage.warning('先输校验码')
+    return
+  }
+  lookingUpCode.value = true
+  checkLookupResult.value = null
+  try {
+    const res = await getCodeLookup(code)
+    checkLookupResult.value = { found: true, data: res }
+  } catch (e) {
+    // 400 = 码抄错了；404 = 这场选举已被删掉 / 没这个号。
+    // 后端已经把话写清楚，前端别改口径，照原样显示
+    checkLookupResult.value = {
+      found: false,
+      message: e.response?.data?.detail || '查询失败，请稍后再试'
+    }
+  } finally {
+    lookingUpCode.value = false
+  }
+}
+
+/** 把码对应的「应有票面/报告」拉下来打开：选票是按库记录重排的副本，报告是存档原件 */
+async function handleCodeLookupPdf() {
+  loadingCodePdf.value = true
+  try {
+    const res = await getCodeLookupPdf(checkCode.value.trim())
+    const url = URL.createObjectURL(new Blob([res], { type: 'application/pdf' }))
+    window.open(url, '_blank')
+    // 新窗口已经拿到内容，URL 留一会儿再回收：立刻 revoke 有的浏览器会白屏
+    setTimeout(() => URL.revokeObjectURL(url), 60000)
+  } catch (e) {
+    ElMessage.error('调不出应有的票面：' + (e.response?.data?.detail || e.message))
+  } finally {
+    loadingCodePdf.value = false
   }
 }
 

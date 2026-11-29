@@ -280,6 +280,26 @@ export function extractWatermark(file, onProgress) {
   })
 }
 
+/**
+ * 按校验码查记录（仅管理员）
+ *
+ * 纸质件没有 PDF 原件可重算摘要，只能反过来查库：码指向哪场选举的哪张票，
+ * 就把那条记录应有的内容调出来，让管理员拿手里的纸逐项对。
+ */
+export function getCodeLookup(code) {
+  return request({ url: '/admin/code-lookup', method: 'get', params: { code } })
+}
+
+/** 按校验码取「应有票面/报告」：选票按库记录重排，报告给存档原件 */
+export function getCodeLookupPdf(code) {
+  return request({
+    url: '/admin/code-lookup/pdf',
+    method: 'get',
+    params: { code },
+    responseType: 'blob'
+  })
+}
+
 // ==================== 数据体检 ====================
 
 /**

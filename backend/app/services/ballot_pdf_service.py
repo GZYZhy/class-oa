@@ -198,119 +198,122 @@ STAMP_LEAD = 5 * mm
 
 # ---- 校验码 ---------------------------------------------------------------
 #
-# 章里最后那行「校验码」是这张票的防伪记号：把票面上**能读出来的全部文字**
-# （正文、章的前四行、页码页脚，除了码自己）揉成一串，用服务端密钥算一个短摘要。
-# 拿到 PDF 的人改得动字，改不动它 —— 不知道密钥就算不出新码，动了任何一个字
-# 旧码立刻对不上。
+# 章里最后那行「校验码」是这张票在库里的**位置**，不是内容摘要：
+#     第 1 位    种类：B 选票 / T 计票报告
+#     接下来 4 位  场次号（poll id）
+#     再 5 位    记录号（选票是投票记录 id；报告一场一份，填 0）
+#     末 2 位    校验位：抄错一位就过不了，不会查到「另一张票」
+# 拿着码去后台查，能把这票**应有的样子**调出来 —— 纸、PDF、屏幕三边逐项
+# 对，对得上就说明纸上的字没被改过。
 #
-# 为什么不用 PDF 的 MD5：
-#   1. 鸡生蛋：码要印在 PDF 上，印上去 PDF 就变了，MD5 必然对不上；
-#   2. 同一张票导两次，字节本来就不同（导出时间、水印时间戳），MD5 每次都变，
-#      没法和「手里这张」对上；
-#   3. 不加密的 MD5 谁都能重算：改完票面顺手把码换掉，等于没设防。
-# 所以取的是「文本指纹 + 密钥」，与字节无关；代价是只认文本层面的改动，
-# 有人把整页换成图片这种，得靠别的手段。
+# 为什么码里要带场次号：删一场投票是连票带报告一起硬删的，而 SQLite 的
+# 自增 id 取的是「当前最大值 +1」，删掉的号会被**重新发出去**。只认记录号
+# 的话，一张旧纸的码可能指到重建后另一场里另一张票上 —— 那比查不到还坏，
+# 等于拿别人的票给伪造件背书。带上场次号，先认场次：场次不在就是「已被
+# 删除」，场次在但票号对不上就是「号不对」，两种都不会错认。
 #
-# 明面上只说「校验码」：算法不写进接口文档、不写进界面文案，代码里写清楚就够了
-CHECK_CODE_LEN = 10
-CHECK_CODE_GROUP = 5
+# 早先做的是「HMAC 全文指纹」，那种码只有在**手上还有 PDF 原件**时才核得
+# 动：纸质件没有原件，而照着纸面手抄永远不可能逐字还原 PDF 文本（空格、
+# 折行、页码、导出人都不一样），校验码就成了只能自证、核不了纸的东西。
+#
+# 代价有两条，得说清：
+#   1. 必须联网查库才能核。码本身只能验出「抄没抄错」，验不出「对不对」；
+#   2. 码不防「照抄」。伪造者把真票连码带字复印一份，两份的码一模一样，
+#      这种情况只能靠发放登记、存档副本和监票人签字去发现。
+CHECK_CODE_LEN = 12
+CHECK_CODE_GROUPS = (4, 4, 4)
 # Crockford Base32：去掉 I、L、O、U，手抄、口述不会把 1 认成 I、0 认成 O
 _CHECK_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
-# 令牌和码两段都写死字符集和长度：令牌用 \S* 会顺着紧挨着的正文一路吃到底，
-# 码用 [0-9A-Z-]+ 又会把挨着的 OA-WM 认成码的一部分
-_TOKEN_RE = re.compile(r"OA-WM:[A-Za-z0-9.:%_\-]+")
-_CODE_RE = re.compile(r"校验码：[0-9A-Z]{5}-[0-9A-Z]{5}")
-_CHECK_FIELDS = {
-    "code": re.compile(r"校验码：([0-9A-Z]{5}-[0-9A-Z]{5})"),
-    "index": re.compile(r"本张选票为第(\d+)张"),
-    "total": re.compile(r"共收到(\d+)张"),
-    "day": re.compile(r"计票时间：(\d+)年(\d+)月(\d+)日"),
-    "valid": re.compile(r"经核验本张为(有效|无效)票"),
-}
+# 抄的人常把 O 写成 0、I/L 写成 1，认下来，别为一个字母把人挡在门外
+_CODE_REDEEM = {"O": "0", "I": "1", "L": "1", "U": "V"}
+_CODE_KINDS = {"B": "ballot", "T": "tally"}
+_CODE_KIND_CHARS = {kind: char for char, kind in _CODE_KINDS.items()}
+_CODE_POLL_LEN = 4
+_CODE_RECORD_LEN = 5
+_CODE_POLL_MAX = 32 ** _CODE_POLL_LEN - 1
+_CODE_RECORD_MAX = 32 ** _CODE_RECORD_LEN - 1
 
 
 def _check_key() -> bytes:
-    """校验码的密钥：由会话密钥再派生一份专用子密钥，不直接拿会话密钥用"""
+    """校验位的密钥：由会话密钥再派生一份专用子密钥，不直接拿会话密钥用"""
     from ..config import resolve_session_secret
 
     secret = resolve_session_secret().encode("utf-8")
     return hmac.new(secret, b"class-oa/ballot-check/v1", hashlib.sha256).digest()
 
 
-def _flat_text(pdf: bytes) -> str:
-    """一张票能读到的全部文字：空白抹掉、水印剔掉，**保留校验码**
-
-    先抹空白再剔水印：章里的字是拉开排的，取出来常带空格，不先抹掉，
-    正则就认不出「OA-WM:」后面那串。
-    """
-    import pymupdf
-
-    doc = pymupdf.open(stream=pdf, filetype="pdf")
-    try:
-        text = "".join(page.get_text() for page in doc)
-    finally:
-        doc.close()
-    return _TOKEN_RE.sub("", re.sub(r"\s+", "", text))
+def _check_digits(kind: str, poll_id: int, record_id: int) -> str:
+    """两位校验位：带密钥算的，随便编个号撞不出能过校验的码"""
+    digest = hmac.new(
+        _check_key(), f"{kind}|{poll_id}|{record_id}".encode("utf-8"), hashlib.sha256,
+    ).digest()
+    return "".join(_CHECK_ALPHABET[byte % 32] for byte in digest[:2])
 
 
-def _fingerprint(pdf: bytes) -> str:
-    """一张票的指纹：`_flat_text` 再把码行去掉
-
-    生成时算的是**不带码**的那一版，核验时算的是手里的这份；两边剔掉的东西
-    一样，剩下的就该一模一样。
-    """
-    return _CODE_RE.sub("", _flat_text(pdf))
-
-
-def ballot_check_code(
-    fingerprint: str, *, index: int, total: int, day: datetime, valid: bool,
-) -> str:
-    """按指纹和章上那几个数算校验码：10 位，5 位一组"""
-    payload = "|".join([
-        "v1",
-        f"fp={fingerprint}",
-        f"idx={index}",
-        f"total={total}",
-        f"day={day.year}{day.month}{day.day}",
-        f"valid={1 if valid else 0}",
-    ])
-    number = int.from_bytes(
-        hmac.new(_check_key(), payload.encode("utf-8"), hashlib.sha256).digest(), "big",
-    )
+def _encode_number(value: int, length: int) -> str:
     chars = []
-    for _ in range(CHECK_CODE_LEN):
-        chars.append(_CHECK_ALPHABET[number % 32])
-        number //= 32
-    raw = "".join(reversed(chars))
-    return f"{raw[:CHECK_CODE_GROUP]}-{raw[CHECK_CODE_GROUP:]}"
+    for _ in range(length):
+        chars.append(_CHECK_ALPHABET[value % 32])
+        value //= 32
+    return "".join(reversed(chars))
 
 
-def verify_ballot_pdf(pdf: bytes) -> dict:
-    """核验一份选票 PDF 有没有被改过：把码照着票面重算一遍，看对不对得上
+def _decode_number(digits: str) -> int | None:
+    value = 0
+    for char in digits:
+        index = _CHECK_ALPHABET.find(char)
+        if index < 0:
+            return None
+        value = value * 32 + index
+    return value
 
-    返回 `{"ok", "code", "reason"}`；空白票（本来就没码）和不相干的 PDF
-    也照实说，别把它们说成「被篡改」。
+
+def poll_check_code(kind: str, poll_id: int, record_id: int = 0) -> str:
+    """给一条记录发码：种类位 + 场次号 + 记录号 + 校验位，12 位分 4-4-4
+
+    计票报告一场一份，`record_id` 留 0；选票填投票记录 id。
     """
-    flat = _flat_text(pdf)
-    hits = {name: pattern.search(flat) for name, pattern in _CHECK_FIELDS.items()}
-    code = hits["code"].group(1) if hits["code"] else None
-    if not code:
-        return {"ok": False, "code": None, "reason": "没有校验码：不是从系统导出的已投选票"}
-    if not all(hits[name] for name in ("index", "total", "day", "valid")):
-        return {"ok": False, "code": code, "reason": "章上的字认不全，核验不了"}
-    day = datetime(
-        int(hits["day"].group(1)), int(hits["day"].group(2)), int(hits["day"].group(3)),
+    if kind not in _CODE_KIND_CHARS:
+        raise ValueError(f"不认识的文档种类：{kind}")
+    if not 0 <= poll_id <= _CODE_POLL_MAX:
+        raise ValueError("场次号超出校验码能表示的范围")
+    if not 0 <= record_id <= _CODE_RECORD_MAX:
+        raise ValueError("记录号超出校验码能表示的范围")
+    raw = (
+        _CODE_KIND_CHARS[kind]
+        + _encode_number(poll_id, _CODE_POLL_LEN)
+        + _encode_number(record_id, _CODE_RECORD_LEN)
+        + _check_digits(kind, poll_id, record_id)
     )
-    expected = ballot_check_code(
-        _CODE_RE.sub("", flat),
-        index=int(hits["index"].group(1)),
-        total=int(hits["total"].group(1)),
-        day=day,
-        valid=hits["valid"].group(1) == "有效",
-    )
-    if expected != code:
-        return {"ok": False, "code": code, "reason": "校验码对不上：票面内容或校验码被改过"}
-    return {"ok": True, "code": code, "reason": "校验码与票面内容一致"}
+    parts, at = [], 0
+    for size in CHECK_CODE_GROUPS:
+        parts.append(raw[at:at + size])
+        at += size
+    return "-".join(parts)
+
+
+def parse_check_code(code: str) -> tuple[str, int, int] | None:
+    """把码拆回 `(种类, 场次号, 记录号)`；抄错、少抄、种类位不认识一律 None
+
+    宁可回一句「这码不对」，也不能把查到的那条记录当成用户手里那张票 ——
+    码不对还给出内容，等于替伪造件背书。
+    """
+    raw = re.sub(r"[\s\-]", "", (code or "")).upper()
+    raw = "".join(_CODE_REDEEM.get(char, char) for char in raw)
+    if len(raw) != CHECK_CODE_LEN:
+        return None
+    kind = _CODE_KINDS.get(raw[0])
+    if kind is None:
+        return None
+    poll_digits = raw[1:1 + _CODE_POLL_LEN]
+    record_digits = raw[1 + _CODE_POLL_LEN:1 + _CODE_POLL_LEN + _CODE_RECORD_LEN]
+    poll_id = _decode_number(poll_digits)
+    record_id = _decode_number(record_digits)
+    if poll_id is None or record_id is None:
+        return None
+    if _check_digits(kind, poll_id, record_id) != raw[1 + _CODE_POLL_LEN + _CODE_RECORD_LEN:]:
+        return None
+    return kind, poll_id, record_id
 
 
 def _numbered_canvas(
@@ -575,15 +578,20 @@ def _render_ballot(
     voter_name = ""
     if submission is not None and not poll.anonymous:
         voter_name = (submission.student_name or "").strip()
-    if voter_name:
-        # 记名票的名字压在一条横线上：和纸质票「投票人姓名 ______」一个样子。
-        # 横线单独画、只比名字宽一点 —— `<u>` 只划字本身，空格不划，
-        # 划出来像加了个粗体下划线，不像给人填的线
+    if not poll.anonymous:
+        # 记名票：「投票人姓名」下面一条横线，名字压在线上面 —— 和纸质票
+        # 「投票人姓名 ______」一个样子。空白票（拿去现场发的模板）名字位
+        # 留空、只印横线，让人当场手写；不记名票整行都不印，印了等于要求署名
         style = styles["voter"]
-        story.append(Paragraph(f"投票人姓名：{escape(voter_name)}", style))
+        story.append(Paragraph(
+            f"投票人姓名：{escape(voter_name)}" if voter_name else "投票人姓名：", style,
+        ))
         line_w = pdfmetrics.stringWidth(voter_name, style.fontName, style.fontSize)
+        # 横线单独画、只比名字宽一点 —— `<u>` 只划字本身，空格不划，
+        # 划出来像加了个粗体下划线，不像给人填的线。空白票给够两三个字的宽度
         story.append(HRFlowable(
-            width=min(line_w + 8 * mm, 48 * mm), thickness=0.8, color=colors.black,
+            width=min(line_w + 8 * mm, 48 * mm) if voter_name else 30 * mm,
+            thickness=0.8, color=colors.black,
             hAlign="RIGHT", spaceBefore=-27, spaceAfter=6,
         ))
 
@@ -672,18 +680,11 @@ def generate_ballot_pdf(
 
     candidates = list(candidates)
     if stamp is not None:
-        # 码要覆盖票面，票面得先排出来：先出一版不带码的，拿它的文字算码，
-        # 再带着码重排一版。多排一遍，换「手里的票自己证明自己」
-        base = _render_ballot(
-            poll, config, candidates, submission,
-            exported_at=exported_at, index=index, total=total,
-            show_footer=show_footer, stamp=stamp, watermark_token=None,
-        )
+        # 码就是这条投票记录在库里的号：拿着它去后台查，能调出这张票应有的
+        # 样子，纸、PDF、屏幕三边对得上，就说明纸上的字没人动过
         stamp = [
             *stamp,
-            "校验码：" + ballot_check_code(
-                _fingerprint(base), index=index, total=total, day=exported_at, valid=valid,
-            ),
+            "校验码：" + poll_check_code("ballot", poll.id, submission.id),
         ]
     return _render_ballot(
         poll, config, candidates, submission,
@@ -776,6 +777,10 @@ def _report_styles() -> dict:
         "sign": ParagraphStyle("r-sign", fontName=font, fontSize=12, leading=26),
         "date": ParagraphStyle(
             "r-date", fontName=font, fontSize=12, leading=24, alignment=TA_RIGHT,
+        ),
+        # 校验码：贴着落款日期的一行小字，右对齐、和日期一竖列
+        "code": ParagraphStyle(
+            "r-code", fontName=font, fontSize=9, leading=16, alignment=TA_RIGHT,
         ),
     }
 
@@ -1057,7 +1062,7 @@ def _title_paragraph(text: str, styles: dict, usable: float) -> Paragraph:
     return Paragraph(text, styles["title"])
 
 
-def generate_tally_report_pdf(
+def _render_tally_report(
     poll: Poll,
     result: dict,
     *,
@@ -1072,8 +1077,9 @@ def generate_tally_report_pdf(
     counter_sign: Path | None = None,
     exported_at: datetime | None = None,
     watermark_token: str | None = None,
+    code: str = "",
 ) -> bytes:
-    """生成一张「计票报告」PDF（竖版 A4）
+    """排一张「计票报告」、产出字节；`code` 非空就印在落款日期上面
 
     数字的口径（`result` 就是 ballot_result 的返回值，别在这里重新数一遍票）：
 
@@ -1159,6 +1165,9 @@ def generate_tally_report_pdf(
             Paragraph("特此报告。", styles["body"]),
             Spacer(1, 24),
             _signature_blocks(supervisor_name, supervisor_sign, counter_name, counter_sign, styles),
+            # 校验码印在签字下面、日期上面：日期是整份文件的落款，码贴着它，
+            # 翻到最后一页一眼能对上
+            *([Paragraph(f"校验码：{code}", styles["code"])] if code else []),
             Paragraph(
                 f"{exported_at.year}年{exported_at.month}月{exported_at.day}日",
                 styles["date"],
@@ -1183,3 +1192,45 @@ def generate_tally_report_pdf(
     if watermark_token:
         pdf = add_invisible_watermark(pdf, watermark_token)
     return pdf
+
+
+def generate_tally_report_pdf(
+    poll: Poll,
+    result: dict,
+    *,
+    title: str = "计票报告",
+    attendees_expected: int,
+    attendees_present: int,
+    candidate_total: int = 0,
+    seats: int = 0,
+    supervisor_name: str = "",
+    supervisor_sign: Path | None = None,
+    counter_name: str = "",
+    counter_sign: Path | None = None,
+    exported_at: datetime | None = None,
+    watermark_token: str | None = None,
+) -> bytes:
+    """生成一张「计票报告」PDF（竖版 A4），落款处带防伪校验码
+
+    数字的口径全在 `_render_tally_report` 里，这里只多一道：先排一版不带码的，
+    拿它的文字算码，再带着码排一版。和选票是同一套机制、不同域 —— 选票的码
+    套到报告上算不对，反过来也一样。
+    """
+    exported_at = exported_at or datetime.now()
+    return _render_tally_report(
+        poll,
+        result,
+        title=title,
+        attendees_expected=attendees_expected,
+        attendees_present=attendees_present,
+        candidate_total=candidate_total,
+        seats=seats,
+        supervisor_name=supervisor_name,
+        supervisor_sign=supervisor_sign,
+        counter_name=counter_name,
+        counter_sign=counter_sign,
+        exported_at=exported_at,
+        watermark_token=watermark_token,
+        # 码指向这一场，谁拿着纸来问，都能把报告应有的一页调出来对
+        code=poll_check_code("tally", poll.id),
+    )

@@ -8,7 +8,16 @@ import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Response,
+    UploadFile,
+)
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
@@ -21,6 +30,8 @@ from ..models import (
     OperationLog,
     PasskeyCredential,
     Poll,
+    PollBallotMark,
+    PollBallotSubmission,
     PushSubscription,
     Resource,
     Student,
@@ -90,7 +101,12 @@ from ..services.about_service import (
     put_settings as put_about_settings,
 )
 from ..services import runtime_config, update_service, weather_notify_service, weather_service
-from ..services.ballot_pdf_service import verify_ballot_pdf
+from ..services.ballot_pdf_service import (
+    generate_ballot_pdf,
+    parse_check_code,
+    tally_report_path,
+)
+from ..services.poll_service import ballot_candidates, ballot_config
 from ..services.data_health_service import check_data as data_health
 from ..services.file_health_service import cleanup_orphans
 from ..services.student_photo_service import photo_path, photo_response, remove_photo, save_photo
@@ -1504,30 +1520,177 @@ async def extract_watermark_from_pdf(
     }
 
 
-@router.post(
-    "/ballot-check",
-    summary="核验选票 PDF 是否被改过（仅管理员）",
-)
-async def check_ballot_pdf(
-    _: User = Depends(admin_required),
-    file: UploadFile = File(..., description="待核验的选票 PDF"),
-):
-    """上传一张从系统导出的选票，核对封面章里那串校验码和票面是否还对得上
+def _resolve_check_code(
+    db: Session, code: str,
+) -> tuple[str, Poll, PollBallotSubmission | None, int | None, int]:
+    """把码解成 (种类, 场次, 那张票, 第几张, 共几张)
 
-    不用指定是哪场投票：码本身就绑着票面。空白票本来就没有码，会说「没有
-    校验码」，而不是「被篡改」—— 别把空白票冤枉成改过的票。
-
-    这里只做离线核对，不写日志、不改数据：管理员拿着一张打印件回来验真，
-    不该留下任何痕迹。
+    先认场次再认票：删选举是连票带报告一起硬删的，而 SQLite 的自增 id 会把
+    删掉的号重新发出去，只认记录号就可能指到重建后另一场里另一张票上。码里
+    带着场次号，场次查不到就干脆说「已被删除」，绝不去猜。
     """
-    if not (file.filename or "").lower().endswith(".pdf"):
-        return {"ok": False, "code": None, "reason": "只支持 PDF 文件"}
-    content = await file.read()
-    if not content:
-        return {"ok": False, "code": None, "reason": "文件为空"}
-    if len(content) > 50 * 1024 * 1024:
-        return {"ok": False, "code": None, "reason": "文件过大（上限 50MB）"}
-    return verify_ballot_pdf(content)
+    parsed = parse_check_code(code)
+    if parsed is None:
+        raise HTTPException(
+            status_code=400,
+            detail="校验码不对：位数、字符或校验位没对上，请对着票面再抄一遍",
+        )
+    kind, poll_id, record_id = parsed
+    poll = db.query(Poll).filter(Poll.id == poll_id).first()
+
+    if kind == "tally":
+        if poll is None:
+            # 这一场被删掉了：报告存档也跟着删了，没有可核的原件
+            raise HTTPException(
+                status_code=404,
+                detail="这一场选举已被删除（库里查不到码里的场次号），没有可核的计票报告",
+            )
+        if poll.mode != "ballot":
+            raise HTTPException(status_code=404, detail="这个号对应的不是选票模式的投票")
+        if poll.tally_report_at is None:
+            raise HTTPException(status_code=404, detail="这一场还没有生成计票报告，没有可核的纸")
+        return kind, poll, None, None, 0
+
+    submission = (
+        db.query(PollBallotSubmission)
+        .filter(
+            PollBallotSubmission.id == record_id,
+            PollBallotSubmission.poll_id == poll_id,
+        )
+        .first()
+    )
+    if submission is None:
+        if poll is None:
+            raise HTTPException(
+                status_code=404,
+                detail="这张选票所属的选举已被删除（库里查不到码里的场次号），调不出应有的票面",
+            )
+        raise HTTPException(
+            status_code=404,
+            detail="这场选举里没有这个号的选票：可能码抄错了，也可能这张票已被删掉",
+        )
+    # 第几张/共几张要按导出时同一套顺序重算，否则章上的数字对不上纸
+    ordered = sorted(
+        db.query(PollBallotSubmission)
+        .filter(PollBallotSubmission.poll_id == poll.id)
+        .all(),
+        key=lambda row: (row.submitted_at or datetime.min, row.id),
+    )
+    index = next(
+        (no for no, row in enumerate(ordered, 1) if row.id == submission.id), None,
+    )
+    return kind, poll, submission, index, len(ordered)
+
+
+@router.get(
+    "/code-lookup",
+    summary="按校验码调出选票/计票报告应有的样子（仅管理员）",
+)
+def lookup_by_check_code(
+    code: str = Query(..., description="票面章里／报告落款处的校验码"),
+    db: Session = Depends(get_db),
+    _: User = Depends(admin_required),
+):
+    """输码查记录：这串码指向的那张票／那份报告，本来应该长什么样
+
+    纸质件没法重算摘要，只能反过来查库 —— 拿着手里的纸对着屏幕上的记录逐项
+    核：票名、投票人、勾选、章上四数、日期都对得上，就说明纸上的字没人动过。
+
+    只给元信息，「应有的样子」另外走 `/code-lookup/pdf`。
+    """
+    kind, poll, submission, index, total = _resolve_check_code(db, code)
+
+    if kind == "tally":
+        return {
+            "kind": "tally",
+            "code": code.strip().upper(),
+            "poll_id": poll.id,
+            "title": poll.title,
+            "generated_at": poll.tally_report_at,
+            "generated_by": poll.tally_report_by,
+            "has_archive": tally_report_path(poll.id).exists(),
+        }
+
+    names = {row.id: row.name for row in ballot_candidates(db, poll.id)}
+    marks = (
+        db.query(PollBallotMark)
+        .filter(PollBallotMark.submission_id == submission.id)
+        .all()
+    )
+    return {
+        "kind": "ballot",
+        "code": code.strip().upper(),
+        "poll_id": poll.id,
+        "title": poll.title,
+        "anonymous": bool(poll.anonymous),
+        "submitted_at": submission.submitted_at,
+        "index": index,
+        "total": total,
+        "valid": submission.is_valid is not False,
+        # 不记名场次连姓名都不给：码能查到的是记录，不该顺手把「谁投的」
+        # 也泄出去，那正是匿名投票要挡住的东西
+        "owner": None if poll.anonymous else {
+            "name": submission.student_name or "",
+            "no": submission.student_no or "",
+        },
+        "marks": [
+            {
+                "name": row.candidate_name or names.get(row.candidate_id, "（另选他人）"),
+                "mark": row.mark,
+            }
+            for row in marks
+        ],
+    }
+
+
+@router.get(
+    "/code-lookup/pdf",
+    summary="按校验码取「应有票面／报告」（仅管理员）",
+)
+def lookup_by_check_code_pdf(
+    code: str = Query(..., description="票面章里／报告落款处的校验码"),
+    db: Session = Depends(get_db),
+    _: User = Depends(admin_required),
+):
+    """把码指向的那张票／那份报告拿出来，和手里的纸逐项对
+
+    选票是按数据库记录重排的一份：勾选、章上四数、票名、日期与原件一致，
+    但**不印「导出自…导出时间」那行** —— 那是当时导出人的信息，纸上有、
+    重排的副本里没有，印上反而让人以为哪里不对。
+    计票报告直接给存档原件（每场只生成一次、生成即落盘），逐字一致。
+    """
+    kind, poll, submission, index, total = _resolve_check_code(db, code)
+
+    if kind == "tally":
+        path = tally_report_path(poll.id)
+        if not path.exists():
+            raise HTTPException(
+                status_code=404, detail="这一场的报告存档已不在，调不出原件",
+            )
+        content = path.read_bytes()
+    else:
+        config = ballot_config(db, poll.id)
+        candidates = ballot_candidates(db, poll.id)
+        if config is None or not candidates:
+            raise HTTPException(status_code=404, detail="这一场的选票配置已不在，重排不了")
+        content = generate_ballot_pdf(
+            poll, config, candidates, submission,
+            index=index or 1, total=total or 1,
+            show_footer=False,
+            watermark_token=None,
+        )
+
+    return Response(
+        content=content,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": "inline; filename*=utf-8''check-copy.pdf",
+            "Content-Length": str(len(content)),
+            # 核验副本不写访问日志、不改数据：管理员拿着一张纸回来验真，
+            # 不该在谁的名下留一条「下载」记录
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.get(

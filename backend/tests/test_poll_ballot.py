@@ -1,6 +1,7 @@
 """选票模式：创建、填写、有效性、记名/不记名查看与 PDF 导出"""
 from datetime import datetime, timedelta
 import io
+import re
 import zipfile
 
 import httpx
@@ -309,6 +310,16 @@ def test_tally_report_pdf(b, tmp_path):
     assert "符合规定" not in flat, "结论句已改成「本次选举有效」，别再带回旧措辞"
     # 3 名候选人应选 2 名 → 差额，差额率 = 1/2 = 50%
     assert "本次为差额选举（差额率50%）。" in flat
+
+    # 落款处带校验码：码就是这一场在库里的号，印在签字下面、日期上面
+    from app.services.ballot_pdf_service import parse_check_code, poll_check_code
+
+    code = re.search(r"校验码：([0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4})", flat).group(1)
+    assert code == poll_check_code("tally", poll["id"]), "报告的码要指向场次 id"
+    assert parse_check_code(code) == ("tally", poll["id"], 0)
+    code_at = flat.index("校验码：")
+    assert flat.index("监票人：") < code_at, "码在签字下面"
+    assert code_at < flat.rindex("日"), "码在落款日期上面"
 
     # 水印来源段必须和选票分开：两者 file_id 都是 polls.id，共用 pvb 的话
     # 管理员把计票报告传去溯源，会被认成「选票」
@@ -732,7 +743,9 @@ def test_ballot_blank_pdf_download(b):
     page = doc[1].get_text()
     assert "测试党支部委员会委员选票" in page
     assert "候选人甲" in page
-    assert "投票人姓名" not in page, "空白票不印投票人"
+    # 记名场次的空白票留名字位：拿去现场手填的，不印名字、只印横线
+    assert "投票人姓名：" in page.replace("　", "").replace(" ", "")
+    assert "投票人姓名：学生" not in page
     assert "导出自" not in page, "空白票去掉导出信息那行"
     assert "导出时间" not in page
     assert "张/共" not in page, "空白票不带「第x张/共y张」"
@@ -753,6 +766,11 @@ def test_ballot_blank_pdf_download(b):
     )
     assert ("poll_ballot", "支部委员选举_空白选票.pdf") in rows
 
+    # 不记名场次的空白票连名字位都不印：印了就是要求署名
+    anonymous = _create(b, anonymous=True)
+    blank = b.client.get(f"/api/polls/{anonymous['id']}/ballots/blank.pdf").content
+    assert "投票人姓名" not in pymupdf.open(stream=blank, filetype="pdf")[1].get_text()
+
     # 非选举模式的投票没有空白票
     now = datetime.now()
     plain = b.client.post("/api/polls", json={
@@ -768,87 +786,138 @@ def test_ballot_blank_pdf_download(b):
     assert r.status_code == 400
 
 
-def test_ballot_pdf_check_code_catches_edits(b):
-    """章里那串校验码：验原票通过，票面或章被动一下就过不去"""
+def test_check_code_roundtrip():
+    """码是记录的坐标：场次号 + 记录号，往返一致，抄错一位就查不出来"""
+    from app.services.ballot_pdf_service import parse_check_code, poll_check_code
+
+    for kind, poll_id, record_id in (
+        ("ballot", 1, 1), ("ballot", 1234, 98765), ("tally", 1234, 0),
+    ):
+        code = poll_check_code(kind, poll_id, record_id)
+        assert len(code) == 14 and code.count("-") == 2, f"应形如 XXXX-XXXX-XXXX：{code}"
+        assert parse_check_code(code) == (kind, poll_id, record_id)
+        # 小写、空格、少连字符都认得出
+        assert parse_check_code(code.lower().replace("-", " ")) == (kind, poll_id, record_id)
+
+    code = poll_check_code("ballot", 7, 123)
+    for i, char in enumerate(code):
+        if char == "-":
+            continue
+        # 抄错一位：宁可说「码不对」，也绝不能查到另一张票
+        wrong = code[:i] + ("A" if char != "A" else "B") + code[i + 1:]
+        assert parse_check_code(wrong) is None, wrong
+    # 选票的码换个种类位当报告查，校验位对不上
+    assert parse_check_code("T" + code[1:]) is None
+    assert parse_check_code("") is None
+    assert parse_check_code("B12345") is None
+
+
+def test_code_lookup_endpoint(b, tmp_path):
+    """输码查记录：纸质件对着屏幕核，选票重排、报告取存档"""
+    from app.services.ballot_pdf_service import parse_check_code, poll_check_code
+
+    poll = _create(b, anonymous=False)
+    candidates = {c["name"]: c["id"] for c in poll["ballot"]["candidates"]}
+    voter = _client(b, PEOPLE[0][0])
+    assert _submit(voter, poll["id"], [
+        {"candidate_id": candidates["候选人甲"], "mark": "agree"},
+        {"candidate_id": candidates["候选人乙"], "mark": "disagree"},
+    ]).status_code == 200
+    voter.close()
+
+    r = b.client.get(f"/api/polls/{poll['id']}/ballots/pdf")
+    with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
+        pdf = zf.read(zf.namelist()[0])
+
     import pymupdf
+    flat = "".join("".join(p.get_text().split()) for p in pymupdf.open(stream=pdf, filetype="pdf"))
+    code = re.search(r"校验码：([0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4})", flat).group(1)
+    kind, poll_id, record_id = parse_check_code(code)
+    assert kind == "ballot" and poll_id == poll["id"]
 
-    from app.services.ballot_pdf_service import verify_ballot_pdf
+    body = b.client.get("/api/admin/code-lookup", params={"code": code}).json()
+    assert body["kind"] == "ballot"
+    assert body["title"] == poll["title"]
+    assert body["index"] == 1 and body["total"] == 1
+    assert body["owner"]["name"].startswith("学生"), "记名票要显示是谁投的"
+    marks = {row["name"]: row["mark"] for row in body["marks"]}
+    assert marks["候选人甲"] == "agree" and marks["候选人乙"] == "disagree"
+    assert marks["候选人丙"] == "abstain", body["marks"]
 
-    poll = _create(b, anonymous=False)
-    candidates = {c["name"]: c["id"] for c in poll["ballot"]["candidates"]}
-    voter = _client(b, PEOPLE[0][0])
-    assert _submit(voter, poll["id"], [
-        {"candidate_id": candidates["候选人甲"], "mark": "agree"},
+    # 「应有的样子」：勾选和章上四数跟原件一致，但不印导出人那行
+    r = b.client.get("/api/admin/code-lookup/pdf", params={"code": code})
+    assert r.status_code == 200 and r.content[:4] == b"%PDF"
+    copy_flat = "".join(
+        "".join(p.get_text().split()) for p in pymupdf.open(stream=r.content, filetype="pdf")
+    )
+    assert "候选人甲" in copy_flat and "○" in copy_flat and "×" in copy_flat
+    assert f"校验码：{code}" in copy_flat
+    assert "导出自" not in copy_flat, "副本不印当时导出人的信息"
+    assert "本张选票为第1张，共收到1张" in copy_flat
+
+    # 抄错一位：直接报错，绝不拿另一张票糊弄
+    wrong = code[:-1] + ("A" if code[-1] != "A" else "B")
+    assert b.client.get("/api/admin/code-lookup", params={"code": wrong}).status_code == 400
+    assert b.client.get("/api/admin/code-lookup/pdf", params={"code": wrong}).status_code == 400
+    # 码对但库里没这条记录
+    assert b.client.get(
+        "/api/admin/code-lookup", params={"code": "B0000000-XX"},
+    ).status_code == 400
+
+    # 不记名场次：码能查票面，但不给「谁投的」
+    anonymous = _create(b, anonymous=True)
+    ac = {c["name"]: c["id"] for c in anonymous["ballot"]["candidates"]}
+    voter = _client(b, PEOPLE[1][0])
+    assert _submit(voter, anonymous["id"], [
+        {"candidate_id": ac["候选人甲"], "mark": "agree"},
     ]).status_code == 200
     voter.close()
-
-    r = b.client.get(f"/api/polls/{poll['id']}/ballots/pdf")
+    r = b.client.get(f"/api/polls/{anonymous['id']}/ballots/pdf")
     with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
-        pdf = zf.read(zf.namelist()[0])
+        anon_pdf = zf.read(zf.namelist()[0])
+    anon_code = re.search(
+        r"校验码：([0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4})",
+        "".join("".join(p.get_text().split()) for p in pymupdf.open(stream=anon_pdf, filetype="pdf")),
+    ).group(1)
+    body = b.client.get("/api/admin/code-lookup", params={"code": anon_code}).json()
+    assert body["anonymous"] is True and body["owner"] is None
 
-    result = verify_ballot_pdf(pdf)
-    assert result["ok"] is True, result
-    code = result["code"]
-    assert len(code) == 11 and code[5] == "-", f"校验码应形如 XXXXX-XXXXX：{code}"
-
-    # 抹掉票面上的候选人名 —— 内容变了，码还是原来那个
-    doc = pymupdf.open(stream=pdf, filetype="pdf")
-    page = doc[1]
-    page.add_redact_annot(page.search_for("候选人甲")[0])
-    page.apply_redactions()
-    assert verify_ballot_pdf(doc.tobytes())["ok"] is False
-
-    # 抹掉封面章的下半截（「经核验本张为有效票」那两行）
-    doc = pymupdf.open(stream=pdf, filetype="pdf")
-    doc[0].add_redact_annot(pymupdf.Rect(40, 500, 264, 548))
-    doc[0].apply_redactions()
-    assert verify_ballot_pdf(doc.tobytes())["ok"] is False
-
-    # 只改码本身也过不去
-    doc = pymupdf.open(stream=pdf, filetype="pdf")
-    doc[0].add_redact_annot(pymupdf.Rect(40, 514, 264, 548))
-    doc[0].apply_redactions()
-    doc[0].insert_text((60, 535), "校验码：AAAAA-AAAAA", fontsize=9)
-    assert verify_ballot_pdf(doc.tobytes())["ok"] is False
-
-
-def test_ballot_check_endpoint(b):
-    """管理员上传核验：真票通过，空白票只说「没有校验码」"""
-    poll = _create(b, anonymous=False)
-    candidates = {c["name"]: c["id"] for c in poll["ballot"]["candidates"]}
+    # 选举被删掉：票、报告存档一起硬删，码只回一句「已被删除」，不猜、不留档
+    doomed = _create(b, anonymous=False)
+    dc = {c["name"]: c["id"] for c in doomed["ballot"]["candidates"]}
     voter = _client(b, PEOPLE[0][0])
-    assert _submit(voter, poll["id"], [
-        {"candidate_id": candidates["候选人甲"], "mark": "agree"},
+    assert _submit(voter, doomed["id"], [
+        {"candidate_id": dc["候选人甲"], "mark": "agree"},
     ]).status_code == 200
     voter.close()
-
-    r = b.client.get(f"/api/polls/{poll['id']}/ballots/pdf")
+    r = b.client.get(f"/api/polls/{doomed['id']}/ballots/pdf")
     with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
-        pdf = zf.read(zf.namelist()[0])
+        doomed_pdf = zf.read(zf.namelist()[0])
+    doomed_code = re.search(
+        r"校验码：([0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4})",
+        "".join(
+            "".join(p.get_text().split())
+            for p in pymupdf.open(stream=doomed_pdf, filetype="pdf")
+        ),
+    ).group(1)
+    assert b.client.delete(f"/api/polls/{doomed['id']}").status_code == 200
 
-    body = b.client.post(
-        "/api/admin/ballot-check", files={"file": ("选票.pdf", pdf, "application/pdf")},
-    ).json()
-    assert body["ok"] is True and body["code"], body
-
-    blank = b.client.get(f"/api/polls/{poll['id']}/ballots/blank.pdf").content
-    body = b.client.post(
-        "/api/admin/ballot-check", files={"file": ("空白票.pdf", blank, "application/pdf")},
-    ).json()
-    assert body["ok"] is False and body["code"] is None
-    assert "没有校验码" in body["reason"]
-
-    body = b.client.post(
-        "/api/admin/ballot-check", files={"file": ("x.txt", b"hello", "text/plain")},
-    ).json()
-    assert body["ok"] is False and "PDF" in body["reason"]
+    r = b.client.get("/api/admin/code-lookup", params={"code": doomed_code})
+    assert r.status_code == 404, "场次没了就不该给出任何票面"
+    assert "已被删除" in r.json()["detail"], r.json()["detail"]
+    assert b.client.get(
+        "/api/admin/code-lookup/pdf", params={"code": doomed_code},
+    ).status_code == 404
+    # 报告码同一个场次：同样是「已被删除」
+    r = b.client.get(
+        "/api/admin/code-lookup",
+        params={"code": poll_check_code("tally", doomed["id"])},
+    )
+    assert r.status_code == 404 and "已被删除" in r.json()["detail"]
 
     # 普通学生没有这个口子
     voter = _client(b, PEOPLE[0][0])
-    r = voter.post(
-        "/api/admin/ballot-check", files={"file": ("选票.pdf", pdf, "application/pdf")},
-    )
-    assert r.status_code == 403
+    assert voter.get("/api/admin/code-lookup", params={"code": code}).status_code == 403
     voter.close()
 
 
