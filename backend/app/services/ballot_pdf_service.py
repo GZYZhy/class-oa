@@ -282,11 +282,30 @@ def generate_ballot_pdf(
     subtitle = (config.subtitle or "").strip()
 
     # 每张票配一张封面：印机构名和票名两行大字，和纸质票的封面一个样子。
-    # 封面单独一页、不占页数（页码从正文算起），所以放在正文 story 前面
-    cover: list = [Spacer(1, 150)]
+    # 封面单独一页、不占页数（页码从正文算起），所以放在正文 story 前面。
+    #
+    # 位置在**右半页**：横版 A4 竖着对折就是一本小册子，右半页是封面、
+    # 左半页是封底 —— 字排在正中，折完就被折缝从中间劈开了。
+    # 用半页宽的表格顶到正文右缘，左边线正好落在折缝上，字在右半页居中
+    half = usable / 2
+    cover_rows = []
     if org:
-        cover.append(Paragraph(org, styles["cover_org"]))
-    cover += [Paragraph(title, styles["cover_title"]), PageBreak()]
+        cover_rows.append([Paragraph(org, styles["cover_org"])])
+        cover_rows.append([Spacer(1, 12)])
+    cover_rows.append([Paragraph(title, styles["cover_title"])])
+    cover: list = [
+        Spacer(1, 150),
+        Table(
+            cover_rows, colWidths=[half], hAlign="RIGHT",
+            style=TableStyle([
+                ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                ("TOPPADDING", (0, 0), (-1, -1), 0),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+            ]),
+        ),
+        PageBreak(),
+    ]
 
     story = []
     if org:
