@@ -275,18 +275,25 @@
                 </div>
               </template>
 
-              <!-- 选票和计票报告同一套展示，只有末尾那句说明按来源换词 -->
+              <!-- 选票和计票报告同一套展示：3.0.12 起这两份也写文件访问日志了，
+                   核对到就有动作和 IP；更早导出/下载的那批没有记录，只能凭水印说清
+                   「谁、何时」取走的，硬说「不写日志」已经不对了 -->
               <template v-else-if="['poll', 'poll_tally'].includes(watermarkResult.source_type)">
                 <el-icon><CircleCheck /></el-icon>
                 检测到水印：{{ watermarkResult.file_title }}
                 <div class="extract-hint">
                   导出人 <strong>{{ watermarkResult.user_name || watermarkResult.user_no }}</strong>
-                  于 <strong>{{ formatDateTime(watermarkResult.accessed_at) }}</strong> 导出
+                  于 <strong>{{ formatDateTime(watermarkResult.accessed_at) }}</strong>
+                  <template v-if="watermarkResult.log_matched">
+                    <el-tag :type="watermarkResult.action === 'download' ? 'danger' : 'primary'" size="small">
+                      {{ watermarkResult.action === 'download' ? '下载' : '在线查看' }}
+                    </el-tag>
+                    <span v-if="watermarkResult.ip" class="extract-ip">IP {{ watermarkResult.ip }}</span>
+                  </template>
+                  <template v-else>导出</template>
                 </div>
-                <div class="extract-hint">
-                  {{ watermarkResult.source_type === 'poll_tally' ? '计票报告' : '选票' }} PDF
-                  不写文件访问日志，水印记录的是导出人和导出时间
-                </div>
+                <!-- 核对到没核对到，后端各有一句话（写没写历史记录要看版本），别在前端重写 -->
+                <div class="extract-hint">{{ watermarkResult.message }}</div>
               </template>
 
               <template v-else>
