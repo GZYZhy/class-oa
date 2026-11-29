@@ -206,11 +206,12 @@ STAMP_LEAD = 5 * mm
 # 拿着码去后台查，能把这票**应有的样子**调出来 —— 纸、PDF、屏幕三边逐项
 # 对，对得上就说明纸上的字没被改过。
 #
-# 为什么码里要带场次号：删一场投票是连票带报告一起硬删的，而 SQLite 的
-# 自增 id 取的是「当前最大值 +1」，删掉的号会被**重新发出去**。只认记录号
-# 的话，一张旧纸的码可能指到重建后另一场里另一张票上 —— 那比查不到还坏，
-# 等于拿别人的票给伪造件背书。带上场次号，先认场次：场次不在就是「已被
-# 删除」，场次在但票号对不上就是「号不对」，两种都不会错认。
+# 校验位里掺着**这一场的发起时刻**（精确到整分钟）。这么做是为了堵一个真
+# 存在的洞：删一场投票是连票带报告一起硬删的，而 SQLite 的自增 id 取的是
+# 「当前最大值 +1」，删掉的号会被**重新发出去**。删掉一场只有 25 张票的选
+# 举、再建一场 25 人的，新票很可能又拿到同一批号；场次号是最后一场时也会
+# 被复用。号撞上了、纸就对到了别人的票上 —— 比查不到还坏。掺了发起时刻，
+# 号撞上、时刻也撞不上（差一分钟就对不上），校验位当场露馅。
 #
 # 早先做的是「HMAC 全文指纹」，那种码只有在**手上还有 PDF 原件**时才核得
 # 动：纸质件没有原件，而照着纸面手抄永远不可能逐字还原 PDF 文本（空格、
@@ -230,8 +231,20 @@ _CODE_KINDS = {"B": "ballot", "T": "tally"}
 _CODE_KIND_CHARS = {kind: char for char, kind in _CODE_KINDS.items()}
 _CODE_POLL_LEN = 4
 _CODE_RECORD_LEN = 5
+_CODE_CHECK_LEN = 2
 _CODE_POLL_MAX = 32 ** _CODE_POLL_LEN - 1
 _CODE_RECORD_MAX = 32 ** _CODE_RECORD_LEN - 1
+_CODE_EPOCH = datetime(1970, 1, 1)
+
+
+def poll_stamp(created_at: datetime | None) -> int:
+    """场次的「发起时刻」换算成整分钟数，当校验位的盐
+
+    不取模：取模就有循环，隔上几年会转回同一个值，白留个洞。相差一分钟就是
+    两个不同的值，删掉重建的场次不可能撞上。
+    """
+    moment = created_at or _CODE_EPOCH
+    return int((moment - _CODE_EPOCH).total_seconds() // 60)
 
 
 def _check_key() -> bytes:
@@ -242,12 +255,14 @@ def _check_key() -> bytes:
     return hmac.new(secret, b"class-oa/ballot-check/v1", hashlib.sha256).digest()
 
 
-def _check_digits(kind: str, poll_id: int, record_id: int) -> str:
+def _check_digits(kind: str, poll_id: int, record_id: int, stamp: int) -> str:
     """两位校验位：带密钥算的，随便编个号撞不出能过校验的码"""
     digest = hmac.new(
-        _check_key(), f"{kind}|{poll_id}|{record_id}".encode("utf-8"), hashlib.sha256,
+        _check_key(),
+        f"{kind}|{poll_id}|{record_id}|{stamp}".encode("utf-8"),
+        hashlib.sha256,
     ).digest()
-    return "".join(_CHECK_ALPHABET[byte % 32] for byte in digest[:2])
+    return "".join(_CHECK_ALPHABET[byte % 32] for byte in digest[:_CODE_CHECK_LEN])
 
 
 def _encode_number(value: int, length: int) -> str:
@@ -268,10 +283,13 @@ def _decode_number(digits: str) -> int | None:
     return value
 
 
-def poll_check_code(kind: str, poll_id: int, record_id: int = 0) -> str:
+def poll_check_code(
+    kind: str, poll_id: int, record_id: int = 0, created_at: datetime | None = None,
+) -> str:
     """给一条记录发码：种类位 + 场次号 + 记录号 + 校验位，12 位分 4-4-4
 
-    计票报告一场一份，`record_id` 留 0；选票填投票记录 id。
+    计票报告一场一份，`record_id` 留 0；选票填投票记录 id。`created_at` 是这
+    一场的发起时刻 —— 同一场必须传同一个值，校验位靠它认场次。
     """
     if kind not in _CODE_KIND_CHARS:
         raise ValueError(f"不认识的文档种类：{kind}")
@@ -283,7 +301,7 @@ def poll_check_code(kind: str, poll_id: int, record_id: int = 0) -> str:
         _CODE_KIND_CHARS[kind]
         + _encode_number(poll_id, _CODE_POLL_LEN)
         + _encode_number(record_id, _CODE_RECORD_LEN)
-        + _check_digits(kind, poll_id, record_id)
+        + _check_digits(kind, poll_id, record_id, poll_stamp(created_at))
     )
     parts, at = [], 0
     for size in CHECK_CODE_GROUPS:
@@ -292,11 +310,12 @@ def poll_check_code(kind: str, poll_id: int, record_id: int = 0) -> str:
     return "-".join(parts)
 
 
-def parse_check_code(code: str) -> tuple[str, int, int] | None:
-    """把码拆回 `(种类, 场次号, 记录号)`；抄错、少抄、种类位不认识一律 None
+def parse_check_code(code: str) -> tuple[str, int, int, str] | None:
+    """把码拆回 `(种类, 场次号, 记录号, 校验位)`；格式不对一律 None
 
-    宁可回一句「这码不对」，也不能把查到的那条记录当成用户手里那张票 ——
-    码不对还给出内容，等于替伪造件背书。
+    这里只认形状，不判真伪 —— 判真伪要用这一场的发起时刻重算校验位，那一步
+    是 `check_code_matches`。分两步是为了让「码抄错了」和「号被别的场次用掉
+    了」这两种情况各自说清楚。
     """
     raw = re.sub(r"[\s\-]", "", (code or "")).upper()
     raw = "".join(_CODE_REDEEM.get(char, char) for char in raw)
@@ -305,15 +324,26 @@ def parse_check_code(code: str) -> tuple[str, int, int] | None:
     kind = _CODE_KINDS.get(raw[0])
     if kind is None:
         return None
-    poll_digits = raw[1:1 + _CODE_POLL_LEN]
-    record_digits = raw[1 + _CODE_POLL_LEN:1 + _CODE_POLL_LEN + _CODE_RECORD_LEN]
-    poll_id = _decode_number(poll_digits)
-    record_id = _decode_number(record_digits)
+    poll_id = _decode_number(raw[1:1 + _CODE_POLL_LEN])
+    record_id = _decode_number(
+        raw[1 + _CODE_POLL_LEN:1 + _CODE_POLL_LEN + _CODE_RECORD_LEN]
+    )
     if poll_id is None or record_id is None:
         return None
-    if _check_digits(kind, poll_id, record_id) != raw[1 + _CODE_POLL_LEN + _CODE_RECORD_LEN:]:
-        return None
-    return kind, poll_id, record_id
+    return kind, poll_id, record_id, raw[-_CODE_CHECK_LEN:]
+
+
+def check_code_matches(
+    parsed: tuple[str, int, int, str], created_at: datetime | None,
+) -> bool:
+    """拿这一场的发起时刻重算校验位，和码里带的比
+
+    对不上有两种可能：数字抄错了，或者这张纸出自一场已被删除、场次号被后来
+    的场次用掉的选举 —— 两种都不能把记录当成手里那张纸。
+    """
+    kind, poll_id, record_id, given = parsed
+    expected = _check_digits(kind, poll_id, record_id, poll_stamp(created_at))
+    return expected == given
 
 
 def _numbered_canvas(
@@ -669,12 +699,17 @@ def generate_ballot_pdf(
 
     # 封面左下角那枚戳：只盖在已投的票上。前四行说清「算进统计了、是第几张、
     # 什么时候计的、核验下来有没有效」，第五行是防伪的校验码
+    #
+    # 日期取这张票的**提交时刻**，不取导出时刻：同一张票隔几天再导一遍，戳上
+    # 的日期也得一样，否则拿旧纸对着「按码重排」的副本一核，日期先对不上，人
+    # 以为是码失效了。提交时刻是这张票自己的、不会变的数。
     stamp = None
     if show_stamp and submission is not None:
+        stamped_at = submission.submitted_at or exported_at
         stamp = [
             "本张选票数据已计入统计",
             f"本张选票为第{index}张，共收到{total}张",
-            f"计票时间：{exported_at.year}年{exported_at.month}月{exported_at.day}日",
+            f"计票时间：{stamped_at.year}年{stamped_at.month}月{stamped_at.day}日",
             f"经核验本张为{'有效' if valid else '无效'}票",
         ]
 
@@ -684,7 +719,9 @@ def generate_ballot_pdf(
         # 样子，纸、PDF、屏幕三边对得上，就说明纸上的字没人动过
         stamp = [
             *stamp,
-            "校验码：" + poll_check_code("ballot", poll.id, submission.id),
+            "校验码：" + poll_check_code(
+                "ballot", poll.id, submission.id, poll.created_at,
+            ),
         ]
     return _render_ballot(
         poll, config, candidates, submission,
@@ -1232,5 +1269,5 @@ def generate_tally_report_pdf(
         exported_at=exported_at,
         watermark_token=watermark_token,
         # 码指向这一场，谁拿着纸来问，都能把报告应有的一页调出来对
-        code=poll_check_code("tally", poll.id),
+        code=poll_check_code("tally", poll.id, 0, poll.created_at),
     )

@@ -312,11 +312,10 @@ def test_tally_report_pdf(b, tmp_path):
     assert "本次为差额选举（差额率50%）。" in flat
 
     # 落款处带校验码：码就是这一场在库里的号，印在签字下面、日期上面
-    from app.services.ballot_pdf_service import parse_check_code, poll_check_code
+    from app.services.ballot_pdf_service import parse_check_code
 
     code = re.search(r"校验码：([0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4})", flat).group(1)
-    assert code == poll_check_code("tally", poll["id"]), "报告的码要指向场次 id"
-    assert parse_check_code(code) == ("tally", poll["id"], 0)
+    assert parse_check_code(code)[:3] == ("tally", poll["id"], 0), "报告的码要指向场次 id"
     code_at = flat.index("校验码：")
     assert flat.index("监票人：") < code_at, "码在签字下面"
     assert code_at < flat.rindex("日"), "码在落款日期上面"
@@ -373,7 +372,7 @@ def test_tally_report_paginates():
         for i in range(200)
     ]
     pdf = generate_tally_report_pdf(
-        SimpleNamespace(id=1, title="全体代表选举"),
+        SimpleNamespace(id=1, title="全体代表选举", created_at=datetime(2026, 3, 1, 9, 30)),
         {"total_submissions": 33, "valid_count": 32, "invalid_count": 1, "candidates": rows},
         attendees_expected=35, attendees_present=33,
         candidate_total=200, seats=10,
@@ -424,7 +423,7 @@ def test_tally_report_title_fit():
 
     def title_metrics(title):
         pdf = generate_tally_report_pdf(
-            SimpleNamespace(id=1, title="测试"),
+            SimpleNamespace(id=1, title="测试", created_at=datetime(2026, 3, 1, 9, 30)),
             {"total_submissions": 5, "valid_count": 5, "invalid_count": 0, "candidates": rows},
             title=title, attendees_expected=5, attendees_present=5,
             candidate_total=1, seats=1,
@@ -787,29 +786,94 @@ def test_ballot_blank_pdf_download(b):
 
 
 def test_check_code_roundtrip():
-    """码是记录的坐标：场次号 + 记录号，往返一致，抄错一位就查不出来"""
-    from app.services.ballot_pdf_service import parse_check_code, poll_check_code
+    """码是记录的坐标：场次号 + 记录号 + 校验位，往返一致，抄错一位就查不出来"""
+    from datetime import datetime
 
+    from app.services.ballot_pdf_service import (
+        check_code_matches,
+        parse_check_code,
+        poll_check_code,
+    )
+
+    created = datetime(2026, 3, 1, 9, 30)
     for kind, poll_id, record_id in (
         ("ballot", 1, 1), ("ballot", 1234, 98765), ("tally", 1234, 0),
     ):
-        code = poll_check_code(kind, poll_id, record_id)
+        code = poll_check_code(kind, poll_id, record_id, created)
         assert len(code) == 14 and code.count("-") == 2, f"应形如 XXXX-XXXX-XXXX：{code}"
-        assert parse_check_code(code) == (kind, poll_id, record_id)
+        parsed = parse_check_code(code)
+        assert parsed[:3] == (kind, poll_id, record_id)
+        assert check_code_matches(parsed, created) is True
+        # 同一批号、差一分钟的另一个场次：校验位立刻对不上，这正是要防的
+        assert check_code_matches(parsed, datetime(2026, 3, 1, 9, 31)) is False
         # 小写、空格、少连字符都认得出
-        assert parse_check_code(code.lower().replace("-", " ")) == (kind, poll_id, record_id)
+        assert parse_check_code(code.lower().replace("-", " ")) == parsed
 
-    code = poll_check_code("ballot", 7, 123)
+    code = poll_check_code("ballot", 7, 123, created)
     for i, char in enumerate(code):
         if char == "-":
             continue
-        # 抄错一位：宁可说「码不对」，也绝不能查到另一张票
+        # 抄错一位：形状可能还在，但校验位过不了 —— 绝不查到另一张票
         wrong = code[:i] + ("A" if char != "A" else "B") + code[i + 1:]
-        assert parse_check_code(wrong) is None, wrong
+        parsed = parse_check_code(wrong)
+        assert parsed is None or not check_code_matches(parsed, created), wrong
     # 选票的码换个种类位当报告查，校验位对不上
-    assert parse_check_code("T" + code[1:]) is None
+    swapped = parse_check_code("T" + code[1:])
+    assert swapped is None or not check_code_matches(swapped, created)
     assert parse_check_code("") is None
     assert parse_check_code("B12345") is None
+
+
+def _flat_text(pdf: bytes) -> str:
+    import pymupdf
+
+    return "".join(
+        "".join(page.get_text().split())
+        for page in pymupdf.open(stream=pdf, filetype="pdf")
+    )
+
+
+def test_check_code_rejects_recycled_ids(b):
+    """删掉一场再建一场：场次号和票号都会被 SQLite 重新发出去，旧纸的码不能对上新票"""
+    poll = _create(b, anonymous=False)
+    # 先把发起时刻挪到一天前再导票：重建的场次在同一分钟内创建，
+    # 只有把旧场次的时刻拉开，才能确认「差一分钟就认不出」真的生效
+    b.run(
+        "update polls set created_at = datetime(created_at, '-1 day') where id = ?",
+        poll["id"],
+    )
+    candidates = {c["name"]: c["id"] for c in poll["ballot"]["candidates"]}
+    voter = _client(b, PEOPLE[0][0])
+    assert _submit(voter, poll["id"], [
+        {"candidate_id": candidates["候选人甲"], "mark": "agree"},
+    ]).status_code == 200
+    voter.close()
+
+    r = b.client.get(f"/api/polls/{poll['id']}/ballots/pdf")
+    with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
+        old_pdf = zf.read(zf.namelist()[0])
+    old_code = re.search(
+        r"校验码：([0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4})", _flat_text(old_pdf),
+    ).group(1)
+    assert b.client.delete(f"/api/polls/{poll['id']}").status_code == 200
+
+    again = _create(b, anonymous=False)
+    assert again["id"] == poll["id"], "SQLite 会把删掉的场次号重新发出去，这正是要防的"
+    ac = {c["name"]: c["id"] for c in again["ballot"]["candidates"]}
+    voter = _client(b, PEOPLE[1][0])
+    assert _submit(voter, again["id"], [
+        {"candidate_id": ac["候选人甲"], "mark": "agree"},
+    ]).status_code == 200
+    voter.close()
+    assert b.rows("select count(*) from poll_ballot_submissions")[0][0] == 1
+
+    # 号指得到东西、形状也合法，但校验位对不上 —— 不给票面，也不说「号不对」
+    r = b.client.get("/api/admin/code-lookup", params={"code": old_code})
+    assert r.status_code == 404, r.json()
+    assert "已被删除" in r.json()["detail"], r.json()["detail"]
+    assert b.client.get(
+        "/api/admin/code-lookup/pdf", params={"code": old_code},
+    ).status_code == 404
 
 
 def test_code_lookup_endpoint(b, tmp_path):
@@ -832,7 +896,7 @@ def test_code_lookup_endpoint(b, tmp_path):
     import pymupdf
     flat = "".join("".join(p.get_text().split()) for p in pymupdf.open(stream=pdf, filetype="pdf"))
     code = re.search(r"校验码：([0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4})", flat).group(1)
-    kind, poll_id, record_id = parse_check_code(code)
+    kind, poll_id, record_id, _digest = parse_check_code(code)
     assert kind == "ballot" and poll_id == poll["id"]
 
     body = b.client.get("/api/admin/code-lookup", params={"code": code}).json()
@@ -857,8 +921,8 @@ def test_code_lookup_endpoint(b, tmp_path):
 
     # 抄错一位：直接报错，绝不拿另一张票糊弄
     wrong = code[:-1] + ("A" if code[-1] != "A" else "B")
-    assert b.client.get("/api/admin/code-lookup", params={"code": wrong}).status_code == 400
-    assert b.client.get("/api/admin/code-lookup/pdf", params={"code": wrong}).status_code == 400
+    assert b.client.get("/api/admin/code-lookup", params={"code": wrong}).status_code == 404
+    assert b.client.get("/api/admin/code-lookup/pdf", params={"code": wrong}).status_code == 404
     # 码对但库里没这条记录
     assert b.client.get(
         "/api/admin/code-lookup", params={"code": "B0000000-XX"},
@@ -911,7 +975,7 @@ def test_code_lookup_endpoint(b, tmp_path):
     # 报告码同一个场次：同样是「已被删除」
     r = b.client.get(
         "/api/admin/code-lookup",
-        params={"code": poll_check_code("tally", doomed["id"])},
+        params={"code": poll_check_code("tally", 9001, 0, None)},
     )
     assert r.status_code == 404 and "已被删除" in r.json()["detail"]
 
@@ -933,15 +997,21 @@ def test_ballot_pdf_stamp_says_invalid():
         org_name="测试单位机关委员会", ballot_title="测试选票",
         subtitle="", instructions="",
     )
-    poll = SimpleNamespace(id=1, title="某场选举", anonymous=False, end_at=datetime(2026, 12, 5))
+    poll = SimpleNamespace(
+        id=1, title="某场选举", anonymous=False, end_at=datetime(2026, 12, 5),
+        created_at=datetime(2026, 3, 1, 9, 30),
+    )
     candidates = [SimpleNamespace(id=1, name="候选人甲")]
     submission = SimpleNamespace(
         id=1, student_no="2024000001", student_name="学生02", is_valid=False,
+        submitted_at=datetime(2026, 11, 29, 10, 0),
         _ballot_marks=[],
     )
     pdf = generate_ballot_pdf(
         poll, config, candidates, submission,
-        exported_at=datetime(2026, 11, 29, 14, 30), index=3, total=9,
+        # 导出时刻故意放到半个月后：戳上仍应是这张票的提交日，
+        # 否则拿旧纸核「按码重排」的副本，日期先对不上
+        exported_at=datetime(2026, 12, 15, 14, 30), index=3, total=9,
     )
     cover = pymupdf.open(stream=pdf, filetype="pdf")[0].get_text()
     flat = cover.replace("　", "").replace(" ", "")
@@ -969,7 +1039,10 @@ def test_ballot_pdf_cover_long_heading_wraps_at_word():
         ballot_title="北方工业大学理学院学生代表大会代表选举选票",
         subtitle="", instructions="",
     )
-    poll = SimpleNamespace(id=1, title="选票", anonymous=False, end_at=datetime(2026, 12, 5))
+    poll = SimpleNamespace(
+        id=1, title="选票", anonymous=False, end_at=datetime(2026, 12, 5),
+        created_at=datetime(2026, 3, 1, 9, 30),
+    )
     cands = [SimpleNamespace(id=i, name=f"候选{i}") for i in range(1, 4)]
     pdf = generate_ballot_pdf(
         poll, config, cands, None, exported_at=datetime(2026, 11, 29, 14, 30),
