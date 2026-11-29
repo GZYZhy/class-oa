@@ -58,6 +58,30 @@ def _submit(client, pid, marks):
     return client.post(f"/api/polls/{pid}/ballot", json={"marks": marks})
 
 
+def _has_underline_below(page, needle: str) -> bool:
+    """文字下面有没有一条横线
+
+    `<u>` 在 PDF 里不是字体自带的装饰，是 reportlab 单独画的一笔 line，
+    所以只能翻 drawings 找：横着、贴着字底、并且盖住这段字。
+    """
+    hits = page.search_for(needle)
+    if not hits:
+        return False
+    box = hits[0]
+    for drawing in page.get_drawings():
+        for item in drawing["items"]:
+            if item[0] != "l":
+                continue
+            p1, p2 = item[1], item[2]
+            if abs(p1.y - p2.y) > 0.6:
+                continue
+            left, right = sorted((p1.x, p2.x))
+            if (box.y1 - 3 <= p1.y <= box.y1 + 8
+                    and left <= box.x0 + 2 and right >= box.x1 - 2):
+                return True
+    return False
+
+
 def test_ballot_poll_can_grant_managers(b):
     """选票模式也能指定他人共同管理：被授权的人能看、能管这场投票"""
     poll = _create(b)
@@ -655,7 +679,16 @@ def test_ballot_pdf_zip_named_and_anonymous(b):
         assert "导出自投票" not in text, "页脚只写站点大标题，不再写投票名"
         assert "第1张/共1张" in text
         assert "第1页，共1页" in text, "票面页脚要有页码，封面不计入页数"
-        assert "投票人姓名：学生02" in text
+        # 名字压在横线上，横线两边各留半个字的空，取文本时会有空格
+        flat = text.replace("　", "").replace(" ", "")
+        assert "投票人姓名：学生02" in flat
+        assert _has_underline_below(page, "学生02"), "记名票的姓名下面要有一条横线"
+        # 封面左下角那枚戳：说清这张票算进了统计、是第几张、什么时候计的票
+        cover_flat = cover.replace("　", "").replace(" ", "")
+        assert "本张选票数据已计入统计" in cover_flat
+        assert "本张选票为第1张，共收到1张" in cover_flat
+        assert "计票时间：" in cover_flat
+        assert "经核验本张为有效票" in cover_flat
         from app.services.pdf_watermark_service import (
             TOKEN_SOURCE_POLL_BALLOT, extract_watermark, parse_watermark_token,
         )
@@ -704,6 +737,8 @@ def test_ballot_blank_pdf_download(b):
     assert "导出时间" not in page
     assert "张/共" not in page, "空白票不带「第x张/共y张」"
     assert "第1页，共1页" in page, "页码照旧"
+    # 那枚「已计入统计」的戳只盖在已投的票上，空白票光板一张
+    assert "本张选票数据已计入统计" not in doc[0].get_text().replace(" ", "")
 
     from app.services.pdf_watermark_service import (
         TOKEN_SOURCE_POLL_BALLOT, extract_watermark, parse_watermark_token,
@@ -731,6 +766,36 @@ def test_ballot_blank_pdf_download(b):
     assert plain.status_code == 200, plain.text
     r = b.client.get(f"/api/polls/{plain.json()['id']}/ballots/blank.pdf")
     assert r.status_code == 400
+
+
+def test_ballot_pdf_stamp_says_invalid():
+    """无效票的戳写「无效票」；张数、计票日期都跟这张票自己对得上"""
+    from types import SimpleNamespace
+
+    import pymupdf
+
+    from app.services.ballot_pdf_service import generate_ballot_pdf
+
+    config = SimpleNamespace(
+        org_name="测试单位机关委员会", ballot_title="测试选票",
+        subtitle="", instructions="",
+    )
+    poll = SimpleNamespace(id=1, title="某场选举", anonymous=False, end_at=datetime(2026, 12, 5))
+    candidates = [SimpleNamespace(id=1, name="候选人甲")]
+    submission = SimpleNamespace(
+        id=1, student_no="2024000001", student_name="学生02", is_valid=False,
+        _ballot_marks=[],
+    )
+    pdf = generate_ballot_pdf(
+        poll, config, candidates, submission,
+        exported_at=datetime(2026, 11, 29, 14, 30), index=3, total=9,
+    )
+    cover = pymupdf.open(stream=pdf, filetype="pdf")[0].get_text()
+    flat = cover.replace("　", "").replace(" ", "")
+    assert "本张选票为第3张，共收到9张" in flat
+    assert "计票时间：2026年11月29日" in flat
+    assert "经核验本张为无效票" in flat
+    assert "有效票" not in flat.replace("无效票", ""), "无效票别两头都写"
 
 
 def test_ballot_pdf_cover_long_heading_wraps_at_word():
