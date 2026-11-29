@@ -689,8 +689,9 @@ def test_ballot_pdf_zip_named_and_anonymous(b):
         assert "导出自投票" not in text, "页脚只写站点大标题，不再写投票名"
         assert "第1张/共1张" in text
         assert "第1页，共1页" in text, "票面页脚要有页码，封面不计入页数"
-        # 名字压在横线上，横线两边各留半个字的空，取文本时会有空格
-        flat = text.replace("　", "").replace(" ", "")
+        # 名字压在横线上，取文本时「投票人姓名：」与名字可能被表格分到两个
+        # 格子里，所以先去掉所有空白（含换行）再比
+        flat = re.sub(r"\s+", "", text)
         assert "投票人姓名：学生02" in flat
         assert _has_underline_below(page, "学生02"), "记名票的姓名下面要有一条横线"
         # 封面左下角那枚戳：说清这张票算进了统计、是第几张、什么时候计的票
