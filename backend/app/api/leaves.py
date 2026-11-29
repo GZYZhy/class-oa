@@ -392,7 +392,11 @@ def my_proof(
     student: Student = Depends(get_current_student),
     db: Session = Depends(get_db),
 ):
-    """学生只能看自己的证明文件"""
+    """学生只能看自己的证明文件
+
+    证明材料是 PDF 时盖隐写水印（来源码 lep，file_id 指向 leave_requests.id）——
+    和系统生成的请假表用 lea 分开，免得溯源时报成「请假审批表」。照片按原字节发。
+    """
     leave = db.query(LeaveRequest).filter(LeaveRequest.id == leave_id).first()
     if not leave or leave.student_id != student.id:
         raise HTTPException(status_code=404, detail="请假记录不存在")
@@ -572,6 +576,11 @@ def admin_proof(
     user: User = Depends(committee_required),
     db: Session = Depends(get_db),
 ):
+    """班委/管理员看证明文件
+
+    是 PDF 就盖隐写水印（来源码 lep，file_id 指向 leave_requests.id），
+    令牌记的是下这份文件的人。照片按原字节发。
+    """
     leave = db.query(LeaveRequest).filter(LeaveRequest.id == leave_id).first()
     if not leave:
         raise HTTPException(status_code=404, detail="请假记录不存在")

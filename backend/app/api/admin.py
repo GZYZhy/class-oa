@@ -1282,7 +1282,17 @@ async def extract_watermark_from_pdf(
     file: UploadFile = File(..., description="待提取水印的 PDF 文件"),
     db: Session = Depends(get_db),
 ):
-    """上传一份 PDF，提取里面的不可见水印令牌，解析出下载人、时间、文件信息"""
+    """上传一份 PDF，提取里面的不可见水印令牌，解析出下载人、时间、文件信息
+
+    口径：系统直接发出去的裸 PDF 一律带这层水印（成品证明与依据、请假审批表与证明材料、
+    通行证 / 承诺书 / 行驶证、选票与计票报告、导出文件、收集答卷附件、学生备注附件）。
+    例外是本来就公开的东西：通知附件、资料下载、公开公告，以及反馈附件 —— 那些谁都
+    拿得到，打水印没有溯源意义。令牌里的来源段决定 file_id 指哪张表（各表 id 都从 1
+    开始，必然撞号）：ann = 公告文件、exp = 导出文件、lea = 请假审批表、lep = 请假
+    证明材料、evpa = 通行证申请表、evpc = 使用承诺书、evl = 行驶证、pvb = 选票、
+    pvt = 计票报告、crt = 证明（成品与依据/范本）、col = 收集答卷附件、
+    sra = 学生备注附件。
+    """
     # 校验必须是 PDF
     filename = file.filename or ""
     if not filename.lower().endswith(".pdf"):

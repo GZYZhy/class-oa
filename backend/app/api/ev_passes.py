@@ -253,7 +253,11 @@ def my_license(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """学生查看自己的行驶证"""
+    """学生查看自己的行驶证
+
+    是 PDF 就盖隐写水印（来源码 evl，file_id 指向 ev_pass_requests.id）——
+    和申请表（evpa）、承诺书（evpc）分开，免得溯源报错名。照片按原字节发。
+    """
     req = db.query(EvPassRequest).filter(EvPassRequest.id == req_id).first()
     if not req:
         raise HTTPException(status_code=404, detail="申请不存在")
@@ -846,6 +850,11 @@ def admin_license(
     user: User = Depends(committee_required),
     db: Session = Depends(get_db),
 ):
+    """班委及以上查看行驶证
+
+    是 PDF 就盖隐写水印（来源码 evl，file_id 指向 ev_pass_requests.id），
+    令牌记的是下这份文件的人。照片按原字节发。
+    """
     req = db.query(EvPassRequest).filter(EvPassRequest.id == req_id).first()
     if not req:
         raise HTTPException(status_code=404, detail="申请不存在")

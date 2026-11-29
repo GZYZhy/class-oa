@@ -327,7 +327,12 @@ def my_attachment(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """学生查看自己提交的附件"""
+    """学生查看自己提交的附件
+
+    是 PDF 就盖隐写水印（来源码 crt，file_id 指向 certificate_requests.id）：
+    依据/范本是学生自己传的，系统只是转手发出去，泄出去也要能查出「谁取走的」。
+    图片按原字节发。
+    """
     req = db.query(CertificateRequest).filter(CertificateRequest.id == req_id).first()
     if not req:
         raise HTTPException(status_code=404, detail="申请不存在")
@@ -464,7 +469,12 @@ def download_result(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """学生下载自己申请的成品 PDF（仅已通过状态）"""
+    """学生下载自己申请的成品（仅已通过状态）
+
+    成品多半是 PDF：下发时盖隐写水印（来源码 crt，file_id 指向 certificate_requests.id），
+    令牌记「谁、何时、下载了哪一单」，外流后把文件传回溯源接口就能查出来。
+    PNG / zip 之类的成品按原字节发。
+    """
     req = db.query(CertificateRequest).filter(CertificateRequest.id == req_id).first()
     if not req:
         raise HTTPException(status_code=404, detail="申请不存在")
@@ -565,6 +575,11 @@ def admin_attachment(
     user: User = Depends(admin_required),
     db: Session = Depends(get_db),
 ):
+    """管理员查看某条申请的依据/范本
+
+    是 PDF 就盖隐写水印（来源码 crt，file_id 指向 certificate_requests.id），
+    令牌记的是下这份文件的管理员。图片按原字节发。
+    """
     req = db.query(CertificateRequest).filter(CertificateRequest.id == req_id).first()
     if not req:
         raise HTTPException(status_code=404, detail="申请不存在")
@@ -995,7 +1010,11 @@ def admin_download_result(
     user: User = Depends(admin_required),
     db: Session = Depends(get_db),
 ):
-    """管理员下载成品 PDF。班委不可下（用 admin_required 锁住）。"""
+    """管理员下载成品 PDF。班委不可下（用 admin_required 锁住）。
+
+    是 PDF 就盖隐写水印（来源码 crt，file_id 指向 certificate_requests.id），
+    令牌记的是下这份文件的管理员。
+    """
     req = db.query(CertificateRequest).filter(CertificateRequest.id == req_id).first()
     if not req:
         raise HTTPException(status_code=404, detail="申请不存在")
