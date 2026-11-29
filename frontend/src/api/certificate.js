@@ -168,8 +168,8 @@ export function uploadCertificateAttachment(id, files, onProgress) {
  */
 export function downloadCertificateAttachment(id, index, admin = false) {
   const url = admin
-    ? `/api/certificates/${id}/attachment/${index}/admin`
-    : `/api/certificates/${id}/attachment/${index}`
+    ? `/certificates/${id}/attachment/${index}/admin`
+    : `/certificates/${id}/attachment/${index}`
   return request({
     url,
     method: 'get',
@@ -199,8 +199,8 @@ export function downloadCertificateAttachmentsZip(id, onProgress) {
  */
 export function downloadCertificateResult(id, admin = false, onProgress) {
   const url = admin
-    ? `/api/certificates/${id}/result/admin`
-    : `/api/certificates/${id}/result`
+    ? `/certificates/${id}/result/admin`
+    : `/certificates/${id}/result`
   return request({
     url,
     method: 'get',
