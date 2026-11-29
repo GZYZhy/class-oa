@@ -164,6 +164,15 @@ export function downloadBallotPdf(id) {
   })
 }
 
+/** 选票模式：下载一张空白选票 PDF（发起人/共同管理人/管理员） */
+export function downloadBlankBallotPdf(id) {
+  return request({
+    url: `/polls/${id}/ballots/blank.pdf`,
+    method: 'get',
+    responseType: 'blob'
+  })
+}
+
 /** 选举模式：生成计票报告 PDF（每场仅一次，选举结束后） */
 export function createBallotReport(id, data) {
   return request({

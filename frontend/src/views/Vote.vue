@@ -274,27 +274,33 @@
                   </el-table>
                   <div v-if="resultPoll.can_manage" class="vt-tally-actions">
                     <el-button size="small" :loading="exportingBallot" @click="handleExportBallots">
-                      导出选票 PDF
+                      导出选票
                     </el-button>
-                    <!-- 计票报告每场只许生成一次：生成过就只剩「下载」，不给重生成 -->
+                    <!-- 计票报告每场只许生成一次：生成过就只剩「下载」，不给重生成。
+                         两个状态同一个按钮名，靠 title 说清点下去是生成还是下载 -->
                     <el-button
                       v-if="!ballotResult.report_generated_at"
                       size="small"
                       type="primary"
                       :loading="reporting"
                       :disabled="resultPoll.status !== 'closed'"
+                      title="生成一份计票报告，生成后在本页下载"
                       @click="openReportDialog"
                     >
-                      生成计票报告
+                      计票报告
                     </el-button>
                     <el-button
                       v-else
                       size="small"
                       type="primary"
                       :loading="reporting"
+                      title="下载已生成的计票报告"
                       @click="handleDownloadReport"
                     >
-                      下载计票报告
+                      计票报告
+                    </el-button>
+                    <el-button size="small" :loading="blanking" @click="handleDownloadBlankBallot">
+                      空白票
                     </el-button>
                   </div>
                 </template>
@@ -558,6 +564,7 @@ import {
   deletePoll,
   downloadBallotPdf,
   downloadBallotReport,
+  downloadBlankBallotPdf,
   extendPoll,
   getBallotResult,
   getBallotReportSigners,
@@ -630,6 +637,8 @@ const resultPoll = ref({})
 const resultTab = ref('tally')
 const ballotResult = ref(null)
 const exportingBallot = ref(false)
+/** 空白票正在下载 */
+const blanking = ref(false)
 /** 计票报告正在生成/下载 */
 const reporting = ref(false)
 const reportDialog = ref({
@@ -827,7 +836,7 @@ watch(pollLeft, (next, prev) => {
 
 /** 手上正有要花时间的活儿时不自动刷新（点圆圈手动刷还是照常响应） */
 function pollBusy() {
-  return exportingBallot.value || reporting.value ||
+  return exportingBallot.value || blanking.value || reporting.value ||
     ballotViewer.value.visible || reportDialog.value.open
 }
 
@@ -1117,6 +1126,20 @@ async function handleExportBallots() {
     ElMessage.error(errText(e, '导出失败'))
   } finally {
     exportingBallot.value = false
+  }
+}
+
+/** 下载一张空白票：现场打印发下去手填，页脚不带「第x张/共y张」那行 */
+async function handleDownloadBlankBallot() {
+  blanking.value = true
+  try {
+    const blob = await downloadBlankBallotPdf(resultPoll.value.id)
+    saveBlob(blob, `${resultPoll.value.title || '选票'}_空白选票.pdf`)
+    ElMessage.success('已下载空白票')
+  } catch (e) {
+    ElMessage.error(errText(e, '下载空白票失败'))
+  } finally {
+    blanking.value = false
   }
 }
 
@@ -1561,13 +1584,32 @@ watch(
   flex: 1;
 }
 
-/* 表格下面那排按钮：导出选票、生成/下载计票报告，后面跟一句状态说明 */
+/* 表格下面那排按钮：导出选票、计票报告、空白票，后面跟一句状态说明 */
 .vt-tally-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 12px;
+}
+
+/* 间距交给 gap，否则元素默认的 margin-left 叠在上面，变成双倍 */
+.vt-tally-actions .el-button + .el-button {
+  margin-left: 0;
+}
+
+/* 手机上三个按钮平分一行；字挤不下就整行换一个，别缩成竖条 */
+@media (max-width: 768px) {
+  .vt-tally-actions {
+    gap: 6px;
+  }
+
+  .vt-tally-actions .el-button {
+    flex: 1 1 0;
+    min-width: 0;
+    padding-left: 6px;
+    padding-right: 6px;
+  }
 }
 
 .vt-tally-actions .vt-sub {

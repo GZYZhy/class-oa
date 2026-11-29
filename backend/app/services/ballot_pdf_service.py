@@ -221,7 +221,9 @@ def _numbered_canvas(
             self.saveState()
             self.setFont(_ballot_font(), PAGE_NO_SIZE)
             self.setFillColor(PAGE_NO_COLOR)
-            self.drawCentredString(page_w / 2, y, footer)
+            # 空白票不带「导出自…第x张/共y张」，传空串就只剩页码
+            if footer:
+                self.drawCentredString(page_w / 2, y, footer)
             # 页码靠右对齐到正文右缘，和居中的那行各占一边，互不压字
             self.drawRightString(right_x, y, f"第{page_no}页，共{total}页")
             self.restoreState()
@@ -333,8 +335,14 @@ def generate_ballot_pdf(
     index: int = 1,
     total: int = 1,
     watermark_token: str | None = None,
+    show_footer: bool = True,
 ) -> bytes:
-    """生成一张选票 PDF；submission 为空时是空白模板"""
+    """生成一张选票 PDF；submission 为空时是空白模板
+
+    `show_footer=False` 用于下载空白票：页脚那行「导出自…导出时间…第x张/共y张」
+    只对「从系统导出的一摞成品票」有意义，空白票是拿去现场发的，印上第几张
+    反倒让人以为是投过的票。页码照旧。
+    """
     candidates = list(candidates)
     styles = _styles()
     buf = io.BytesIO()
@@ -426,7 +434,7 @@ def generate_ballot_pdf(
         f"导出自“{_site_label()}”，"
         f"导出时间 {exported_at:%Y-%m-%d %H:%M}，"
         f"第{index}张/共{total}张"
-    )
+    ) if show_footer else ""
 
     doc.build(
         cover + story,

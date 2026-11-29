@@ -69,6 +69,7 @@ from ..services import (
 )
 from ..services.list_filters import keyword_like
 from ..services.ballot_pdf_service import (
+    generate_ballot_pdf,
     generate_ballot_zip,
     generate_tally_report_pdf,
     tally_report_path,
@@ -1207,6 +1208,56 @@ def export_ballots_pdf(
     return Response(
         content=content,
         media_type="application/zip",
+        headers={
+            "Content-Disposition": f"attachment; filename*=utf-8''{quote(filename, safe='')}",
+            "Content-Length": str(len(content)),
+        },
+    )
+
+
+@router.get(
+    "/{poll_id}/ballots/blank.pdf",
+    summary="下载一张空白选票 PDF（发起人/管理员）",
+)
+def export_blank_ballot_pdf(
+    poll_id: int,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """打印出来现场发的那张空白票
+
+    和「导出选票」只差两处：没有「导出自…导出时间…第x张/共y张」那行页脚 ——
+    空白票不是某一摞导出成品里的一张，印上张数反倒像已经投过；也没有投票人
+    和任何标记。候选人、填写说明、日期跟真票一模一样，印出来直接能填。
+
+    **不要求已经有人投票**：空白票就是会前印的，投票没开始、一张没投都能下。
+    水印、文件访问日志和导出选票同一套（source 也是 poll_ballot，靠
+    file_title 里的「空白选票」区分）。
+    """
+    poll = _load_manageable(db, poll_id, user, is_admin(user))
+    if poll.mode != "ballot":
+        raise HTTPException(status_code=400, detail="这不是选票模式的投票")
+    config = ballot_config(db, poll.id)
+    candidates = ballot_candidates(db, poll.id)
+    if not config or not candidates:
+        raise HTTPException(status_code=400, detail="这场投票还没有候选人，出不了选票")
+    exported_at = datetime.now()
+    token = make_watermark_token(
+        poll.id, user.student_no, timestamp=int(exported_at.timestamp()),
+        source=TOKEN_SOURCE_POLL_BALLOT,
+    )
+    content = generate_ballot_pdf(
+        poll, config, candidates, None,
+        exported_at=exported_at,
+        watermark_token=token,
+        show_footer=False,
+    )
+    filename = f"{poll.title or '选票'}_空白选票.pdf"
+    _log_poll_download(db, user, poll, "poll_ballot", filename, request)
+    return Response(
+        content=content,
+        media_type="application/pdf",
         headers={
             "Content-Disposition": f"attachment; filename*=utf-8''{quote(filename, safe='')}",
             "Content-Length": str(len(content)),
