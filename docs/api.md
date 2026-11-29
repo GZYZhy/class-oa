@@ -893,7 +893,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 `GET /api/students/{student_id}/remark-attachments/{index}`
 
-按学生 id 和附件下标下载备注附件 权限：班委及以上能看所有人的；普通学生只能看自己的（与备注字段一致）。
+按学生 id 和附件下标下载备注附件 权限：班委及以上能看所有人的；普通学生只能看自己的（与备注字段一致）。 附件是 PDF 时盖隐写水印（来源码 `sra`，`file_id` 是 `students.id`），令牌记 的是「谁取走的」；图片等非 PDF 一律按原字节发，一个字节都不动。
 
 **参数**
 
@@ -1370,7 +1370,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 `GET /api/leaves/{leave_id}/proof`
 
-学生只能看自己的证明文件
+学生只能看自己的证明文件 证明材料是 PDF 时盖隐写水印（来源码 `lep`，`file_id` 是 `leave_requests.id`）—— 和系统生成的请假表用 `lea` 分开，免得溯源时报成「请假审批表」。照片原样发。
 
 **参数**
 
@@ -1424,6 +1424,8 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 ### 下载请假证明文件（班委及以上）
 
 `GET /api/leaves/{leave_id}/proof/admin`
+
+班委/管理员看证明文件；是 PDF 就盖隐写水印（来源码 `lep`），令牌记的是下这份文件的人。
 
 **参数**
 
@@ -2366,7 +2368,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 `GET /api/ev-passes/{req_id}/license`
 
-学生查看自己的行驶证
+学生查看自己的行驶证 行驶证是 PDF 时盖隐写水印（来源码 `evl`，`file_id` 是 `ev_pass_requests.id`）—— 和申请表（`evpa`）、承诺书（`evpc`）分开，免得溯源报错名。照片原样发。
 
 **参数**
 
@@ -2603,6 +2605,8 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 `GET /api/ev-passes/{req_id}/license/admin`
 
+班委及以上查看行驶证；是 PDF 就盖隐写水印（来源码 `evl`），令牌记的是下这份文件的人。
+
 **参数**
 
 | 名称 | 位置 | 必填 | 类型 | 说明 |
@@ -2804,7 +2808,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 `GET /api/certificates/{req_id}/attachment/{index}`
 
-学生查看自己提交的附件
+学生查看自己提交的附件 是 PDF 就盖隐写水印（来源码 `crt`，`file_id` 是 `certificate_requests.id`）： 依据/范本是学生自己传的，系统只是转手发出去，泄出去也要能查出「谁取走的」。 图片按原字节发。
 
 **参数**
 
@@ -2864,7 +2868,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 `GET /api/certificates/{req_id}/result`
 
-学生下载自己申请的成品 PDF（仅已通过状态）
+学生下载自己申请的成品（仅已通过状态） 成品多半是 PDF：下发时盖隐写水印（来源码 `crt`），令牌记「谁、何时、下载了哪一单」， 外流后把文件传回溯源接口就能查出来。PNG / zip 之类的成品按原字节发。
 
 **参数**
 
@@ -2901,6 +2905,8 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 ### 查看申请附件（管理员）
 
 `GET /api/certificates/{req_id}/attachment/{index}/admin`
+
+管理员查看某条申请的依据/范本；是 PDF 就盖隐写水印（来源码 `crt`）， 令牌记的是下这份文件的管理员。
 
 **参数**
 
@@ -3060,7 +3066,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 `GET /api/certificates/{req_id}/result/admin`
 
-管理员下载成品 PDF。班委不可下（用 admin_required 锁住）。
+管理员下载成品 PDF。班委不可下（用 admin_required 锁住）。 是 PDF 就盖隐写水印（来源码 `crt`），令牌记的是下这份文件的管理员。
 
 **参数**
 
@@ -4022,7 +4028,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 `GET /api/collections/{collection_id}/responses/{response_id}/files/{index}`
 
-发起人/管理员可看；答题人也能看**自己**答卷里的图片（回显用）
+发起人/管理员可看；答题人也能看**自己**答卷里的图片（回显用） 附件是 PDF 时盖隐写水印（来源码 `col`，`file_id` 是 `collections.id`）： 指向的是「哪场收集」而不是某一份答卷 —— 匿名口径下也不该从水印里反查是谁交的。 图片按原字节发。
 
 **参数**
 
@@ -5817,6 +5823,28 @@ App 里显示的 6 位码对得上，才把密钥搬到账号上并生成恢复�
 `POST /api/admin/file-access-logs/extract`
 
 上传一份 PDF，提取里面的不可见水印令牌，解析出下载人、时间、文件信息
+
+口径：**系统直接发出去的裸 PDF 一律带这层水印**（成品证明与依据、请假审批表与
+证明材料、通行证/承诺书/行驶证、选票与计票报告、导出文件、收集答卷附件、学生
+备注附件）。例外是本来就公开的东西：通知附件、资料下载、公开公告，以及反馈附件
+—— 那些谁都拿得到，打水印没有溯源意义。
+
+令牌里的来源段决定 `file_id` 指哪张表（各表 id 都从 1 开始，必然撞号）：
+
+| 来源码 | 含义 | `file_id` 指向 |
+| --- | --- | --- |
+| `ann` | 公告文件 | `announcements.id` |
+| `exp` | 导出文件 | `export_requests.id` |
+| `lea` | 请假审批表 | `leave_requests.id` |
+| `lep` | 请假证明材料 | `leave_requests.id` |
+| `evpa` | 电动车通行证申请表 | `ev_pass_requests.id` |
+| `evpc` | 电动车使用承诺书 | `ev_pass_requests.id` |
+| `evl` | 电动车行驶证 | `ev_pass_requests.id` |
+| `pvb` | 选票 | `polls.id` |
+| `pvt` | 计票报告 | `polls.id` |
+| `crt` | 证明（成品与依据/范本） | `certificate_requests.id` |
+| `col` | 收集答卷附件 | `collections.id` |
+| `sra` | 学生备注附件 | `students.id` |
 
 **请求体**（`multipart/form-data`，文件上传）
 

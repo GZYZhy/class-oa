@@ -22,7 +22,7 @@ import httpx
 import pytest
 from types import SimpleNamespace
 
-from conftest import png_bytes
+from conftest import pdf_bytes, png_bytes
 
 PW = "initpass123"
 
@@ -49,6 +49,7 @@ EXTERNAL_PW = "extinit123"
 EXTERNAL_NAME = "外域管理员"
 
 PNG = png_bytes()
+PDF_REAL = pdf_bytes("Sample License")
 # 另一张真 PNG（只差一个字节，用来断言「换图之后拿到的是不是原来那张」）
 PNG2 = PNG[:-20] + bytes([PNG[-20] ^ 0xFF]) + PNG[-19:]
 
@@ -190,6 +191,33 @@ def client_of(ep, who) -> httpx.Client:
     """按名字取一个已登录的客户端；admin 就是主客户端"""
     return {"admin": ep.b.client, "applicant": ep.applicant,
             "cm": ep.cm, "mate": ep.mate, "external": ep.external}[who]
+
+
+def test_the_pdf_license_carries_a_watermark(ep):
+    """行驶证是学生传上来的 PDF，下载时一样要留痕（来源码 evl）
+
+    evl 和申请表/承诺书共用 ev_pass_requests.id，不分开就会溯成「通行证申请表」
+    """
+    from app.services import extract_watermark, parse_watermark_token
+
+    r = ep.applicant.post(
+        "/api/ev-passes",
+        data={"brand": "雅迪", "plate_number": "京A7654321"},
+        files={"license_file": ("license.pdf", PDF_REAL, "application/pdf")},
+    )
+    assert r.status_code == 200, r.text
+    rid = r.json()["id"]
+
+    pdf = ep.applicant.get(f"/api/ev-passes/{rid}/license").content
+    parsed = parse_watermark_token(extract_watermark(pdf))
+    assert parsed, "行驶证里没找到水印"
+    assert parsed["source"] == "evl" and parsed["file_id"] == rid
+    assert parsed["user_no"] == APPLICANT
+
+    # 班委看到的是同一份，但令牌记的是他
+    cm_pdf = ep.cm.get(f"/api/ev-passes/{rid}/license/admin").content
+    cm_parsed = parse_watermark_token(extract_watermark(cm_pdf))
+    assert cm_parsed["source"] == "evl" and cm_parsed["user_no"] == CM
 
 
 # ---------- 批准时定签字 ----------

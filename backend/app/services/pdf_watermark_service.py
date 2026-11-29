@@ -9,8 +9,11 @@
 - 纯 ASCII，避开中文字体嵌入/ToUnicode 乱码问题
 - 用固定前缀 OA-WM: 方便提取时正则匹配
 - source 说明 file_id 是哪张表的主键：ann=公告文件、exp=导出文件、lea=请假审批表、
-  evpa=电动车通行证申请表、evpc=电动车承诺书。几边的 id 各自从 1 开始编号、必然撞号，
-  只凭 id 去查会溯源到别的文件上；上线前写的令牌没有这一段，那时只有公告会打水印，按公告处理。
+  evpa=电动车通行证申请表、evpc=电动车承诺书、pvb=选票、pvt=计票报告、
+  crt=证明（成品与依据）、lep=请假证明材料、evl=行驶证、col=收集答卷附件、
+  sra=学生备注附件。
+  几边的 id 各自从 1 开始编号、必然撞号，只凭 id 去查会溯源到别的文件上；
+  上线前写的令牌没有这一段，那时只有公告会打水印，按公告处理。
   电动车的两份**必须分成两个短码**：它们的 file_id 都是 ev_pass_requests.id、一模一样，
   只有 source 能分辨下载的是申请表还是承诺书。
 
@@ -41,6 +44,14 @@ TOKEN_SOURCE_POLL_BALLOT = "pvb"
 # 计票报告：file_id 同样是 polls.id（和选票同号），但溯源要分清是哪种 PDF ——
 # 共用 pvb 的话，管理员传上一份计票报告，溯源结果会写成「选票」
 TOKEN_SOURCE_POLL_TALLY = "pvt"
+# 材料类：学生自己传上来的 PDF（依据、证明材料、行驶证、答卷附件），系统只是
+# 转手发出去 —— 一样要能溯源到「谁取走的」。四份的 file_id 是各自那张表的主键，
+# 和上面几支同样会撞号，所以一个都不能省
+TOKEN_SOURCE_CERTIFICATE = "crt"    # 证明（成品与依据/范本），file_id = certificate_requests.id
+TOKEN_SOURCE_LEAVE_PROOF = "lep"    # 请假证明材料，file_id = leave_requests.id
+TOKEN_SOURCE_EV_LICENSE = "evl"     # 电动车行驶证，file_id = ev_pass_requests.id
+TOKEN_SOURCE_COLLECTION = "col"     # 文件收集的答卷附件，file_id = collections.id
+TOKEN_SOURCE_STUDENT_REMARK = "sra"  # 学生备注附件，file_id = students.id
 
 # 令牌正则：OA-WM:[来源:]文件ID:账号:时间戳
 # 来源那几个值都是字母开头，不可能和后面的数字抢位，
@@ -55,7 +66,10 @@ TOKEN_SOURCE_POLL_TALLY = "pvt"
 TOKEN_PATTERN = re.compile(
     rf"{TOKEN_PREFIX}(?:({TOKEN_SOURCE_ANNOUNCEMENT}|{TOKEN_SOURCE_EXPORT}|{TOKEN_SOURCE_LEAVE}"
     rf"|{TOKEN_SOURCE_EV_APPLY}|{TOKEN_SOURCE_EV_PROMISE}"
-    rf"|{TOKEN_SOURCE_POLL_BALLOT}|{TOKEN_SOURCE_POLL_TALLY}):)?"
+    rf"|{TOKEN_SOURCE_POLL_BALLOT}|{TOKEN_SOURCE_POLL_TALLY}"
+    rf"|{TOKEN_SOURCE_CERTIFICATE}|{TOKEN_SOURCE_LEAVE_PROOF}"
+    rf"|{TOKEN_SOURCE_EV_LICENSE}|{TOKEN_SOURCE_COLLECTION}"
+    rf"|{TOKEN_SOURCE_STUDENT_REMARK}):)?"
     rf"(\d+):([^:]+):(\d+)"
 )
 

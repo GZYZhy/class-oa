@@ -23,7 +23,7 @@ from zipfile import ZipFile
 import httpx
 import pytest
 
-from conftest import png_bytes
+from conftest import pdf_bytes, png_bytes
 
 PW = "initpass123"
 ADMIN = "2024000001"
@@ -41,6 +41,11 @@ TAILS = {no: tail for no, _name, tail in ROSTER}
 PNG = png_bytes()
 # 后端只看后缀、不解析内容，成品那份要逐字节比对，所以内容随便造但要固定
 PDF = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< >>\n%%EOF\n"
+
+
+# 真的 PDF（fitz 打得开的那种）：上面那个 stub 打不开，走的是「打水印失败就
+# 原样下发」的兜底，验不到水印本身
+PDF_REAL = pdf_bytes("Sample Result")
 
 FORM = {
     "title": "在读证明",
@@ -282,6 +287,59 @@ def test_the_whole_flow_from_submit_to_download(cp):
     assert cp.b.client.get(f"/api/certificates/{rid}/result/admin").status_code == 200
     assert cp.classmate.get(f"/api/certificates/{rid}/result").status_code == 403
     assert cp.cm.get(f"/api/certificates/{rid}/result/admin").status_code == 403, "成品只有管理员能下"
+
+
+def test_the_pdf_result_carries_a_watermark(cp):
+    """成品是真 PDF 时，谁下走的必须带水印（系统直接发出去的裸 PDF 一律留痕）"""
+    from app.services import extract_watermark, parse_watermark_token
+
+    rid = submit(cp)
+    approve(cp, rid)
+    assert upload_result(cp, rid, name="成品证明.pdf", data=PDF_REAL).status_code == 200
+
+    r = cp.applicant.get(f"/api/certificates/{rid}/result")
+    assert r.status_code == 200, r.text
+    parsed = parse_watermark_token(extract_watermark(r.content) or "")
+    assert parsed is not None, "下载到的成品里没找到水印"
+    # 来源段是 crt：溯源要落到「证明申请」这张表，不能按公告/请假那张同号的去查
+    assert parsed["source"] == "crt" and parsed["file_id"] == rid
+    assert parsed["user_no"] == APPLICANT
+    # 水印是不可见文本，正文照旧读得出来
+    import pymupdf
+
+    doc = pymupdf.open(stream=r.content, filetype="pdf")
+    assert "Sample Result" in doc[0].get_text()
+
+    # 管理员从 /result/admin 下到的也是打了水印的一份，令牌记的是他
+    admin_r = cp.b.client.get(f"/api/certificates/{rid}/result/admin")
+    admin_parsed = parse_watermark_token(extract_watermark(admin_r.content) or "")
+    assert admin_parsed["source"] == "crt" and admin_parsed["user_no"] == ADMIN
+
+    # 拿这份 PDF 去溯源，要认出是「谁的证明申请」
+    traced = cp.b.client.post(
+        "/api/admin/file-access-logs/extract",
+        files={"file": ("成品证明.pdf", r.content, "application/pdf")},
+    )
+    assert traced.status_code == 200, traced.text
+    assert traced.json()["source_type"] == "certificate"
+
+
+def test_the_pdf_attachment_carries_a_watermark(cp):
+    """依据/范本是学生自己传的，系统只是转手 —— 一样盖水印"""
+    from app.services import extract_watermark, parse_watermark_token
+
+    rid = submit(cp, files=[("依据.pdf", PDF_REAL, "application/pdf")])
+
+    r = cp.applicant.get(f"/api/certificates/{rid}/attachment/0")
+    assert r.status_code == 200, r.text
+    parsed = parse_watermark_token(extract_watermark(r.content) or "")
+    assert parsed is not None, "附件下载里没找到水印"
+    assert parsed["source"] == "crt" and parsed["file_id"] == rid
+    assert parsed["user_no"] == APPLICANT
+
+    # 图片不是 PDF，一个字节都不该动（水印只盖在 PDF 上）
+    pid = submit(cp, files=[("依据.png", PNG, "image/png")])
+    assert cp.applicant.get(f"/api/certificates/{pid}/attachment/0").content == PNG
 
 
 def test_the_result_can_only_be_uploaded_after_approval(cp):

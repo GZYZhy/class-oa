@@ -324,11 +324,18 @@
                 <template v-else>
                   「{{ watermarkResult.file_title || '文件#' + watermarkResult.file_id }}」
                   <span v-if="watermarkResult.ip" class="extract-ip">IP {{ watermarkResult.ip }}</span>
-                  <!-- 核不到就直说核不到，别让人以为是「查无此人」 -->
+                  <!-- 核不到就直说核不到，别让人以为是「查无此人」。
+                       但证明/请假证明/行驶证/收集附件/备注附件这几类按设计就不写日志，
+                       那句「记录只保留最近一个月」用在这里是误导 —— 直接说按设计不写 -->
                   <div v-if="!watermarkResult.log_matched" class="extract-hint">
-                    访问日志里没找到对应的记录（记录只保留最近一个月，更早的已清理；
-                    也可能是本功能上线前取的文件），只能确定「谁、何时、取了哪个文件」，
-                    不能确定是查看还是下载
+                    <template v-if="NO_LOG_SOURCES.includes(watermarkResult.source_type)">
+                      {{ watermarkResult.message }}
+                    </template>
+                    <template v-else>
+                      访问日志里没找到对应的记录（记录只保留最近一个月，更早的已清理；
+                      也可能是本功能上线前取的文件），只能确定「谁、何时、取了哪个文件」，
+                      不能确定是查看还是下载
+                    </template>
                   </div>
                 </template>
               </template>
@@ -2039,6 +2046,11 @@ const fileAccessPageSize = ref(50)
 const fileAccessFilter = reactive({ user: '', file: '', action: '' })
 // 水印提取结果
 const watermarkResult = ref(null)
+// 这几类材料按设计就不写文件访问日志（令牌是下载那一刻现打的，时间是准的），
+// 所以「没核到日志」要说成「按设计不写」，不能说成「日志丢了」
+const NO_LOG_SOURCES = [
+  'certificate', 'leave_proof', 'evpass_license', 'collection', 'student_remark'
+]
 // 选票校验：输章里那串码查记录，和水印溯源互不相干，各存各的结果
 const checkCode = ref('')
 const lookingUpCode = ref(false)

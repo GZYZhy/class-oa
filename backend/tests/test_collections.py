@@ -19,7 +19,7 @@ from openpyxl import load_workbook
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from conftest import png_bytes
+from conftest import pdf_bytes, png_bytes
 
 PW = "initpass123"
 ADMIN = "2024000001"
@@ -42,6 +42,8 @@ PEOPLE = [
 PNG = png_bytes()
 # 附件题用：后端只看后缀和大小，不解析内容
 PDF = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< >>\n%%EOF\n"
+# 真 PDF（fitz 打得开）：验水印用得上，上面那个 stub 走的是兜底
+PDF_REAL = pdf_bytes("Sample Attachment")
 
 
 def _world(backend, db_name):
@@ -350,7 +352,7 @@ def test_create_submit_all_question_types_and_export(cb):
     attach = cb.client.post(
         f"/api/collections/{cid}/files",
         data={"kind": "file"},
-        files={"file": ("材料.pdf", PDF, "application/pdf")},
+        files={"file": ("材料.pdf", PDF_REAL, "application/pdf")},
     )
     assert attach.status_code == 200, attach.text
     attach_token = attach.json()["token"]
@@ -387,6 +389,19 @@ def test_create_submit_all_question_types_and_export(cb):
     )
     assert file.status_code == 200
     assert file.headers["content-type"].startswith("image/")
+
+    # 附件是 PDF：点开时盖水印（来源 col，file_id 指向收集本身），图片则原样
+    from app.services import extract_watermark, parse_watermark_token
+
+    attach_file = cb.client.get(
+        f"/api/collections/{cid}/responses/{item['id']}/files/1"
+    )
+    assert attach_file.status_code == 200
+    parsed = parse_watermark_token(extract_watermark(attach_file.content))
+    assert parsed, "答卷附件里没找到水印"
+    assert parsed["source"] == "col" and parsed["file_id"] == cid
+    # 令牌记的是「取走这份的人」（这里是发起人），不是交卷的人
+    assert parsed["user_no"] == CREATOR
 
     # 导出：有图片/附件 → zip（答卷.xlsx + 图片/ + 附件/），表和文件一起带走
     exported = cb.client.get(f"/api/collections/{cid}/responses/export")

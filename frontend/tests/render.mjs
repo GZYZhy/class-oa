@@ -2777,6 +2777,21 @@ console.log('\n▶ 系统管理：水印溯源认得请假审批表')
   check(at > 0 && fallback > at, '通用那一支（带 log_matched 的）排在它后面')
 }
 
+console.log('\n▶ 系统管理：按设计不写日志的那几类，措辞不能说成「日志丢了」')
+{
+  const src = readFileSync(`${ROOT}/src/views/Admin.vue`, 'utf8')
+  check(src.includes('const NO_LOG_SOURCES = ['), '有一份「按设计不写日志」的来源清单')
+  for (const code of ['certificate', 'leave_proof', 'evpass_license', 'collection', 'student_remark']) {
+    check(src.includes(`'${code}'`), `清单里有 ${code}`)
+  }
+  // 通用分支里那句「记录只保留最近一个月」只对公告/导出成立；这几类材料
+  // 本来就不写日志，得换后端那句实话
+  const generic = src.slice(src.indexOf('访问日志里没找到对应的记录') - 600)
+  check(generic.slice(0, 900).includes('NO_LOG_SOURCES.includes(watermarkResult.source_type)') &&
+    generic.slice(0, 900).includes('{{ watermarkResult.message }}'),
+    '这几类没核到日志时显示后端说明，不套用「记录只保留一个月」')
+}
+
 console.log('\n▶ 文件公开：删掉的文件，水印溯源要说得出「它已经没了」')
 {
   // 文件公开里的文件被删时，它的查看/下载记录也一并清了。这时再拿一份流出去的

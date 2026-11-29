@@ -55,6 +55,22 @@ def png_bytes() -> bytes:
     )
 
 
+def pdf_bytes(text: str = "Sample PDF") -> bytes:
+    """一页真 PDF，给验水印的用例共用
+
+    水印是写进内容流的，拿几个字节拼个 %PDF- 的头打不开 —— 那种文件走的是
+    「打水印失败就原样下发」的兜底，验不到水印本身。正文用 ASCII：内置字体
+    写不了中文，写进去提取出来是豆腐块
+    """
+    import pymupdf
+
+    doc = pymupdf.open()
+    doc.new_page().insert_text((72, 72), text)
+    blob = doc.tobytes()
+    doc.close()
+    return blob
+
+
 def _free_port() -> int:
     """问系统要一个空闲端口
 

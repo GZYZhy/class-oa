@@ -21,7 +21,7 @@ import httpx
 import pytest
 from pymupdf import open as open_pdf
 
-from conftest import png_bytes
+from conftest import pdf_bytes, png_bytes
 
 PW = "initpass123"
 TAILS = {}
@@ -44,6 +44,7 @@ EXT_LOGIN = "demo_teacher"   # 域外账号：同等权限，也能当签字人
 EXT_NAME = "示例老师"
 
 PNG = png_bytes()
+PDF_REAL = pdf_bytes("Sample Proof")
 
 FORM = {
     "leave_type": "事假",
@@ -497,6 +498,43 @@ def test_the_watermark_points_at_this_table_not_a_same_numbered_notice(sp):
     assert "丙" in data["file_title"], "标题里该有申请人姓名"
     assert data["log_matched"] is False
     assert "访问日志" in data["message"], "得说清「不写日志是按设计的」，别让人当成日志丢了"
+
+
+def test_the_pdf_proof_carries_a_watermark(sp):
+    """证明材料（学生传的 PDF）也要留痕，来源码是 lep —— 和审批表的 lea 分清
+
+    两份的 file_id 都是 leave_requests.id，共用一个来源码的话，传一份证明材料
+    会被溯成「请假审批表」
+    """
+    from app.services import extract_watermark, parse_watermark_token
+
+    r = sp.applicant_client.post(
+        "/api/leaves", data=FORM,
+        files={"proof": ("proof.pdf", PDF_REAL, "application/pdf")},
+    )
+    assert r.status_code == 200, r.text
+    lid = r.json()["id"]
+
+    pdf = sp.applicant_client.get(f"/api/leaves/{lid}/proof").content
+    parsed = parse_watermark_token(extract_watermark(pdf))
+    assert parsed, "证明材料里没找到水印"
+    assert parsed["source"] == "lep" and parsed["file_id"] == lid
+    assert parsed["user_no"] == APPLICANT
+
+    # 班委下到的是同一份文件，但令牌记的是「取走这份的人」
+    cm_pdf = sp.cm_client.get(f"/api/leaves/{lid}/proof/admin").content
+    cm_parsed = parse_watermark_token(extract_watermark(cm_pdf))
+    assert cm_parsed["source"] == "lep" and cm_parsed["user_no"] == CM
+
+    # 溯源：落到「请假证明材料」，不是审批表
+    traced = sp.b.client.post(
+        "/api/admin/file-access-logs/extract",
+        files={"file": ("proof.pdf", pdf, "application/pdf")},
+    ).json()
+    assert traced["found"] is True
+    assert traced["source_type"] == "leave_proof"
+    assert "请假证明材料" in (traced["file_title"] or "")
+    assert traced["user_no"] == APPLICANT
 
 
 # ---------- 操作日志 ----------

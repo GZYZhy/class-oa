@@ -32,7 +32,16 @@ from ..schemas import (
     CertificateRejectRequest,
     CertificateRequestResponse,
 )
-from ..services import account_name, clip, log_operation, notify, recipients, settle_topic
+from ..services import (
+    TOKEN_SOURCE_CERTIFICATE,
+    account_name,
+    clip,
+    log_operation,
+    make_watermark_token,
+    notify,
+    recipients,
+    settle_topic,
+)
 from ..services.list_filters import created_between, keyword_like
 from ..services.review_flow import (
     ADMIN_TODO,
@@ -55,6 +64,7 @@ from .deps import (
     is_committee,
 )
 from ..utils.media_type import guess_media_type
+from ..utils.pdf_download import watermarked_download_response
 
 router = APIRouter(prefix="/api/certificates", tags=["证明开具"])
 
@@ -331,11 +341,16 @@ def my_attachment(
     file_path = ATTACH_DIR / item["file"]
     if not file_path.exists():
         raise HTTPException(status_code=404, detail="附件文件不存在")
-    return FileResponse(
-        str(file_path),
+    # 依据/范本是学生自己传上来的，系统只是转手发出去 —— 一样盖水印，
+    # 传出去了才知道是谁取走的那一份（是 PDF 才盖，图片照旧原样给）
+    return watermarked_download_response(
+        file_path,
         media_type=guess_media_type(item["name"], item["file"]),
         filename=item["name"],
-        content_disposition_type="inline",
+        token=make_watermark_token(
+            req.id, user.student_no, source=TOKEN_SOURCE_CERTIFICATE,
+        ),
+        disposition="inline",
     )
 
 
@@ -467,11 +482,14 @@ def download_result(
         raise HTTPException(status_code=404, detail="成品文件不存在")
     # 证明到手，这件对他就算办完了 —— 「已开好」那条自动算已读
     settle_topic(db, f"certificate:{req.id}", student_no=user.student_no)
-    return FileResponse(
-        str(file_path),
+    # 成品证明是这份系统里最「像公文」的 PDF，谁下走的必须留痕
+    return watermarked_download_response(
+        file_path,
         media_type=guess_media_type(req.result_original_name, req.result_file),
         filename=req.result_original_name or req.result_file,
-        content_disposition_type="attachment",
+        token=make_watermark_token(
+            req.id, user.student_no, source=TOKEN_SOURCE_CERTIFICATE,
+        ),
     )
 
 
@@ -557,11 +575,16 @@ def admin_attachment(
     file_path = ATTACH_DIR / item["file"]
     if not file_path.exists():
         raise HTTPException(status_code=404, detail="附件文件不存在")
-    return FileResponse(
-        str(file_path),
+    # 依据/范本是学生自己传上来的，系统只是转手发出去 —— 一样盖水印，
+    # 传出去了才知道是谁取走的那一份（是 PDF 才盖，图片照旧原样给）
+    return watermarked_download_response(
+        file_path,
         media_type=guess_media_type(item["name"], item["file"]),
         filename=item["name"],
-        content_disposition_type="inline",
+        token=make_watermark_token(
+            req.id, user.student_no, source=TOKEN_SOURCE_CERTIFICATE,
+        ),
+        disposition="inline",
     )
 
 
@@ -985,9 +1008,12 @@ def admin_download_result(
         raise HTTPException(status_code=404, detail="成品文件不存在")
     # 同学生的下载口径：只清下载者自己的（管理员代下不代表学生看过）
     settle_topic(db, f"certificate:{req.id}", student_no=user.student_no)
-    return FileResponse(
-        str(file_path),
+    # 成品证明是这份系统里最「像公文」的 PDF，谁下走的必须留痕
+    return watermarked_download_response(
+        file_path,
         media_type=guess_media_type(req.result_original_name, req.result_file),
         filename=req.result_original_name or req.result_file,
-        content_disposition_type="attachment",
+        token=make_watermark_token(
+            req.id, user.student_no, source=TOKEN_SOURCE_CERTIFICATE,
+        ),
     )

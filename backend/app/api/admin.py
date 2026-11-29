@@ -77,12 +77,17 @@ from ..services import (
     delete_resource,
     reorder_categories,
     TOKEN_SOURCE_ANNOUNCEMENT,
+    TOKEN_SOURCE_CERTIFICATE,
+    TOKEN_SOURCE_COLLECTION,
     TOKEN_SOURCE_EV_APPLY,
+    TOKEN_SOURCE_EV_LICENSE,
     TOKEN_SOURCE_EV_PROMISE,
     TOKEN_SOURCE_EXPORT,
     TOKEN_SOURCE_LEAVE,
+    TOKEN_SOURCE_LEAVE_PROOF,
     TOKEN_SOURCE_POLL_BALLOT,
     TOKEN_SOURCE_POLL_TALLY,
+    TOKEN_SOURCE_STUDENT_REMARK,
     extract_watermark,
     list_all_resources,
     list_share_links,
@@ -1309,7 +1314,14 @@ async def extract_watermark_from_pdf(
     # 两张表的 id 各自从 1 编号、必然撞号，只按 id 查会互相溯错。来源段是后加的，
     # 旧令牌没有：那时只有公告会打水印，但升级前生成的导出 PDF 也长这样，
     # 所以按「先公告、查不到再导出」兜底。几张表都不能互相兜底
-    from ..models import Announcement, EvPassRequest, ExportRequest, LeaveRequest
+    from ..models import (
+        Announcement,
+        CertificateRequest,
+        Collection,
+        EvPassRequest,
+        ExportRequest,
+        LeaveRequest,
+    )
 
     source_code = parsed["source"]
     file_row = None
@@ -1317,38 +1329,71 @@ async def extract_watermark_from_pdf(
     leave_row = None
     ev_pass_row = None
     poll_row = None
+    cert_row = None
+    collection_row = None
+    remark_student = None
 
     # 三处 `not in (...)` 都要把电动车两个来源一起排掉：漏一处，同号的公告 / 导出
     # 就会先被查出来，把电动车的水印溯到一份八竿子打不着的文件上
     if source_code not in (
-        TOKEN_SOURCE_EXPORT, TOKEN_SOURCE_LEAVE,
-        TOKEN_SOURCE_EV_APPLY, TOKEN_SOURCE_EV_PROMISE,
+        TOKEN_SOURCE_EXPORT, TOKEN_SOURCE_LEAVE, TOKEN_SOURCE_LEAVE_PROOF,
+        TOKEN_SOURCE_EV_APPLY, TOKEN_SOURCE_EV_PROMISE, TOKEN_SOURCE_EV_LICENSE,
         TOKEN_SOURCE_POLL_BALLOT, TOKEN_SOURCE_POLL_TALLY,
+        TOKEN_SOURCE_CERTIFICATE, TOKEN_SOURCE_COLLECTION,
+        TOKEN_SOURCE_STUDENT_REMARK,
     ):
         file_row = db.query(Announcement).filter(Announcement.id == parsed["file_id"]).first()
     if file_row is None and source_code not in (
-        TOKEN_SOURCE_ANNOUNCEMENT, TOKEN_SOURCE_LEAVE,
-        TOKEN_SOURCE_EV_APPLY, TOKEN_SOURCE_EV_PROMISE,
+        TOKEN_SOURCE_ANNOUNCEMENT, TOKEN_SOURCE_LEAVE, TOKEN_SOURCE_LEAVE_PROOF,
+        TOKEN_SOURCE_EV_APPLY, TOKEN_SOURCE_EV_PROMISE, TOKEN_SOURCE_EV_LICENSE,
         TOKEN_SOURCE_POLL_BALLOT, TOKEN_SOURCE_POLL_TALLY,
+        TOKEN_SOURCE_CERTIFICATE, TOKEN_SOURCE_COLLECTION,
+        TOKEN_SOURCE_STUDENT_REMARK,
     ):
         export_row = db.query(ExportRequest).filter(ExportRequest.id == parsed["file_id"]).first()
     # 请假与电动车这两支是**正面列表**（不是「排除其他来源」）：来源段是 None 的
     # 老令牌只能是公告或导出，不能落进这两支。写成 `not in (...)` 就反了 ——
     # 那会让 evpa 的令牌去查请假表，撞上一个同号的 LeaveRequest 就溯错成请假表
     if file_row is None and export_row is None and source_code in (
-        None, TOKEN_SOURCE_LEAVE,
+        None, TOKEN_SOURCE_LEAVE, TOKEN_SOURCE_LEAVE_PROOF,
     ):
         leave_row = db.query(LeaveRequest).filter(LeaveRequest.id == parsed["file_id"]).first()
-    # 两个电动车来源共用「同一张申请表」这个 id，先合起来查一次，再按来源决定标题
+    # 电动车的三份共用「同一张申请表」这个 id：系统生成的申请表/承诺书、学生传的
+    # 行驶证，先合起来查一次，再按来源决定标题
     if file_row is None and export_row is None and leave_row is None and source_code in (
-        TOKEN_SOURCE_EV_APPLY, TOKEN_SOURCE_EV_PROMISE,
+        TOKEN_SOURCE_EV_APPLY, TOKEN_SOURCE_EV_PROMISE, TOKEN_SOURCE_EV_LICENSE,
     ):
         ev_pass_row = (
             db.query(EvPassRequest).filter(EvPassRequest.id == parsed["file_id"]).first()
         )
     if (
-        file_row is None and export_row is None
-        and leave_row is None and ev_pass_row is None
+        file_row is None and export_row is None and leave_row is None
+        and ev_pass_row is None
+        and source_code == TOKEN_SOURCE_CERTIFICATE
+    ):
+        cert_row = (
+            db.query(CertificateRequest)
+            .filter(CertificateRequest.id == parsed["file_id"])
+            .first()
+        )
+    if (
+        file_row is None and export_row is None and leave_row is None
+        and ev_pass_row is None and cert_row is None
+        and source_code == TOKEN_SOURCE_COLLECTION
+    ):
+        collection_row = (
+            db.query(Collection).filter(Collection.id == parsed["file_id"]).first()
+        )
+    if (
+        file_row is None and export_row is None and leave_row is None
+        and ev_pass_row is None and cert_row is None and collection_row is None
+        and source_code == TOKEN_SOURCE_STUDENT_REMARK
+    ):
+        remark_student = db.query(Student).filter(Student.id == parsed["file_id"]).first()
+    if (
+        file_row is None and export_row is None and leave_row is None
+        and ev_pass_row is None and cert_row is None and collection_row is None
+        and remark_student is None
         and source_code in (TOKEN_SOURCE_POLL_BALLOT, TOKEN_SOURCE_POLL_TALLY)
     ):
         poll_row = db.query(Poll).filter(Poll.id == parsed["file_id"]).first()
@@ -1395,13 +1440,14 @@ async def extract_watermark_from_pdf(
         log_matched = False
 
     elif leave_row:
-        # 请假审批表也不进文件访问日志（学生和管理员下到的是同一份文件，
-        # 记下来只是一堆噪音），所以同样没有动作和 IP 可核 —— 凭水印
-        # 就能确定「谁、什么时候、下载了哪张表」
-        source_type = "leave"
-        file_title = (
-            f"{leave_row.student_name}的请假审批表（{leave_row.start_at:%Y-%m-%d}）"
-        )
+        # 同一张请假单上有两份 PDF：系统生成的审批表（lea）和学生传上来的证明材料
+        # （lep），file_id 都是 leave_requests.id，只能靠来源段分辨。两份都不进
+        # 文件访问日志（本人和管理员下到的是同一份文件，记下来只是一堆噪音），
+        # 所以没有动作和 IP 可核 —— 凭水印就能确定「谁、什么时候、取了哪份」
+        leave_is_proof = source_code == TOKEN_SOURCE_LEAVE_PROOF
+        source_type = "leave_proof" if leave_is_proof else "leave"
+        what = "请假证明材料" if leave_is_proof else "请假审批表"
+        file_title = f"{leave_row.student_name}的{what}（{leave_row.start_at:%Y-%m-%d}）"
         export_type = None
         export_scope = None
         export_status = None
@@ -1411,20 +1457,63 @@ async def extract_watermark_from_pdf(
         log_matched = False
 
     elif ev_pass_row:
-        # 电动车那两份（申请表 / 承诺书）同样不进文件访问日志，凭水印即可确定下载人。
-        # **两份共用 source_type="evpass"、靠标题区分** —— 少给前端一支 v-else-if，
-        # 反正「哪一份」从标题上一眼就看出来了
-        source_type = "evpass"
+        # 电动车那三份（申请表 / 承诺书 / 行驶证）同样不进文件访问日志，凭水印即可
+        # 确定下载人。**三份共用同一个 ev_pass_requests.id**，只能靠来源段分开；
+        # 申请表与承诺书共用 source_type="evpass"、靠标题区分（少给前端一支
+        # v-else-if，反正「哪一份」从标题上一眼就看出来了），行驶证是学生传的
+        # 材料、另给一支只在通用模板里显示
+        ev_is_license = source_code == TOKEN_SOURCE_EV_LICENSE
+        source_type = "evpass_license" if ev_is_license else "evpass"
         who = ev_pass_row.student.name if ev_pass_row.student else "（学生已删除）"
-        what = (
-            "电动车使用承诺书"
-            if source_code == TOKEN_SOURCE_EV_PROMISE
-            else "电动车通行证申请表"
-        )
+        if ev_is_license:
+            what = "电动车行驶证"
+        elif source_code == TOKEN_SOURCE_EV_PROMISE:
+            what = "电动车使用承诺书"
+        else:
+            what = "电动车通行证申请表"
         # 日期取申请当天（created_at），和下载下来的文件名口径一致；
         # 手工导进来的行可能没有 created_at，退回下载时间，总之别让格式化炸掉
         day = (ev_pass_row.created_at or accessed_at).strftime("%Y-%m-%d")
         file_title = f"{who}的{what}（{day}）"
+        export_type = None
+        export_scope = None
+        export_status = None
+        export_reviewer = None
+        action = None
+        ip = None
+        log_matched = False
+
+    elif cert_row:
+        # 证明这条申请下有两类 PDF：管理员上传的成品、学生传的依据/范本，
+        # 都是 certificate_requests.id，溯源到「哪一单」就够了
+        source_type = "certificate"
+        who = cert_row.student.name if cert_row.student else "（学生已删除）"
+        file_title = f"{who}的证明申请「{cert_row.title or '未命名'}」"
+        export_type = None
+        export_scope = None
+        export_status = None
+        export_reviewer = None
+        action = None
+        ip = None
+        log_matched = False
+
+    elif collection_row:
+        # 答卷附件：file_id 指向收集本身而不是某一份答卷 —— 匿名口径下也不该
+        # 从水印里反查是谁交的，能说清「哪场收集的附件」就够
+        source_type = "collection"
+        file_title = f"收集「{collection_row.title or '未命名'}」的附件"
+        export_type = None
+        export_scope = None
+        export_status = None
+        export_reviewer = None
+        action = None
+        ip = None
+        log_matched = False
+
+    elif remark_student:
+        # 学生备注里的附件：file_id 是 students.id，能说清「谁的备注附件」
+        source_type = "student_remark"
+        file_title = f"{remark_student.name}的备注附件"
         export_type = None
         export_scope = None
         export_status = None
@@ -1487,8 +1576,16 @@ async def extract_watermark_from_pdf(
     # 「没写访问日志」是**按设计**来的，不是「日志丢了」，这行字就是给管理员看的说明
     if source_type == "leave":
         message = "请假审批表按设计不写访问日志，凭水印即可确定下载人"
+    elif source_type == "leave_proof":
+        message = "请假证明材料按设计不写访问日志，凭水印即可确定下载人"
     elif source_type == "evpass":
         message = "电动车两份表按设计不写访问日志，凭水印即可确定下载人"
+    elif source_type == "evpass_license":
+        message = "行驶证按设计不写访问日志，凭水印即可确定下载人"
+    elif source_type in ("certificate", "collection"):
+        message = "这份材料按设计不写访问日志，凭水印即可确定下载人"
+    elif source_type == "student_remark":
+        message = "备注附件按设计不写访问日志，凭水印即可确定下载人"
     elif source_type in ("poll", "poll_tally"):
         what = "计票报告" if source_type == "poll_tally" else "选票"
         message = (
