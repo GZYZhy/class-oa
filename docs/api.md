@@ -1,6 +1,6 @@
 # API 参考
 
-> 版本 3.0.13，共 340 个接口。
+> 版本 3.0.13，共 341 个接口。
 > 本文由 `scripts/gen_api_docs.py` 从 FastAPI 的 OpenAPI 描述自动生成，接口变动后重新运行该脚本即可。
 
 ## 通用约定
@@ -45,7 +45,7 @@
 - 档案查看（5）
 - 通行密钥（6）
 - 二次验证（9）
-- 系统管理（37）
+- 系统管理（38）
 - 健康检查（1）
 
 ## 公开信息
@@ -5789,6 +5789,22 @@ App 里显示的 6 位码对得上，才把密钥搬到账号上并生成恢复�
 
 - `200` `WatermarkExtractResponse` — 成功
   - 字段：`found`、`token`、`file_id`、`user_no`、`user_name`、`file_title`、`accessed_at`、`source_type`、`export_type`、`export_scope`、`export_status`、`export_reviewer`、`action`、`ip`、`log_matched`、`file_deleted`、`message`
+
+### 核验选票 PDF 是否被改过（仅管理员）
+
+`POST /api/admin/ballot-check`
+
+上传一张从系统导出的选票，核对封面章里那串校验码和票面是否还对得上 不用指定是哪场投票：码本身就绑着票面。空白票本来就没有码，会说「没有 校验码」，而不是「被篡改」—— 别把空白票冤枉成改过的票。 这里只做离线核对，不写日志、不改数据：管理员拿着一张打印件回来验真， 不该留下任何痕迹。
+
+**请求体**（`multipart/form-data`，文件上传）
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `file` | string | 是 | 待核验的选票 PDF |
+
+**响应**
+
+- `200` — 成功
 
 ### 学生数据体检（仅管理员）
 

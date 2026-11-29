@@ -90,6 +90,7 @@ from ..services.about_service import (
     put_settings as put_about_settings,
 )
 from ..services import runtime_config, update_service, weather_notify_service, weather_service
+from ..services.ballot_pdf_service import verify_ballot_pdf
 from ..services.data_health_service import check_data as data_health
 from ..services.file_health_service import cleanup_orphans
 from ..services.student_photo_service import photo_path, photo_response, remove_photo, save_photo
@@ -1501,6 +1502,32 @@ async def extract_watermark_from_pdf(
         "file_deleted": file_deleted,
         "message": message,
     }
+
+
+@router.post(
+    "/ballot-check",
+    summary="核验选票 PDF 是否被改过（仅管理员）",
+)
+async def check_ballot_pdf(
+    _: User = Depends(admin_required),
+    file: UploadFile = File(..., description="待核验的选票 PDF"),
+):
+    """上传一张从系统导出的选票，核对封面章里那串校验码和票面是否还对得上
+
+    不用指定是哪场投票：码本身就绑着票面。空白票本来就没有码，会说「没有
+    校验码」，而不是「被篡改」—— 别把空白票冤枉成改过的票。
+
+    这里只做离线核对，不写日志、不改数据：管理员拿着一张打印件回来验真，
+    不该留下任何痕迹。
+    """
+    if not (file.filename or "").lower().endswith(".pdf"):
+        return {"ok": False, "code": None, "reason": "只支持 PDF 文件"}
+    content = await file.read()
+    if not content:
+        return {"ok": False, "code": None, "reason": "文件为空"}
+    if len(content) > 50 * 1024 * 1024:
+        return {"ok": False, "code": None, "reason": "文件过大（上限 50MB）"}
+    return verify_ballot_pdf(content)
 
 
 @router.get(
