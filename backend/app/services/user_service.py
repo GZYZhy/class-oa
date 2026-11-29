@@ -61,6 +61,20 @@ def account_names(db: Session, users: list[User]) -> dict[str, str]:
     }
 
 
+def signer_name(db: Session, value: str | None) -> str | None:
+    """签署人一栏该写姓名：库里记的是姓名，老数据／域外账号会落成学号，显示前换回来
+
+    计票报告生成时写的是 `display_name`，正常就是姓名；但学生表里查不到的账号
+    （早年的、手工插的）会退成学号，纸面签署栏和核验框里再露个学号就不像话了。
+    只换「拿这串去学号列上查得到姓名」的：存的本来就是姓名，查不到，原样返回 ——
+    不做「猜这串是不是学号」的判断，猜错就换个名字上去，比显示学号更糟。
+    """
+    if not value:
+        return value
+    name = db.query(Student.name).filter(Student.student_no == value).scalar()
+    return name or value
+
+
 def default_password(student: Student) -> tuple[str, bool]:
     """
     返回 (默认密码, 是否因缺少身份证号而退化)

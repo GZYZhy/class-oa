@@ -35,6 +35,7 @@ from .user_service import (
     ensure_default_users,
     finish_bootstrap,
     has_real_admin,
+    signer_name,
 )
 from .log_service import (
     account_events,
@@ -138,6 +139,7 @@ __all__ = [
     "ensure_default_users",
     "finish_bootstrap",
     "has_real_admin",
+    "signer_name",
     "log_operation",
     "display_name",
     "account_operations",

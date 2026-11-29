@@ -2725,6 +2725,15 @@ console.log('\n▶ 系统管理：选票校验按校验码查记录')
   const anonAt = src.indexOf('checkLookupResult.data.anonymous')
   check(anonAt > 0 && anonAt < src.indexOf('checkLookupResult.data.owner.name'),
     '不记名投票先挡住，不给投票人')
+
+  // 框里只写这条记录的元信息（第几张、谁投的、何时、算不算有效），勾选不列 ——
+  // 谁投了谁得按「查看应有票面」到票面上看，框里堆一排标签反而喧宾夺主
+  check(!src.includes('checkLookupResult.data.marks'),
+    '框里不列勾选，投了谁按「查看应有票面」看')
+  // 按钮自己写着「查看应有票面」，边上再挂一句「对着纸核…」是废话；
+  // 副本与原件差在哪（不印导出人那行）也是 PDF 自己的事，不占这几行
+  check(!src.includes('对着纸核') && !src.includes('其余与原件一致'),
+    '「查看应有票面」按钮边上不挂说明文字')
 }
 
 console.log('\n▶ 系统管理：水印溯源认得请假审批表')

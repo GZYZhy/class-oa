@@ -383,23 +383,10 @@
                   ，由 {{ checkLookupResult.data.generated_by }} 签署
                 </template>
               </div>
-              <div v-if="checkLookupResult.data.kind === 'ballot'" class="extract-hint">
-                <el-tag
-                  v-for="row in checkLookupResult.data.marks"
-                  :key="row.name"
-                  size="small"
-                  :type="row.mark === 'agree' ? 'success' : row.mark === 'disagree' ? 'danger' : 'info'"
-                  style="margin-right: 6px;"
-                >
-                  {{ row.name }}：{{ row.mark === 'agree' ? '同意' : row.mark === 'disagree' ? '反对' : '弃权' }}
-                </el-tag>
-              </div>
               <div class="extract-hint">
                 <el-button size="small" type="primary" plain :loading="loadingCodePdf" @click="handleCodeLookupPdf">
                   查看应有{{ checkLookupResult.data.kind === 'tally' ? '报告' : '票面' }}
                 </el-button>
-                对着纸核票名、姓名、勾选、章上四数和日期。选票的副本不印「导出自…导出时间」
-                那行（那是当时导出人的信息，纸上有），其余与原件一致
               </div>
             </template>
             <template v-else>
