@@ -102,6 +102,7 @@ from ..services.about_service import (
 )
 from ..services import runtime_config, update_service, weather_notify_service, weather_service
 from ..services.ballot_pdf_service import (
+    check_code_matches,
     generate_ballot_pdf,
     parse_check_code,
     tally_report_path,
@@ -1526,17 +1527,28 @@ def _resolve_check_code(
     """把码解成 (种类, 场次, 那张票, 第几张, 共几张)
 
     先认场次再认票：删选举是连票带报告一起硬删的，而 SQLite 的自增 id 会把
-    删掉的号重新发出去，只认记录号就可能指到重建后另一场里另一张票上。码里
-    带着场次号，场次查不到就干脆说「已被删除」，绝不去猜。
+    删掉的号重新发出去 —— 删掉一场 25 张票的选举、再建一场 25 人的，新票很
+    可能又拿到同一批号。所以校验位里掺了发起时刻：号撞上了，时刻撞不上，重
+    算一遍就对不上，当场认定「这不是这一场」。
     """
     parsed = parse_check_code(code)
     if parsed is None:
         raise HTTPException(
             status_code=400,
-            detail="校验码不对：位数、字符或校验位没对上，请对着票面再抄一遍",
+            detail="校验码不对：位数或字符没对上，请对着票面再抄一遍",
         )
-    kind, poll_id, record_id = parsed
+    kind, poll_id, record_id, _given = parsed
     poll = db.query(Poll).filter(Poll.id == poll_id).first()
+    if poll is not None and not check_code_matches(parsed, poll.created_at):
+        # 号还在，但不是这一场：数字抄错了，或者这张纸出自一场已被删除、
+        # 号被后来的场次顶掉的选举。两种都不能拿现在的记录糊弄
+        raise HTTPException(
+            status_code=404,
+            detail=(
+                "这串码和现在这一场对不上：可能抄错了数字，"
+                "也可能这张纸出自一场已被删除的选举（场次号被后来的场次用掉了）"
+            ),
+        )
 
     if kind == "tally":
         if poll is None:
