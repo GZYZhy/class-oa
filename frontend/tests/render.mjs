@@ -2786,7 +2786,7 @@ console.log('\n▶ 系统管理：按设计不写日志的那几类，措辞不�
   }
   // 通用分支里那句「记录只保留最近一个月」只对公告/导出成立；这几类材料
   // 本来就不写日志，得换后端那句实话
-  const generic = src.slice(src.indexOf('访问日志里没找到对应的记录') - 600)
+  const generic = src.slice(src.indexOf('日志查找失败，可能已被清理') - 600)
   check(generic.slice(0, 900).includes('NO_LOG_SOURCES.includes(watermarkResult.source_type)') &&
     generic.slice(0, 900).includes('{{ watermarkResult.message }}'),
     '这几类没核到日志时显示后端说明，不套用「记录只保留一个月」')
