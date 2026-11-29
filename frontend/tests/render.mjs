@@ -2696,6 +2696,37 @@ console.log('\n▶ 系统管理：计票报告与选票的水印溯源按访问�
     '核不到时用后端那句「从 3.0.12 起才写入文件访问日志」解释，不在前端重写')
 }
 
+console.log('\n▶ 系统管理：选票校验按校验码查记录')
+{
+  // 纸质件没有 PDF 原件可重算摘要，只能反过来查库：输码 → 调出这条记录
+  // 应有的样子 → 拿手里的纸逐项对。这块独立在溯源框下面，不掺水印
+  const src = readFileSync(`${ROOT}/src/views/Admin.vue`, 'utf8')
+  const api = readFileSync(`${ROOT}/src/api/admin.js`, 'utf8')
+
+  check(src.includes('选票校验：'), '文件访问日志 tab 里有「选票校验」入口')
+  check(!src.includes('watermarkResult.check'),
+    '校验码不再挂在水印结果里（水印说「谁取的」，校验码说「该长什么样」）')
+  check(api.includes("url: '/admin/code-lookup'") && api.includes("url: '/admin/code-lookup/pdf'"),
+    '码查询与取「应有票面」各有一个接口')
+
+  const lookupAt = src.indexOf('async function handleCodeLookup()')
+  check(lookupAt > 0, '有按码查记录的方法')
+  const lookupBody = src.slice(lookupAt, lookupAt + 1200)
+  check(lookupBody.includes('e.response?.data?.detail'),
+    '码抄错、选举已删这类话照抄后端，不在前端另编')
+
+  const pdfAt = src.indexOf('async function handleCodeLookupPdf()')
+  check(pdfAt > 0, '有取「应有票面」的方法')
+  const pdfBody = src.slice(pdfAt, pdfAt + 1200)
+  check(pdfBody.includes('URL.createObjectURL') && pdfBody.includes('revokeObjectURL'),
+    'PDF 用 blob 打开，用完回收')
+
+  // 「不记名」这一支必须在显示姓名的分支之前判断，否则匿名票也能露出投票人
+  const anonAt = src.indexOf('checkLookupResult.data.anonymous')
+  check(anonAt > 0 && anonAt < src.indexOf('checkLookupResult.data.owner.name'),
+    '不记名投票先挡住，不给投票人')
+}
+
 console.log('\n▶ 系统管理：水印溯源认得请假审批表')
 {
   // 这块在「文件访问日志」那个 tab 的正文里，SSR 下 tab 正文不渲染 —— 照本节
