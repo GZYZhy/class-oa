@@ -4,6 +4,8 @@
       <div v-if="ballot.org_name" class="bp-org">{{ ballot.org_name }}</div>
       <h3 class="bp-title">{{ ballot.ballot_title || poll?.title }}</h3>
       <div v-if="ballot.subtitle" class="bp-subtitle">{{ ballot.subtitle }}</div>
+      <!-- 记名的选票才印；不记名时后端不下发 submission，这里连一行都不出现 -->
+      <div v-if="voterName" class="bp-voter">投票人姓名：{{ voterName }}</div>
     </div>
 
     <div class="bp-scroll">
@@ -77,6 +79,12 @@ const props = defineProps({
 const emit = defineEmits(['submit', 'close'])
 
 const ballot = computed(() => props.poll?.ballot || {})
+/** 票面右上角的投票人姓名：记名票的 submission 自带 student_name
+ * （分享页是本人，管理页是选中的那个人），不记名时压根没有 submission，
+ * 这里自然为空，一行都不出现 —— 不靠父组件费心传 */
+const voterName = computed(() =>
+  props.poll?.anonymous ? '' : props.submission?.student_name || ''
+)
 const candidates = computed(() => ballot.value.candidates || [])
 const instructions = computed(() =>
   String(ballot.value.instructions || '').split('\n').map((line) => line.trim()).filter(Boolean)
@@ -251,6 +259,11 @@ async function handleSubmit() {
 .bp-subtitle {
   font-size: 12px;
   color: var(--el-text-color-secondary);
+}
+.bp-voter {
+  margin-top: 6px;
+  font-size: 13px;
+  font-weight: 600;
 }
 .bp-scroll {
   /* 滚动只是兜底：默认 100% 缩放下表格要整张看得见，不出现滚动条。

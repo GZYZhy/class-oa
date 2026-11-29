@@ -174,6 +174,7 @@ def _log_file_access(
     db.add(FileAccessLog(
         user_no=user.student_no,
         user_name=account_name(db, user),
+        source="announcement",
         file_id=announcement.id,
         file_title=announcement.title,
         action=action,

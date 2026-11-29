@@ -282,7 +282,9 @@ def test_tally_report_pdf(b, tmp_path):
     assert "到会率83.3%" in flat
     assert "共发出选票5张，收回选票1张" in flat
     assert "收回选票数占发出总数的20%" in flat
-    assert "符合规定" not in flat, "结论句已改成「本次投票有效」，别再带回旧措辞"
+    assert "符合规定" not in flat, "结论句已改成「本次选举有效」，别再带回旧措辞"
+    # 3 名候选人应选 2 名 → 差额，差额率 = 1/2 = 50%
+    assert "本次为差额选举（差额率50%）。" in flat
 
     # 水印来源段必须和选票分开：两者 file_id 都是 polls.id，共用 pvb 的话
     # 管理员把计票报告传去溯源，会被认成「选票」

@@ -15,7 +15,7 @@
       :closable="false"
       show-icon
       class="vb-alert"
-      :title="closed ? '投票已结束，以下是你当时的选择' : '你已经投过票了'"
+      :title="closed ? '以下是你当时的选择' : '你已经投过票了'"
     />
     <el-alert
       v-else-if="!canVote"
@@ -23,7 +23,7 @@
       :closable="false"
       show-icon
       class="vb-alert"
-      :title="closed ? '投票已结束，你没有参与本次投票' : blockReason"
+      :title="closed ? '你没有参与本次投票' : blockReason"
     />
 
     <p v-if="canVote" class="vb-hint">

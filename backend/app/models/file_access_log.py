@@ -26,7 +26,15 @@ class FileAccessLog(Base):
     created_at = Column(DateTime, default=datetime.now, index=True, comment="访问时间")
     user_no = Column(String(20), index=True, comment="访问人学号")
     user_name = Column(String(50), comment="访问人姓名")
-    file_id = Column(Integer, index=True, comment="文件 ID（announcement.id）")
+    # 记的是哪一类文件。几种来源的 id 各自从 1 编号、必然撞号，光看 file_id
+    # 分不清是公告还是某场投票的计票报告 —— 删公告时按 file_id 清日志就会
+    # 连同时号的投票记录一起删掉，所以必须带上这一列
+    source = Column(
+        String(20), default="announcement", index=True,
+        comment="来源：announcement / poll_tally / poll_ballot",
+    )
+    # 公告文件是 announcement.id，计票报告和选票压缩包是 polls.id
+    file_id = Column(Integer, index=True, comment="文件 ID（按 source 决定是哪张表的主键）")
     # 冗余存一份标题：列表页显示标题不用回头 join 公告表，公告后来改了名
     # 也不影响这条历史记录（它记的是「当时取的是哪份」）。
     # 注意别指望它来给已删除的文件留底：文件被删时这条记录本身也会被删
