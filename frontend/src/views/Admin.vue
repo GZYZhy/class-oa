@@ -332,9 +332,7 @@
                       {{ watermarkResult.message }}
                     </template>
                     <template v-else>
-                      访问日志里没找到对应的记录（记录只保留最近一个月，更早的已清理；
-                      也可能是本功能上线前取的文件），只能确定「谁、何时、取了哪个文件」，
-                      不能确定是查看还是下载
+                      日志查找失败，可能已被清理
                     </template>
                   </div>
                 </template>
