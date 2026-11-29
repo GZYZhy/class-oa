@@ -681,6 +681,42 @@ def test_ballot_pdf_zip_named_and_anonymous(b):
         assert "第1页，共1页" in anonymous_text
 
 
+def test_ballot_pdf_cover_long_heading_wraps_at_word():
+    """长机构名、长票名压不进半页时折两行，断点落在词尾，不把词劈开
+
+    以前让 reportlab 按宽度切到哪算哪：21 字票名断成「…学生代表大 /
+    会代表选举选票」，「代表大会」被劈成两半。现在对半分并在前后几个字
+    里挑词尾，「…理学院 / 学生代表大会代表选举选票」。
+    """
+    from types import SimpleNamespace
+
+    import pymupdf
+
+    from app.services.ballot_pdf_service import generate_ballot_pdf
+
+    config = SimpleNamespace(
+        org_name="中共北方工业大学理学院委员会第一次党员代表大会筹备工作领导小组",
+        ballot_title="北方工业大学理学院学生代表大会代表选举选票",
+        subtitle="", instructions="",
+    )
+    poll = SimpleNamespace(id=1, title="选票", anonymous=False, end_at=datetime(2026, 12, 5))
+    cands = [SimpleNamespace(id=i, name=f"候选{i}") for i in range(1, 4)]
+    pdf = generate_ballot_pdf(
+        poll, config, cands, None, exported_at=datetime(2026, 11, 29, 14, 30),
+    )
+    cover = pymupdf.open(stream=pdf, filetype="pdf")[0]
+    rows = []
+    for block in cover.get_text("dict")["blocks"]:
+        for line in block.get("lines", []):
+            txt = "".join(span["text"] for span in line["spans"]).strip()
+            if txt:
+                rows.append(txt)
+    assert "中共北方工业大学理学院委员会" in rows, f"机构名断在了词中间：{rows}"
+    assert "第一次党员代表大会筹备工作领导小组" in rows, f"机构名第二行不对：{rows}"
+    assert "北方工业大学理学院" in rows, f"票名断在了词中间：{rows}"
+    assert "学生代表大会代表选举选票" in rows, f"票名第二行不对：{rows}"
+
+
 def test_ballot_pdf_rows_split_evenly_and_fill_width():
     """每行最多 6 人；不满一行时也铺满页宽、等宽居中，不挤在左边留空列"""
     from app.models import PollBallotCandidate
@@ -735,9 +771,17 @@ def test_ballot_pdf_six_per_row_and_breaks_pages(b):
     with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
         import pymupdf
         doc = pymupdf.open(stream=zf.read(zf.namelist()[0]), filetype="pdf")
-        assert doc.page_count >= 2, "候选人很多时允许换页"
+        assert doc.page_count >= 3, "40 名候选人加封面，至少三页"
         text = "".join(page.get_text() for page in doc)
         # 7 张表共 7 个「另选他人」行标签，说明每行不超过 6 人
         assert text.count("另选他人") == 7
         for name in names:
             assert name in text
+        # 第 1 页是封面、第 2 页是票面第一页，从票面第二页起顶部补「票名 + 续表」
+        for i, page in enumerate(doc):
+            lines = [line.strip() for line in page.get_text().splitlines() if line.strip()]
+            if i >= 2:
+                assert "四十人选举选票" in lines, f"第{i + 1}页页眉没写票名"
+                assert "续表" in lines, f"第{i + 1}页页眉没标续表"
+            else:
+                assert "续表" not in lines, f"第{i + 1}页不该有续表"
