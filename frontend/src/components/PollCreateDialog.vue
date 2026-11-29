@@ -17,13 +17,8 @@
         <el-form-item label="模式">
           <el-radio-group v-model="form.mode" :disabled="isEdit">
             <el-radio value="questionnaire">问卷</el-radio>
-            <el-radio value="ballot">选票</el-radio>
+            <el-radio value="ballot">选举</el-radio>
           </el-radio-group>
-          <div class="pc-tip">
-            {{ form.mode === 'ballot'
-              ? '选票：固定候选人，填写同意、不同意、弃权，适合正式选举'
-              : '问卷：多道题、选项作答，适合意见征集和表决' }}
-          </div>
         </el-form-item>
         <el-form-item label="标题" required>
           <el-input

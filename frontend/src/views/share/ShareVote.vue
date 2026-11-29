@@ -171,7 +171,7 @@
           type="info"
           :closable="false"
           show-icon
-          title="投票已结束，结果待发起人发布"
+          title="结果待发起人发布"
           class="sv-pending"
         />
       </div>
@@ -250,21 +250,21 @@ const ballotNotice = computed(() => {
   if (p.has_voted && p.anonymous) {
     return {
       type: closed ? 'info' : 'success',
-      title: closed ? '投票已结束' : '选票已提交',
-      description: '不记名选票提交后不再提供查看。'
+      title: closed ? '不记名选票提交后不再提供查看' : '选票已提交',
+      description: ''
     }
   }
   if (p.has_voted) {
     return {
       type: 'info',
-      title: closed ? '投票已结束，以下是你当时提交的选票' : '你已经提交过选票，不能改票',
+      title: closed ? '以下是你当时提交的选票' : '你已经提交过选票，不能改票',
       description: ''
     }
   }
   const title = {
-    pending: '投票还没开始，到时间后才能填写',
-    locked: '投票已暂停，等发起人解锁后才能继续',
-    closed: '投票已结束，你没有提交选票'
+    pending: '到时间后才能填写',
+    locked: '等发起人解锁后才能继续',
+    closed: '你没有提交选票'
   }[p.status] || '当前不能填写选票'
   return { type: 'info', title, description: '' }
 })

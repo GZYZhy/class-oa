@@ -1339,10 +1339,13 @@ async def extract_watermark_from_pdf(
         file_title = file_row.title
 
         # 拿令牌去文件访问日志里核对（动作、IP）
+        # 必须锁 source：计票报告/选票的 file_id 也是 polls.id，和公告 id 撞号，
+        # 不锁的话核出来的可能是某场投票那条记录
         matched = (
             db.query(FileAccessLog)
             .filter(
                 FileAccessLog.user_no == parsed["user_no"],
+                FileAccessLog.source == "announcement",
                 FileAccessLog.file_id == parsed["file_id"],
                 FileAccessLog.created_at >= accessed_at - timedelta(seconds=5),
                 FileAccessLog.created_at <= accessed_at + timedelta(seconds=5),
@@ -1416,17 +1419,32 @@ async def extract_watermark_from_pdf(
         # 所以计票报告用了 pvt，不能再跟选票共用 pvb
         poll_is_tally = source_code == TOKEN_SOURCE_POLL_TALLY
         source_type = "poll_tally" if poll_is_tally else "poll"
+        poll_log_source = "poll_tally" if poll_is_tally else "poll_ballot"
         file_title = (
             f"投票“{poll_row.title or '未命名投票'}”的"
             f"{'计票报告' if poll_is_tally else '选票'}"
+        )
+        # 这两份从 3.0.12 起也写文件访问日志了，按来源 + poll id 核对动作和 IP。
+        # 升级前下载的那批没有记录，核不到就是核不到，不硬凑
+        matched = (
+            db.query(FileAccessLog)
+            .filter(
+                FileAccessLog.user_no == parsed["user_no"],
+                FileAccessLog.source == poll_log_source,
+                FileAccessLog.file_id == parsed["file_id"],
+                FileAccessLog.created_at >= accessed_at - timedelta(seconds=5),
+                FileAccessLog.created_at <= accessed_at + timedelta(seconds=5),
+            )
+            .order_by(FileAccessLog.id.desc())
+            .first()
         )
         export_type = None
         export_scope = None
         export_status = None
         export_reviewer = None
-        action = None
-        ip = None
-        log_matched = False
+        action = matched.action if matched else None
+        ip = matched.ip if matched else None
+        log_matched = matched is not None
 
     else:
         # 都不是，就只显示 token 里的基本信息
@@ -1454,7 +1472,11 @@ async def extract_watermark_from_pdf(
         message = "电动车两份表按设计不写访问日志，凭水印即可确定下载人"
     elif source_type in ("poll", "poll_tally"):
         what = "计票报告" if source_type == "poll_tally" else "选票"
-        message = f"{what} PDF 不写访问日志；水印记录导出人、投票和导出时间"
+        message = (
+            f"已核对到{what}的下载记录"
+            if log_matched
+            else f"{what}的下载记录从 3.0.12 起才写入文件访问日志，这份早于该版本，核不到动作和 IP"
+        )
     elif file_deleted:
         message = "该文件已从「文件公开」中删除，它的访问记录也已一并清理"
     else:

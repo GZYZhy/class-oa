@@ -7,12 +7,41 @@
 <template>
   <el-dialog append-to-body
     v-model="visible"
-    :title="`${detail.title || collection.title || '收集'} · 答卷详情`"
     width="900px"
     top="5vh"
     :close-on-click-modal="false"
     @closed="stopPolling"
   >
+    <!-- 标题右边挂一个倒计时小圆圈：数字是距下一轮自动刷新的秒数，点一下立刻刷 -->
+    <template #header="{ titleId, titleClass }">
+      <div class="cr-head-bar">
+        <span
+          :id="titleId"
+          :class="[titleClass, 'cr-head-title']"
+        >{{ dialogTitle }}</span>
+        <!-- 绿色圆环当进度条：每过一秒退一格，退完刷一轮再满上 -->
+        <button
+          v-if="pollLeft > 0"
+          type="button"
+          class="cr-timer"
+          :title="`${pollLeft} 秒后自动刷新，点击立即刷新`"
+          @click="refreshPollNow"
+        >
+          <svg class="cr-timer-ring" viewBox="0 0 24 24" aria-hidden="true">
+            <circle class="cr-timer-track" cx="12" cy="12" :r="RING_R" />
+            <circle
+              :class="['cr-timer-bar', { 'cr-timer-bar--jump': ringJump }]"
+              cx="12"
+              cy="12"
+              :r="RING_R"
+              :stroke-dasharray="RING_C"
+              :stroke-dashoffset="ringOffset"
+            />
+          </svg>
+          <span class="cr-timer-num">{{ pollLeft }}</span>
+        </button>
+      </div>
+    </template>
     <Watermark :text="watermarkText" />
     <div v-loading="loading" class="cr-body">
       <!-- 顶部信息与操作 -->
@@ -348,8 +377,9 @@ import { blobErrorDetail, fetchBlob, saveBlob } from '@/utils/download'
 import { errText } from '@/utils/request'
 import { useUserStore } from '@/store/user'
 
-/** 打开期间的刷新间隔：答卷/未填/统计一起刷 */
-const POLL_INTERVAL = 5000
+/** 自动刷新的间隔秒数：标题右边的小圆圈每秒减一，数到 1 刷一轮再回到 5，
+ *  答卷/未填/统计一起刷 */
+const POLL_SECONDS = 5
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -365,6 +395,11 @@ const visible = computed({
   set: (value) => emit('update:modelValue', value)
 })
 const canDelete = computed(() => userStore.isAdmin)
+
+/** 弹窗标题：详情还没回来时先用列表里那条的标题兜着 */
+const dialogTitle = computed(
+  () => `${detail.value.title || props.collection?.title || '收集'} · 答卷详情`
+)
 
 // 管理员代填：待填名单里选一个人，以他的身份提交一份
 const proxyVisible = ref(false)
@@ -530,10 +565,56 @@ async function refreshAll() {
   }
 }
 
+/** 剩余秒数；0 表示不刷新（收集已结束或弹窗已关），圆圈也随之隐藏 */
+const pollLeft = ref(0)
+/** 圆环半径与周长（描边 3，落在 24 见方的圆里正好） */
+const RING_R = 9.5
+const RING_C = 2 * Math.PI * RING_R
+/** 数字 5 是满环、数到 1 正好退干净 —— 所以分母是 4 段而不是 5 段，
+ *  按 5 段算的话停在 1 时环上还剩五分之一，看着像没走完 */
+const ringOffset = computed(
+  () => RING_C * ((POLL_SECONDS - pollLeft.value) / (POLL_SECONDS - 1))
+)
+/** 刷完把环填满的那一下不要动画：那是新的一轮开始，不该看着它慢慢长回去 */
+const ringJump = ref(false)
+watch(pollLeft, (next, prev) => {
+  if (next <= prev) return
+  ringJump.value = true
+  // 等这一帧的样式算完再撤掉，早了会被合并进同一帧、又动起来
+  setTimeout(() => {
+    ringJump.value = false
+  }, 50)
+})
+
+/** 手上正有要花时间的活儿时不自动刷新（点圆圈手动刷还是照常响应） */
+function pollBusy() {
+  return exporting.value || !!reminding.value || proxyVisible.value
+}
+
 function startPolling() {
   stopPolling()
+  // 弹窗已经关了就别再起：刷新是异步的，回来时可能弹窗早关了
+  if (!visible.value || !detail.value.id) return
   if (detail.value.status === 'closed') return
-  timer = setInterval(refreshAll, POLL_INTERVAL)
+  pollLeft.value = POLL_SECONDS
+  timer = setInterval(() => {
+    pollLeft.value -= 1
+    if (pollLeft.value > 0) return
+    pollLeft.value = POLL_SECONDS
+    // 导出、提醒、代填都要人盯着数据慢慢操作，中途换掉名单/表格会打断手上的事，
+    // 这一轮先跳过
+    if (pollBusy()) return
+    // 刷完再决定要不要继续：这一轮里收集可能刚好结束，结束了就不该再刷
+    refreshAll().then(startPolling)
+  }, 1000)
+}
+
+/** 点小圆圈：不等倒计时，立刻刷一轮 */
+async function refreshPollNow() {
+  if (!pollLeft.value) return
+  pollLeft.value = POLL_SECONDS
+  await refreshAll()
+  startPolling()
 }
 
 function stopPolling() {
@@ -541,6 +622,7 @@ function stopPolling() {
     clearInterval(timer)
     timer = null
   }
+  pollLeft.value = 0
 }
 
 function percent(count, total) {
@@ -665,6 +747,80 @@ onBeforeUnmount(stopPolling)
 </script>
 
 <style scoped>
+/* 标题行：标题 + 倒计时圆圈。右侧留出关闭按钮的位置 */
+.cr-head-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding-right: 28px;
+}
+
+/* 标题过长就省略，别把圆环和关闭按钮挤出去 */
+.cr-head-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 倒计时圆环：数字压在中间，绿色描边每秒退一格，退完刷一轮再满上 */
+.cr-timer {
+  position: relative;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--el-text-color-regular);
+  cursor: pointer;
+}
+
+.cr-timer-ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  /* 从 12 点开始退，不然起点在 3 点方向看着别扭 */
+  transform: rotate(-90deg);
+}
+
+.cr-timer-track {
+  fill: none;
+  stroke: var(--el-border-color-lighter);
+  stroke-width: 3;
+}
+
+.cr-timer-bar {
+  fill: none;
+  stroke: var(--el-color-success);
+  stroke-width: 3;
+  stroke-linecap: round;
+  /* 每秒走一格是跳变，补一段过渡才像进度条在退 */
+  transition: stroke-dashoffset 1s linear;
+}
+
+/* 刷新后环直接满上，不走那 1 秒的「长回去」过程 */
+.cr-timer-bar--jump {
+  transition: none;
+}
+
+.cr-timer-num {
+  position: relative;
+  font-size: 11px;
+  line-height: 24px;
+}
+
+.cr-timer:hover .cr-timer-bar {
+  stroke: var(--el-color-success-dark-2);
+}
+
+.cr-timer:hover .cr-timer-num {
+  color: var(--el-color-success-dark-2);
+}
+
 .cr-body {
   min-height: 260px;
 }

@@ -2,7 +2,7 @@
 
 现场只有填好的电子选票需要导出；空白模板后续可以复用同一个绘制函数。
 
-另有一份**计票报告**（`generate_tally_report_pdf`）：投票结束后由发起人/管理员生成，
+另有一份**计票报告**（`generate_tally_report_pdf`）：选举结束后由发起人/管理员生成，
 是一张竖版 A4 的公文式正文 + 得票情况表 + 监票人/计票人落款。它和选票不是同一版式，
 但字号、字体、水印、页脚这些基础设施是共用的，所以放在同一个模块里。
 """
@@ -35,7 +35,7 @@ from ..utils.pdf_kit import _font, _title_font
 from .pdf_watermark_service import add_invisible_watermark
 
 def _site_label() -> str:
-    """页脚「导出自」后面的名字：站点大标题，不是投票名
+    """页脚「导出自」后面的名字：站点大标题，不是选举名
 
     和前端的页头大标题同源 —— 前端 SITE.name 读 site-config.js 的 name，
     那个值是入口脚本从 .env 的 SITE_NAME 注入的；后端读的也是同一个变量。
@@ -261,7 +261,7 @@ def generate_ballot_pdf(
                 story.append(Paragraph(line, styles["body"]))
 
     story.append(Spacer(1, 18))
-    # 选票日期统一用投票截止日期，不再由填票人自填
+    # 选票日期统一用选举截止日期，不再由填票人自填
     end_at = poll.end_at
     if end_at:
         date_text = f"{end_at.year}年{end_at.month}月{end_at.day}日"
@@ -334,7 +334,7 @@ TALLY_REPORT_DIR = Path(
 
 
 def tally_report_path(poll_id: int) -> Path:
-    """某场投票的计票报告存档路径（一份，文件名就是 poll_id）"""
+    """某场选举的计票报告存档路径（一份，文件名就是 poll_id）"""
     return TALLY_REPORT_DIR / f"{poll_id}.pdf"
 
 
@@ -425,6 +425,23 @@ def _pct(part: int, whole: int) -> str:
         return "0"
     value = round(part * 100 / whole, 1)
     return f"{value:.0f}" if value.is_integer() else f"{value:.1f}"
+
+
+def _election_note(candidate_total: int, seats: int) -> str:
+    """本次是等额还是差额选举；差额的还要报一个差额率
+
+    等额 = 选票上的候选人正好等于应选名额；多出来的都算差额。差额率按公文习惯
+    写「差额人数 / 应选名额」，不是除以候选人总数 —— 差额率和候选人数放在一起
+    算，同一个差额在不同规模下会得出两个数，说不清。
+
+    候选人没配、名额没设（数据不全）就返回空串：宁可少印一句，也别在凭证上
+    写「本次为等额选举」这种可能是错的话。
+    """
+    if candidate_total <= 0 or seats <= 0:
+        return ""
+    if candidate_total <= seats:
+        return "本次为等额选举。"
+    return f"本次为差额选举（差额率{_pct(candidate_total - seats, seats)}%）。"
 
 
 def _sign_flowable(sign: Path | None) -> Image | None:
@@ -527,6 +544,8 @@ def generate_tally_report_pdf(
     title: str = "计票报告",
     attendees_expected: int,
     attendees_present: int,
+    candidate_total: int = 0,
+    seats: int = 0,
     supervisor_name: str = "",
     supervisor_sign: Path | None = None,
     counter_name: str = "",
@@ -553,12 +572,15 @@ def generate_tally_report_pdf(
     valid = int(result.get("valid_count", 0))
     invalid = int(result.get("invalid_count", 0))
     if returned < issued:
-        compare_text = "收回选票数少于发出选票数，本次投票有效。"
+        compare_text = "收回选票数少于发出选票数，本次选举有效。"
     elif returned == issued:
-        compare_text = "收回选票数与发出选票数一致，本次投票有效。"
+        compare_text = "收回选票数与发出选票数一致，本次选举有效。"
     else:
         # 正常走不到（接口拦过），手改库时至少别印出一句自相矛盾的「少于」
         compare_text = "收回选票数多于发出选票数，请核对发放与收回记录。"
+
+    # 等额/差额这一句单独算好，数据不齐时是空串、整段不出现
+    election_note = _election_note(candidate_total, seats)
 
     buf = io.BytesIO()
     page_w, page_h = A4
@@ -583,7 +605,7 @@ def generate_tally_report_pdf(
         ),
         Paragraph(
             "根据相关规定，监票人、计票人在会议主持人的组织下，"
-            "对本次投票进行了监票、计票工作。",
+            "对本次选举进行了监票、计票工作。",
             styles["body"],
         ),
         # 数字两侧一律不留空格：留了空格就等于给 reportlab 一个断点，
@@ -600,6 +622,8 @@ def generate_tally_report_pdf(
             f"经清点核对：有效票{valid}张，无效票{invalid}张。",
             styles["body"],
         ),
+        # 先交代这次是等额还是差额，再看票数 —— 读者判断「得票够不够」的前提
+        *([Paragraph(election_note, styles["body"])] if election_note else []),
         Paragraph("得票情况如下：", styles["body"]),
         Spacer(1, 8),
         _vote_table(list(result.get("candidates") or []), styles, usable),

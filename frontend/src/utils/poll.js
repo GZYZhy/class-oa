@@ -77,10 +77,10 @@ export function canEditBeforeStart(status) {
  * 是误导，他等解锁也投不了。两条调换就反了，测试盯着这个顺序。
  */
 export function voteBlockReason(p = {}) {
-  if (p.status === 'pending') return '投票还没开始，到时间后才能作答'
+  if (p.status === 'pending') return '到时间后才能作答'
   if (p.status === 'closed') return '投票已结束'
   if (!p.is_target) return '你不在本次投票的表决范围内，只能看题目'
-  if (p.status === 'locked') return '投票已暂停，等发起人解锁后才能继续投'
+  if (p.status === 'locked') return '等发起人解锁后才能继续投'
   return '现在不能投票'
 }
 
@@ -300,5 +300,54 @@ export function formFromPoll(poll) {
     targets: [],
     questions: questionsFromPoll(poll),
     ballot: ballotFromPoll(poll.ballot)
+  }
+}
+
+/** 应当选的候选人：按同意票取满应选名额，末位同票的一起算当选
+ *
+ *  排序：同意票从高到低，同票的按选票上的顺序（`candidates` 本身就是票面顺序，
+ *  下标兜底）。门槛取第 seats 名的票数，凡「>= 门槛」的全收 —— 不硬切前 N 个，
+ *  否则并列的第 N+1 名会被悄悄丢掉。
+ *
+ *  同票要不要报警，看它有没有真的挤掉别人：票数**严格高于**末位的人一定占住了
+ *  名额，并列的那一组只在剩下的名额里抢。所以 A15 B15 C14 D13 选 3 人名单是
+ *  A、B、C，D 差一票落选 —— 一个名次都不含糊，不该报并列；而 A15 B14 C14 D14
+ *  选 3 人时 B/C/D 三人抢两个名额，才算溢出。
+ *
+ *  返回 null 表示给不出结论（没有候选人、名额没配）。
+ */
+export function electedList(candidates, seats) {
+  const limit = Number(seats || 0)
+  const rows = (candidates || [])
+    .map((c, i) => ({ ...c, order: i }))
+    .sort((a, b) => b.agree - a.agree || a.order - b.order)
+  if (!limit || !rows.length) return null
+
+  // 候选人比名额还少：全当选，不用切
+  const last = rows[Math.min(limit, rows.length) - 1]
+  const list = rows.filter((c) => c.agree >= last.agree)
+  const stable = list.filter((c) => c.agree > last.agree).length
+  const overflow = list.length > limit
+  const tied = list.filter((c) => c.agree === last.agree)
+  // 名字一多就铺满一行，列前五个够点人了，剩下的只报人数
+  const tiedNames = tied.slice(0, 5).map((c) => c.name).join('、')
+  const low = list.filter((c) => c.percent < 50)
+
+  return {
+    // 溢出的是「从第 stable 名开始的那一组并列」，整组都标：只标末位几个会让人
+    // 以为前面几个稳赢，而这一组里谁上谁下本来就分不出来
+    list: list.map((c, i) => ({ ...c, tie: overflow && i >= stable })),
+    // 末位同票把人顶出名额：说明截在第几名本来就有争议，得人工核
+    tieNote: !overflow
+      ? ''
+      : stable === 0
+        ? `全部 ${tied.length} 人同为 ${last.agree} 票，无法按票数区分名次，请另行表决或协商`
+        : `第 ${stable + 1} 名起有 ${tied.length} 人同为 ${last.agree} 票（${tiedNames}${
+            tied.length > 5 ? ` 等 ${tied.length} 人` : ''
+          }），按「同票同当选」算共 ${list.length} 人，多于应选 ${limit} 名，请核实`,
+    // 当选了但同意率不过半：这个结果站不住，得提醒
+    lowNote: low.length
+      ? `${low.map((c) => `${c.name}（${c.percent}%）`).join('、')} 同意率不足 50%，虽票数靠前但未过半数`
+      : ''
   }
 }

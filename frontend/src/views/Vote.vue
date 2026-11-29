@@ -68,7 +68,7 @@
               <span>{{ row.title }}</span>
               <!-- 记名不标注、不记名要标出来（用户口径） -->
               <el-tag v-if="row.anonymous" type="warning" size="small" effect="plain">不记名</el-tag>
-              <el-tag v-if="row.mode === 'ballot'" type="success" size="small" effect="plain">选票</el-tag>
+              <el-tag v-if="row.mode === 'ballot'" type="success" size="small" effect="plain">选举</el-tag>
             </div>
             <div v-if="row.description" class="vt-sub">{{ markdownPreview(row.description) }}</div>
           </template>
@@ -110,7 +110,7 @@
             <div class="vt-actions">
               <!-- 主按钮不分管理权：和普通参与者一样进统一的投票页（那里按
                    in_scope / 能否投 / 投没投 / 结果发布没发布决定显示什么）；
-                   发起人看实时状态走右边「管理」下拉 -->
+                   发起人看状态与导出走右边「管理」下拉 -->
               <el-button link type="primary" @click="openMainAction(row)">
                 {{ actionText(row) }}
               </el-button>
@@ -126,9 +126,9 @@
                 <template #dropdown>
                   <el-dropdown-menu>
                     <el-dropdown-item command="edit">编辑</el-dropdown-item>
-                    <!-- 票数和名单本来就在同一个弹窗的两个标签页里，分成两个菜单项
-                         反而要多猜一次「我想看的那个在哪」，合并成「实时状态」 -->
-                    <el-dropdown-item command="status">实时状态</el-dropdown-item>
+                    <!-- 票数、名单、导出都在同一个弹窗里，分成多个菜单项
+                         反而要多猜一次「我想看的那个在哪」，合并成「状态与导出」 -->
+                    <el-dropdown-item command="status">状态与导出</el-dropdown-item>
                     <el-dropdown-item v-if="row.can_edit_managers" command="managers">
                       管理授权
                     </el-dropdown-item>
@@ -175,7 +175,7 @@
       </el-tabs>
     </div>
 
-    <!-- ========== 实时状态弹窗（管理入口：实时状态；票数 / 名单两个标签页） ========== -->
+    <!-- ========== 状态与导出弹窗（管理入口：状态与导出；票数 / 名单两个标签页） ========== -->
     <el-dialog append-to-body
       v-model="resultVisible"
       :title="resultPoll.title || '投票'"
@@ -241,6 +241,24 @@
             <template v-if="resultPoll.results_visible">
               <template v-if="resultPoll.mode === 'ballot'">
                 <template v-if="ballotResult">
+                  <!-- 投票结束后先给结论：谁应当选。末位并列、同意率不过半都在下面点出来 -->
+                  <div v-if="elected" class="vt-elected">
+                    <div class="vt-elected-head">
+                      应当选的候选人
+                      <span class="vt-sub">应选 {{ elected.seats }} 名，按同意票从高到低，同票按选票上的顺序</span>
+                    </div>
+                    <ol class="vt-elected-list">
+                      <li v-for="(c, i) in elected.list" :key="i">
+                        <span class="vt-elected-name">
+                          {{ i + 1 }}. {{ c.name }}<span v-if="c.is_writein">[另选]</span>
+                          <span v-if="c.tie" class="vt-elected-tie">同票并列</span>
+                        </span>
+                        <span class="vt-sub">同意 {{ c.agree }} 票 · {{ c.percent }}%</span>
+                      </li>
+                    </ol>
+                    <p v-if="elected.tieNote" class="vt-elected-warn">{{ elected.tieNote }}</p>
+                    <p v-if="elected.lowNote" class="vt-elected-warn">{{ elected.lowNote }}</p>
+                  </div>
                   <el-table :data="ballotResult.candidates" size="small" border>
                     <el-table-column label="候选人" min-width="130">
                       <template #default="{ row }">
@@ -278,7 +296,6 @@
                     >
                       下载计票报告
                     </el-button>
-                    <span class="vt-sub">{{ reportHint }}</span>
                   </div>
                 </template>
                 <el-empty v-else description="还没有选票统计" :image-size="80" />
@@ -561,6 +578,7 @@ import {
   POLL_LETTERS as letters,
   actionText,
   canToggleLock,
+  electedList,
   myStateText,
   percentOf,
   statusLabel,
@@ -635,15 +653,20 @@ const resultHasMultiQuestion = computed(() =>
 )
 const ballots = ref({ total: 0, voted_count: 0, rows: [] })
 
-/** 按钮右边那句说明：为什么现在点不了、或者为什么只剩下载 */
-const reportHint = computed(() => {
+// ---------- 应当选的候选人 ----------
+
+/** 「应当选」名单只在选举模式、选举结束后给出；判定本身在 utils/poll.js
+ *
+ *  那边的 electedList 是纯函数，render.mjs 直接真跑它验证名次和并列，这里只管
+ *  「该不该出结论」。
+ */
+const elected = computed(() => {
   const r = ballotResult.value
-  if (!r) return ''
-  if (r.report_generated_at) {
-    return `已于 ${r.report_generated_at} 由 ${r.report_generated_by || '管理者'} 生成，每场只能生成一次`
-  }
-  if (resultPoll.value.status !== 'closed') return '投票结束后才能生成'
-  return '生成后存档，每场只能生成一次'
+  const seats = Number(resultPoll.value?.ballot?.max_winners || 0)
+  if (!r || seats <= 0) return null
+  if (resultPoll.value.mode !== 'ballot' || resultPoll.value.status !== 'closed') return null
+  const picked = electedList(r.candidates || [], seats)
+  return picked ? { seats, ...picked } : null
 })
 
 // ---------- 列表 ----------
@@ -1378,6 +1401,57 @@ watch(
 .vt-pager {
   margin-top: 14px;
   justify-content: flex-end;
+}
+
+/* 应当选的候选人：结果定局后最该先看到的东西，摆在票数表格上面 */
+.vt-elected {
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+  background: var(--el-color-success-light-9);
+}
+
+.vt-elected-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.vt-elected-list {
+  margin: 6px 0 0;
+  padding-left: 0;
+  list-style: none;
+}
+
+.vt-elected-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  line-height: 1.9;
+}
+
+/* 并列溢出的人带一个小标签：分组整组都标，别让人以为没标的那几个稳赢 */
+.vt-elected-tie {
+  margin-left: 6px;
+  padding: 0 4px;
+  border: 1px solid var(--el-color-warning);
+  border-radius: 3px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--el-color-warning);
+}
+
+/* 末位并列、同意率不过半这两类都在这行，醒目但不用红 */
+.vt-elected-warn {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--el-color-warning);
 }
 
 /* 标题行：标题 + 倒计时圆圈。右侧留出关闭按钮的位置 */

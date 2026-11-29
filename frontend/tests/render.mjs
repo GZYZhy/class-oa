@@ -116,7 +116,13 @@ const ElDialogStub = {
   name: 'ElDialogStub',
   props: { modelValue: Boolean, title: String },
   setup(props, { slots }) {
-    return () => (props.modelValue ? h('div', [slots.default?.(), slots.footer?.()]) : null)
+    return () => (props.modelValue
+      ? h('div', [
+        slots.header?.({ titleId: 'stub-title', titleClass: 'el-dialog__title' }),
+        slots.default?.(),
+        slots.footer?.()
+      ])
+      : null)
   }
 }
 
@@ -3012,6 +3018,73 @@ console.log('\n▶ 投票页盖水印：整页 + 两个弹窗')
     '水印字样用的还是那份共用的 composable，没有在页面里另写一套')
 }
 
+console.log('\n▶ 应当选的候选人：末位同票一起当选，但没被挤掉的同票不能报成并列')
+{
+  // 判定在 utils/poll.js 的纯函数里，**真跑它**。在 SSR 出来的 HTML 里断不出来：
+  // 这块要投票结束、结果可见才有数据，渲染一次拿不到
+  const { electedList } = await server.ssrLoadModule('/src/utils/poll.js')
+  const C = (name, agree, percent = 70) => ({ name, agree, percent })
+  const names = (r) => r.list.map((c) => c.name).join(',')
+  const tiedNames = (r) => r.list.filter((c) => c.tie).map((c) => c.name).join(',')
+
+  // 用户报的用例：A15 B15 C14 D13 选 3 人 → A、B、C，D 差一票落选。
+  // 15 票的并列全在名额内、C 正好填满最后一个名额，一个名次都不含糊，不能报并列
+  const plain = electedList([C('A', 15), C('B', 15), C('C', 14), C('D', 13)], 3)
+  check(names(plain) === 'A,B,C', 'A15 B15 C14 D13 选 3 人是 A、B、C，D 落选')
+  check(plain.tieNote === '' && tiedNames(plain) === '',
+    '名额内同票不报并列（都当选了，没有需要人工裁的名字）')
+
+  // 三人打成一片、正好占满名额：同样不该报
+  const exact = electedList([C('A', 15), C('B', 15), C('C', 15), C('D', 13)], 3)
+  check(names(exact) === 'A,B,C' && exact.tieNote === '',
+    '三人同票占满 3 个名额也不报并列')
+
+  // 同票跨过名额边界才报：B/C/D 三人同为 14 票，抢剩下的 2 个名额
+  const cross = electedList([C('A', 15), C('B', 14), C('C', 14), C('D', 14)], 3)
+  check(names(cross) === 'A,B,C,D', '同票跨边界时并列的一起进名单，不偷偷切掉第 4 名')
+  check(tiedNames(cross) === 'B,C,D', '并列的整组都打标记，不只标末位那一个')
+  check(/^第 2 名起有 3 人同为 14 票（B、C、D）/.test(cross.tieNote),
+    '提示按「第几名起」说，而不是含混的「末位」')
+
+  // 五个人挤在末位：人数和名字都要对，名字多了要截断
+  const many = electedList(
+    [C('A', 10), C('B', 9), C('C', 7), C('D', 7), C('E', 7), C('F', 7), C('G', 7)], 3)
+  check(names(many) === 'A,B,C,D,E,F,G' && tiedNames(many) === 'C,D,E,F,G',
+    '5 人末位同票：名单收全，并列标记也收全')
+  check(/第 3 名起有 5 人同为 7 票/.test(many.tieNote) && /多于应选 3 名/.test(many.tieNote),
+    '5 人并列时提示里的名次和人数都对')
+  // 前两名稳、后面 8 人同票：名字只列五个，剩下的报人数
+  const wide = electedList(
+    [C('A', 10), C('B', 9), ...['C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'].map((n) => C(n, 6))], 3)
+  check(/第 3 名起有 8 人同为 6 票（C、D、E、F、G 等 8 人）/.test(wide.tieNote),
+    '并列的人太多时只列前五个，剩下的报人数 —— 否则提示语铺满一行')
+
+  // 全员同票：没有名次可言，说法要换
+  const all = electedList([C('A', 5), C('B', 5), C('C', 5)], 2)
+  check(/^全部 3 人同为 5 票，无法按票数区分名次/.test(all.tieNote),
+    '全员同票时不说「末位」，直接说无法区分名次')
+
+  // 候选人比名额少、名额没配
+  const few = electedList([C('A', 3), C('B', 2)], 5)
+  check(names(few) === 'A,B' && few.tieNote === '', '候选人不足名额时全当选，不报并列')
+  check(electedList([C('A', 3)], 0) === null && electedList([], 3) === null,
+    '名额没配或没有候选人时给 null，界面不出这块')
+
+  // 同意率不过半的人即使票数靠前也要点出来
+  const low = electedList([C('A', 9, 40), C('B', 8, 80)], 1)
+  check(/A（40%） 同意率不足 50%/.test(low.lowNote), '同意率不足 50% 的当选者要点名')
+
+  // 同票按选票上的顺序排：名字给的是乱序，输出要还原成票面次序
+  const order = electedList([C('B', 9), C('A', 9), C('C', 9)], 2)
+  check(names(order) === 'B,A,C', '同票按选票上的顺序排，不按字母表')
+
+  // 卡片长在「票数」标签页里、票数表格之前：先看结论再看明细。放在标签页外面
+  // 会同时出现在「名单」页，那页是看谁投了票的，跟当选与否没关系
+  const voteSrc = readFileSync(`${ROOT}/src/views/Vote.vue`, 'utf8')
+  check(/<el-tab-pane label="票数" name="tally">[\s\S]{0,1200}?class="vt-elected"[\s\S]{0,1200}?<el-table :data="ballotResult\.candidates"/.test(voteSrc),
+    '应当选的候选人卡片在「票数」标签页内，且排在票数表格之前')
+}
+
 console.log('\n▶ 投票能编辑：标题描述随时改，题目只在没开始时能改')
 {
   const src = (p) => readFileSync(`${ROOT}${p}`, 'utf8')
@@ -3254,7 +3327,7 @@ console.log('\n▶ 出卷能复用旧卷子：只搬题目，其余重新填')
   check(pollSrc.indexOf('从之前的选票复制（可选）') > 0 &&
     pollSrc.indexOf('从之前的选票复制（可选）') <
       pollSrc.indexOf('v-if="form.mode === \'questionnaire\'"'),
-  '复制历史的入口挪到两种模式共用，选票模式也能复用')
+  '复制历史的入口挪到两种模式共用，选举模式也能复用')
   check(/form\.mode === 'ballot'[\s\S]{0,80}?p\.mode === 'ballot'/.test(pollSrc),
     '选票模式只列选票，问卷只列问卷')
   check(/form\.ballot = ballotFromPoll\(detail\.ballot\)/.test(pollSrc),
@@ -3305,7 +3378,7 @@ console.log('\n▶ 投票能暂停：暂停不是结束')
 
   // **顺序是这一段最该钉的**：「不在范围内」排在「已暂停」前面
   check(voteBlockReason({ status: 'locked', is_target: true })
-    === '投票已暂停，等发起人解锁后才能继续投', '锁定时给的是「暂停」那句')
+    === '等发起人解锁后才能继续投', '锁定时给的是「等解锁」那句')
   check(voteBlockReason({ status: 'locked', is_target: false })
     === '你不在本次投票的表决范围内，只能看题目',
     '范围外的人先看范围：跟他说「已暂停」是误导 —— 等解锁他也投不了')
@@ -4029,13 +4102,13 @@ console.log('\n▶ 选项字母单占一格：名字的起点才对得齐')
     status: 'closed', can_vote: false, has_voted: true,
     questions: VOTE_SHARE.questions.map((q) => ({ ...q, my_choices: [0] }))
   })).html)
-  check(closedVoted.includes('投票已结束，以下是你当时的选择') &&
+  check(closedVoted.includes('以下是你当时的选择') &&
     closedVoted.includes('vb-picked') && !closedVoted.includes('提交投票'),
   '问卷已结束：投过的看到「你当时的选择」只读回显，没有提交按钮')
   const closedMissed = stripComments((await renderShare({
     status: 'closed', can_vote: false, has_voted: false
   })).html)
-  check(closedMissed.includes('投票已结束，你没有参与本次投票') &&
+  check(closedMissed.includes('你没有参与本次投票') &&
     !closedMissed.includes('vb-picked'),
   '问卷已结束：没投过的说清楚「你没有参与」，不装作空白回显')
 
@@ -4048,9 +4121,11 @@ console.log('\n▶ 选项字母单占一格：名字的起点才对得齐')
     }
   }
   const votedBallot = await renderShare({
-    ...BALLOT_SHARE, has_voted: true, my_ballot: { marks: [{ candidate_id: 11, mark: 'agree' }] }
+    ...BALLOT_SHARE, has_voted: true,
+    my_ballot: { student_name: '学生02', marks: [{ candidate_id: 11, mark: 'agree' }] }
   })
-  check(stripComments(votedBallot.html).includes('投票已结束，以下是你当时提交的选票') &&
+  check(stripComments(votedBallot.html).includes('以下是你当时提交的选票') &&
+    stripComments(votedBallot.html).includes('投票人姓名：学生02') &&
     stripComments(votedBallot.html).includes('bp-mark') &&
     stripComments(votedBallot.html).includes('○') &&
     !stripComments(votedBallot.html).includes('提交选票'),
@@ -4059,12 +4134,13 @@ console.log('\n▶ 选项字母单占一格：名字的起点才对得齐')
     ...BALLOT_SHARE, has_voted: true, anonymous: true, my_ballot: null
   })).html)
   check(anonymousVoted.includes('不记名选票提交后不再提供查看') &&
+    !anonymousVoted.includes('投票人姓名') &&
     !anonymousVoted.includes('bp-mark') && !anonymousVoted.includes('bp-table'),
   '不记名选票已结束：只留一句「不再提供查看」，连表都不铺')
   const ballotMissed = stripComments((await renderShare({
     ...BALLOT_SHARE, has_voted: false, my_ballot: null
   })).html)
-  check(ballotMissed.includes('投票已结束，你没有提交选票') &&
+  check(ballotMissed.includes('你没有提交选票') &&
     !ballotMissed.includes('bp-footer'),
   '选票已结束且没投：说明没提交，给的是只读空票而不是可点按钮')
 
@@ -5444,10 +5520,12 @@ console.log('\n▶ 投票收集：双 Tab、七种题型、本人答卷与撤回
   const { html: respHtml } = await render(
     '/src/components/CollectionResponsesDialog.vue',
     { ElDialog: ElDialogStub },
-    { modelValue: true, collection: { id: 1, title: '收集' } }
+    { modelValue: true, collection: { id: 1, title: '新生信息收集' } }
   )
   const respText = stripComments(respHtml)
   check(respText.includes('导出 Excel'), '详情里有导出')
+  check(respText.includes('新生信息收集 · 答卷详情'),
+    '自定义头部把「收集名 · 答卷详情」渲染出来，标题取列表里那条的 name')
   check(respText.includes('提醒未填（0）') && respText.includes('提醒未填满（0）'),
     '未填和未填满是两个独立入口')
   check(respText.includes('答卷（0）') && respText.includes('未填满（0）') &&
@@ -5462,8 +5540,19 @@ console.log('\n▶ 投票收集：双 Tab、七种题型、本人答卷与撤回
   '填写页从打开表单开始计时，提交时把用时一起发出去')
   check(/canDelete = computed\(\(\) => userStore\.isAdmin\)/.test(respSrc),
     '删除按钮只对系统管理员出现（后端 admin_required 兜底）')
-  check(/setInterval\(refreshAll, POLL_INTERVAL\)/.test(respSrc),
-    '打开期间按间隔刷新答卷/未填/统计')
+  check(/setInterval\(\(\) => \{[\s\S]{0,500}?refreshAll\(\)\.then\(startPolling\)/.test(respSrc),
+    '打开期间每秒走一格，数到 0 刷一轮答卷/未填/统计，刷完再决定要不要继续')
+  check(respSrc.includes('class="cr-timer"') && respSrc.includes('cr-timer-num') &&
+    respSrc.includes('function refreshPollNow') &&
+    respSrc.includes('秒后自动刷新，点击立即刷新'),
+  '标题右边有倒计时圆圈，点一下立刻刷一轮')
+  check(/function pollBusy\(\)[\s\S]{0,160}?exporting\.value \|\| !!reminding\.value \|\| proxyVisible\.value/.test(respSrc),
+    '导出、提醒、代填进行中跳过这一轮，别打断手上的事')
+  check(/if \(detail\.value\.status === 'closed'\) return/.test(respSrc) &&
+    /if \(detail\.value\.status === 'closed'\) stopPolling\(\)/.test(respSrc),
+  '收集结束后不再刷新，圆圈也跟着消失')
+  check(/function stopPolling\(\)[\s\S]{0,120}?pollLeft\.value = 0/.test(respSrc),
+    '停轮询时把倒计时清零，关弹窗不留悬着的圆环')
   check(/batchDeleteCollectionResponses/.test(respSrc), '支持批量删除')
   check(/CollectionAnswers/.test(respSrc), '展开行复用同一份答卷展示')
   check(/\(page - 1\) \* pageSize \+ \$index \+ 1/.test(respSrc),
@@ -5513,9 +5602,9 @@ console.log('\n▶ 投票收集：双 Tab、七种题型、本人答卷与撤回
     !/can_manage \? '实时预览'/.test(voteListSrc) &&
     /function openMainAction\(row\) \{\s*openSharePage\(row\)/.test(voteListSrc),
   '投票：管理者的主按钮也进投票页，和普通参与者一致')
-  check(/command="status">实时状态</.test(voteListSrc) &&
+  check(/command="status">状态与导出</.test(voteListSrc) &&
     !/command="tally"/.test(voteListSrc) && !/command="roster"/.test(voteListSrc),
-  '实时票数 / 投票名单合并成一个「实时状态」入口')
+  '实时票数 / 投票名单合并在「状态与导出」一个入口里')
   check(/command="openSharePage"/.test(voteListSrc), '管理下拉仍保留去投票页的入口')
   check(/row\.can_manage \? '答卷详情' : collectionActionText\(row\)/.test(panelSrc) &&
     /function openMainAction/.test(panelSrc),
@@ -7117,7 +7206,7 @@ console.log('\n▶ 审核审批：各 tab 默认停在「全部」')
   }
 }
 
-console.log('\n▶ 选票模式：创建、填写、统计与导出')
+console.log('\n▶ 选举模式：创建、填写、统计与导出')
 {
   const createSrc = readFileSync(`${ROOT}src/components/PollCreateDialog.vue`, 'utf8')
   const paperSrc = readFileSync(`${ROOT}src/components/BallotPaper.vue`, 'utf8')
@@ -7128,7 +7217,7 @@ console.log('\n▶ 选票模式：创建、填写、统计与导出')
   check(createSrc.includes('value="ballot"') && createSrc.includes('form.ballot.candidates') &&
     createSrc.includes('buildBallot()') && createSrc.includes('ballotPreviewVisible') &&
     createSrc.includes('defaultBallotInstructions'),
-  '创建投票可以在问卷和选票之间切换、编辑候选人并预览')
+  '创建投票可以在问卷和选举之间切换、编辑候选人并预览')
   check(readFileSync(`${ROOT}src/utils/poll.js`, 'utf8').includes('本选票应选') &&
     readFileSync(`${ROOT}src/utils/poll.js`, 'utf8').includes('无效票'),
   '选票表单预填默认填票说明')
@@ -7136,6 +7225,11 @@ console.log('\n▶ 选票模式：创建、填写、统计与导出')
     paperSrc.includes('candidate_id: candidate.id') &&
     paperSrc.includes('endDateText'),
   '电子选票填写候选人符号、另选他人，日期显示截止日期')
+  check(paperSrc.includes('props.submission?.student_name') &&
+    paperSrc.includes('class="bp-voter">投票人姓名'),
+  '记名选票印投票人姓名，姓名取自 submission，位置跟导出的 PDF 一致')
+  check(!voteSrc.includes('voter-name'),
+  '父组件不用手传姓名：分享页、管理页都从 submission 自己取')
   check(paperSrc.includes('writeinAllowed') && paperSrc.includes('effectiveWriteins') &&
     !paperSrc.includes('bp-writein-no') && !paperSrc.includes('slot.mark') &&
     paperSrc.includes("'须上方为×'"),
@@ -7158,13 +7252,17 @@ console.log('\n▶ 选票模式：创建、填写、统计与导出')
   '分享页可选票填写并展示统计')
   check(shareSrc.includes('const ballotNotice = computed') &&
     shareSrc.includes('不记名选票提交后不再提供查看') &&
-    shareSrc.includes('投票已结束，以下是你当时提交的选票') &&
-    shareSrc.includes('投票已结束，你没有提交选票'),
+    shareSrc.includes('以下是你当时提交的选票') &&
+    shareSrc.includes('你没有提交选票'),
   '分享页已结束走只读：不记名只留一句提示、记名回显本人选票、没投过说明没投')
-  check(ballotSrc.includes('投票已结束，以下是你当时的选择') &&
-    ballotSrc.includes('投票已结束，你没有参与本次投票') &&
+  check(ballotSrc.includes('以下是你当时的选择') &&
+    ballotSrc.includes('你没有参与本次投票') &&
     /const closed = computed/.test(ballotSrc),
   '问卷只读回显也说清是「你当时的选择」还是「你没参与」')
+  check(!createSrc.includes('适合意见征集和表决') && !createSrc.includes('结论按票数产生'),
+    '问卷/选举的选择不再配一段说明文字，选哪个自己看名字')
+  check(!shareSrc.includes('投票已结束，') && !ballotSrc.includes('投票已结束，'),
+  '状态横幅只说后半句，不再先报一遍「投票已结束」')
   check(voteSrc.includes('handleExportBallots') && voteSrc.includes('ballotViewer') &&
     voteSrc.includes('resultPoll.mode === \'ballot\''),
   '管理端可选票统计、查看单张选票和导出 PDF')

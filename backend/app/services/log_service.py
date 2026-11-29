@@ -167,7 +167,7 @@ def purge_file_access_logs(db: Session) -> int:
     )
 
 
-def delete_file_access_logs(db: Session, file_id: int) -> int:
+def delete_file_access_logs(db: Session, file_id: int, source: str = "announcement") -> int:
     """删掉某个文件的全部访问记录，返回删掉的条数
 
     文件公开里的文件被删掉时调（api/announcements.py 的删除接口）：文件都没了，
@@ -175,13 +175,14 @@ def delete_file_access_logs(db: Session, file_id: int) -> int:
 
     只 add/delete 不 commit，由调用方连同业务改动一起提交 —— 与 log_operation 一致。
 
-    file_id 是公告的主键（announcement.id），**不是外键**，所以不会有级联删除这一说 ——
-    只能像现在这样由删除接口显式调一次。别被水印令牌里那个来源段带偏：导出、请假、
-    电动车那几份**根本不写这张表**，这一列里从头到尾只有公告 id（见
-    api/announcements.py 的 _log_file_access，那是全项目唯一的写入点）。
+    file_id **不是外键**，所以不会有级联删除这一说 —— 只能像现在这样由删除接口
+    显式调一次。source 必须一起限定：计票报告和选票压缩包的 file_id 是 polls.id，
+    和公告 id 各自从 1 编号、必然撞号，只按 id 删会把同时号的投票下载记录一起抹掉。
+    这条表的写入点是 api/announcements.py 的 _log_file_access 和 api/polls.py 的
+    _log_poll_download，两边都写 source。
     """
     return (
         db.query(FileAccessLog)
-        .filter(FileAccessLog.file_id == file_id)
+        .filter(FileAccessLog.file_id == file_id, FileAccessLog.source == source)
         .delete(synchronize_session=False)
     )

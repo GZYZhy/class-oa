@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..models import (
+    FileAccessLog,
     Poll,
     PollAnswer,
     PollBallotCandidate,
@@ -62,6 +63,7 @@ from ..services import (
     log_operation,
     make_watermark_token,
     notify,
+    purge_file_access_logs,
     recipients,
     settle_topic,
 )
@@ -503,13 +505,13 @@ def share_poll(token: str, request: Request, db: Session = Depends(get_db)):
 def _check_ballot(ballot) -> dict:
     """选票配置校验：一场选票只对应一个职位，候选人姓名不可重复"""
     if ballot is None:
-        raise HTTPException(status_code=400, detail="选票模式需要填写选票配置")
+        raise HTTPException(status_code=400, detail="选举模式需要填写选票配置")
     candidates = [
         (candidate.name or "").strip()
         for candidate in ballot.candidates
     ]
     if not candidates:
-        raise HTTPException(status_code=400, detail="选票至少要有 1 名候选人")
+        raise HTTPException(status_code=400, detail="选举至少要有一名候选人")
     if any(not name for name in candidates):
         raise HTTPException(status_code=400, detail="候选人姓名不能为空")
     if len(set(candidates)) != len(candidates):
@@ -1142,12 +1144,39 @@ def get_ballot_result(
     return data
 
 
+def _log_poll_download(
+    db: Session, user: User, poll: Poll, source: str, file_title: str,
+    request: Request | None,
+) -> None:
+    """记一条文件访问日志（计票报告 / 选票压缩包）
+
+    这两份都带水印，属于敏感件，下载一次留一笔：管理员在「文件访问日志」里
+    按人、按标题都能查到。file_id 存 polls.id —— 和公告 id 各自从 1 编号、
+    必然撞号，所以必须靠 source 区分是哪张表（见 models/file_access_log.py）。
+
+    直接 commit：文件下发是只读操作，没有别的业务改动要一起提交。
+    顺手清一次过期记录 —— 这是这张表的第二个写入点，purge 跟着多一处。
+    """
+    db.add(FileAccessLog(
+        user_no=user.student_no,
+        user_name=display_name(db, user) or user.student_no,
+        source=source,
+        file_id=poll.id,
+        file_title=file_title,
+        action="download",
+        ip=get_client_ip(request) if request else None,
+    ))
+    purge_file_access_logs(db)
+    db.commit()
+
+
 @router.get(
     "/{poll_id}/ballots/pdf",
     summary="导出全部选票 PDF（发起人/管理员）",
 )
 def export_ballots_pdf(
     poll_id: int,
+    request: Request,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -1174,6 +1203,7 @@ def export_ballots_pdf(
         watermark_token=token,
     )
     filename = f"{poll.title or '选票'}_选票.zip"
+    _log_poll_download(db, user, poll, "poll_ballot", filename, request)
     return Response(
         content=content,
         media_type="application/zip",
@@ -1318,11 +1348,16 @@ def create_tally_report(
         poll.id, user.student_no, timestamp=int(exported_at.timestamp()),
         source=TOKEN_SOURCE_POLL_TALLY,
     )
+    # 报告里要写明这次是等额还是差额：候选人数按选票上印的算，另选他人不算在内
+    cfg = ballot_config(db, poll.id)
+    seats = int((cfg.max_winners if cfg else 0) or 0)
     content = generate_tally_report_pdf(
         poll, result,
         title=(data.title or "计票报告").strip(),
         attendees_expected=data.attendees_expected,
         attendees_present=data.attendees_present,
+        candidate_total=len(ballot_candidates(db, poll.id)),
+        seats=seats,
         supervisor_name=supervisor_name,
         supervisor_sign=supervisor_sign,
         counter_name=counter_name,
@@ -1382,6 +1417,7 @@ def create_tally_report(
     db.commit()
 
     filename = f"{data.title or '计票报告'}_{poll.title or '投票'}.pdf"
+    _log_poll_download(db, user, poll, "poll_tally", filename, request)
     return Response(
         content=content,
         media_type="application/pdf",
@@ -1432,6 +1468,7 @@ def download_tally_report(
     db.commit()
 
     filename = f"计票报告_{poll.title or '投票'}.pdf"
+    _log_poll_download(db, user, poll, "poll_tally", filename, request)
     return Response(
         content=path.read_bytes(),
         media_type="application/pdf",

@@ -145,12 +145,12 @@ export function publishPollResults(id) {
   return request({ url: `/polls/${id}/publish-results`, method: 'post' })
 }
 
-/** 选票模式：提交整张电子选票 */
+/** 选举模式：提交整张电子选票 */
 export function submitBallot(id, data) {
   return request({ url: `/polls/${id}/ballot`, method: 'post', data })
 }
 
-/** 选票模式：候选人统计 */
+/** 选举模式：候选人统计 */
 export function getBallotResult(id) {
   return request({ url: `/polls/${id}/ballot-result`, method: 'get' })
 }
@@ -164,7 +164,7 @@ export function downloadBallotPdf(id) {
   })
 }
 
-/** 选票模式：生成计票报告 PDF（每场仅一次，投票结束后） */
+/** 选举模式：生成计票报告 PDF（每场仅一次，选举结束后） */
 export function createBallotReport(id, data) {
   return request({
     url: `/polls/${id}/ballot-report`,
@@ -175,7 +175,7 @@ export function createBallotReport(id, data) {
 }
 
 /**
- * 选票模式：能当监票人/计票人的域外账号
+ * 选举模式：能当监票人/计票人的域外账号
  *
  * 只返回域外账号（老师等协助人员），本场表决人从投票名单里取；两边合起来才是
  * 后端认的完整可选范围。has_sign_photo=false 表示选了也只会留手写横线。
@@ -184,7 +184,7 @@ export function getBallotReportSigners(id) {
   return request({ url: `/polls/${id}/ballot-report/signers`, method: 'get' })
 }
 
-/** 选票模式：下载已生成的计票报告（生成过才有） */
+/** 选举模式：下载已生成的计票报告（生成过才有） */
 export function downloadBallotReport(id) {
   return request({
     url: `/polls/${id}/ballot-report`,

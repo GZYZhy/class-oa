@@ -86,6 +86,8 @@ class FileAccessLogResponse(BaseModel):
     created_at: Optional[datetime] = None
     user_no: Optional[str] = None
     user_name: Optional[str] = None
+    # 哪一类文件：announcement（文件公开）/ poll_tally（计票报告）/ poll_ballot（选票压缩包）
+    source: Optional[str] = None
     file_id: Optional[int] = None
     file_title: Optional[str] = None
     action: Optional[str] = None  # view / download
@@ -122,6 +124,10 @@ class WatermarkExtractResponse(BaseModel):
     电动车的申请表与承诺书（source_type = "evpass"，两份共用这一个值，
     靠 file_title 区分是哪一份）和请假表一模一样：不写访问日志、accessed_at
     是真的下载时间、没有 action / ip。措辞照请假那支写即可。
+
+    计票报告（source_type = "poll_tally"）和选票压缩包（"poll"）从 3.0.12 起
+    也写文件访问日志了（source 分别是 poll_tally / poll_ballot）：核到记录就有
+    action / ip，升级前下载的那批核不到，前端别把「核不到」说成「没下载」。
 
     公告文件这一支另有一种情况：令牌说是公告，公告表里却已经查不到那一行
     （file_deleted = True）—— 这份文件已经从「文件公开」里删掉了，而删除时会

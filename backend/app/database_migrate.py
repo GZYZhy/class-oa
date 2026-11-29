@@ -215,6 +215,11 @@ NEW_COLUMNS = [
     # 它们关联的办件多半早已办结，此时再翻旧账把人没看过的标成已读，
     # 等于替他做了主；升级后新发的办件消息才走这套判定
     ("inbox_messages", "topic", "VARCHAR(64)"),
+    # ---------- 文件访问日志的来源 ----------
+    # 计票报告和选票压缩包从 3.0.12 起也写这张表，它们的 file_id 是 polls.id，
+    # 和公告 id 会撞号。默认 announcement = 补列前这张表里只有公告文件，
+    # 历史记录的口径正好对得上，不需要回填
+    ("file_access_logs", "source", "VARCHAR(20) DEFAULT 'announcement'"),
 ]
 
 def _existing_columns(conn, table: str) -> set:
