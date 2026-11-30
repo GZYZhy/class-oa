@@ -14,6 +14,14 @@ pywebpush==2.5.0
 # 登录页的拖动拼图验证码：只用来生成/裁剪/调暗图片（utils/captcha.py）。
 # 选 manylinux wheel，slim 镜像里不用装编译工具链
 Pillow==13.0.0
+# 扫描件处理（services/scan_service.py）：裁边、透视矫正、白化全靠 OpenCV。
+# 选 headless 版而不是 opencv-python：后者为了 imshow/waitKey 会拖进 libGL、
+# libgtk、libavcodec 一大串 X11 依赖，slim 镜像里用不上还白占几百 MB。
+# 锁 4.10：这是第一个正式支持 numpy 2.x 的版本，再往下降会和下面的 numpy 冲突。
+opencv-python-headless==4.10.0.84
+# 只被上面这个和 scan_service 用到。4.10 的 manylinux wheel 对 2.1/2.2 都兼容，
+# 取 2.1 是为了避开 2.2 起对 datetime 精度的行为变更（本项目到处在算时间）
+numpy==2.1.3
 # 字符图 / 语音验证码（默认的人机验证方式）。依赖只有 Pillow，
 # 自带字体与语音数据，镜像里不用再装 ttf
 captcha==0.7.1

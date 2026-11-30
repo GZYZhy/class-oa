@@ -20,7 +20,12 @@ RUN apt-get update && apt-get upgrade -y --no-install-recommends \
     ca-certificates \
     curl \
     tzdata \
+    libgomp1 \
     && rm -rf /var/lib/apt/lists/*
+# libgomp1 是 opencv-python-headless 的运行期依赖（它用 OpenMP 做并行）。
+# 缺了不会在装包时报错，而是 import cv2 时抛
+# `ImportError: libgomp.so.1: cannot open shared object file` —— 构建能过、
+# 一调用扫描接口就 500，特别难查，所以显式装上。
 
 # 复制依赖文件
 COPY requirements.txt .

@@ -404,7 +404,7 @@ app.add_middleware(
     # 跨域时浏览器**默认不给 JS**读自定义响应头，得在这里点名放行。
     # 同源部署（nginx 反代 / 开发时 vite 代理）本来就读得到，
     # 这一行是给「前端另起一个域名」那种配法兜底的，不加会是个很难查的坑
-    expose_headers=["X-Bootstrap-Required"],
+    expose_headers=["X-Bootstrap-Required", "X-Scan-Cropped", "X-Scan-Strength"],
 )
 
 # 运行时配置：多实例部署时，别的实例改过的配置最迟一分钟内在这里被回收。
