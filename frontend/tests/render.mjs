@@ -5955,6 +5955,11 @@ console.log('\n▶ 标题行与搜索：投票、学生、考勤、成绩、审�
   '列表的实到包含迟到，迟到单独列一项')
   check((attendanceSrc.match(/label="迟到" value="late"/g) || []).length === 1,
     '点名明细可以手动改成迟到')
+  // 明细表直接用 detail.items 就按接口顺序（学号）排，找人得扒拉半天；
+  // 非「到」的排前面，改成「到」之后当场沉下去
+  check(attendanceSrc.includes(':data="detailRows"') &&
+    attendanceSrc.includes("(a.status === 'present' ? 1 : 0) - (b.status === 'present' ? 1 : 0)"),
+  '点名明细把不是「到」的人排在最前面')
   const rollCallSrc = src('/src/components/RollCallDialog.vue')
   check(!rollCallSrc.includes('value="late"'),
     '点名界面不提供迟到，保证只能事后手动标记')
