@@ -38,7 +38,7 @@ const props = defineProps({
   // 不同场景要拍的东西不一样（证明材料的纸 vs 签到现场），底部提示跟着换
   tip: {
     type: String,
-    default: '把要拍的内容摆正、占满画面，光线不均没关系，提交前会自动提亮'
+    default: '把要拍的内容摆正、占满画面，光线不均没关系，提交前会自动处理'
   }
 })
 const emit = defineEmits(['update:modelValue', 'captured'])

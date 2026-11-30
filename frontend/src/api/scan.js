@@ -28,6 +28,30 @@ export function whitenImage(file, strength = 'normal') {
   })
 }
 
+/**
+ * 裁边 + 白化：先从背景里找出纸面并做透视矫正，再压平光照
+ *
+ * 办件材料（请假证明、行驶证、证明依据）用这个：桌面背景、倾斜角度都会一并处理，
+ * 交上去的材料看着像扫描件。裁错了还有「切回原图」的口子，不影响提交。
+ *
+ * @param {File|Blob} file 原始照片
+ * @param {string} strength light / normal / strong / preserve
+ * @param {boolean} crop 传 false 就和 whitenImage 一样只提亮
+ * @returns {Promise<Blob>} JPEG
+ */
+export function enhanceImage(file, strength = 'normal', crop = true) {
+  const form = new FormData()
+  form.append('file', file)
+  return request({
+    url: '/scan/enhance',
+    method: 'post',
+    params: { strength, crop },
+    data: form,
+    headers: { 'Content-Type': 'multipart/form-data' },
+    responseType: 'blob'
+  })
+}
+
 /** 可用的白化档位，前端下拉用（结果会缓存，不必每页都问一次） */
 export function fetchStrengths() {
   return request({ url: '/scan/strengths', method: 'get' })

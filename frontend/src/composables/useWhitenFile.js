@@ -1,12 +1,15 @@
 import { ref } from 'vue'
-import { shouldWhitenPhoto, whitenFile } from '@/utils/imageWhiten'
+import { enhanceFile, shouldWhitenPhoto } from '@/utils/imageWhiten'
 
 /**
- * 「默认提亮，但留一个切回原图的口子」
+ * 「默认裁边 + 提亮，但留一个切回原图的口子」
  *
- * 请假证明、行驶证、证明依据都是这个模式：选完图先自动跑一遍提亮，同时把原图
- * 留着；用户看着缩略图觉得不对，随时能切回去。切回去用的是**没提亮也没压缩**
- * 的那一份，不是处理过的残次品。
+ * 请假证明、行驶证、证明依据都是这个模式：选完图先自动跑一遍处理，同时把原图
+ * 留着；用户看着缩略图觉得不对（纸边没找对、裁掉了内容），随时能切回去。切回去
+ * 用的是**没处理也没压缩**的那一份，不是处理过的残次品。
+ *
+ * 走的是带裁边的 /scan/enhance：办件材料交上去要像扫描件，桌面背景和倾斜角度
+ * 一并处理掉，只压背景不够。
  *
  * 一个实例管一个文件。多文件的页面（证明依据最多 5 个）就一个文件一个实例，
  * 别想着用一个实例管一堆 —— 那样就没法逐张切了。
@@ -42,7 +45,7 @@ export function useWhitenFile() {
     if (!shouldWhitenPhoto(file)) return file
     whitening.value = true
     try {
-      const result = await whitenFile(file, strength)
+      const result = await enhanceFile(file, strength)
       if (result) {
         whitened.value = result
         useWhiten.value = true

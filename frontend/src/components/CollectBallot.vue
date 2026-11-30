@@ -94,12 +94,12 @@
               v-model="entry.useWhiten"
               size="small"
               inline-prompt
-              active-text="提亮"
+              active-text="处理"
               inactive-text="原图"
               :disabled="entry.uploading || submitting"
               @change="(use) => onWhitenChange(q, entry, use)"
             />
-            <div v-if="entry.whitening" class="cb-sub">正在提亮…</div>
+            <div v-if="entry.whitening" class="cb-sub">正在处理…</div>
             <el-progress
               v-else-if="entry.uploading"
               :percentage="entry.percent ?? 0"
@@ -218,8 +218,8 @@ function uploadHint(question) {
     const parts = [`JPG / PNG / WebP，单张 ≤${IMAGE_MAX_MB}MB，自动压缩`]
     if (question.camera_only) parts.push('仅限现场拍摄，不能从相册选')
     const mode = whitenModeOf(question)
-    if (mode === 'force') parts.push('提交前自动提亮')
-    else if (mode === 'prompt') parts.push('每张可单独选择提亮或用原图')
+    if (mode === 'force') parts.push('提交前自动按扫描件处理')
+    else if (mode === 'prompt') parts.push('每张可单独选择处理或用原图')
     return parts.join('；')
   }
   return `图片 / 视频 / 音频 / 文档 / 压缩包，单个 ≤${FILE_MAX_MB}MB`

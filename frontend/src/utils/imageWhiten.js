@@ -1,4 +1,4 @@
-import { whitenImage } from '@/api/scan'
+import { enhanceImage, whitenImage } from '@/api/scan'
 
 /**
  * 上传前的图片提亮
@@ -27,7 +27,28 @@ export async function whitenFile(file, strength = 'normal') {
     if (!blob || !blob.size) return null
     return new File([blob], jpegName(file), { type: 'image/jpeg' })
   } catch (error) {
-    console.warn('图片提亮失败，改用原图：', error)
+    console.warn('扫描件处理失败，改用原图：', error)
+    return null
+  }
+}
+
+/**
+ * 把一张图送去「裁边 + 白化」（办件材料用）
+ *
+ * 和 whitenFile 只是走的接口不同：那个只压背景不动几何，这个会先找纸边、做透视
+ * 矫正再切掉外面的桌面。失败同样返回 null，让调用方退回原图。
+ *
+ * @param {File|Blob} file 原始图片
+ * @param {string} strength light / normal / strong / preserve
+ * @returns {Promise<File|null>} 处理后的 JPEG 文件；失败返回 null
+ */
+export async function enhanceFile(file, strength = 'normal') {
+  try {
+    const blob = await enhanceImage(file, strength)
+    if (!blob || !blob.size) return null
+    return new File([blob], jpegName(file), { type: 'image/jpeg' })
+  } catch (error) {
+    console.warn('扫描件裁边处理失败，改用原图：', error)
     return null
   }
 }
