@@ -137,12 +137,13 @@
             </p>
 
             <template v-if="info.require_photo">
-              <!-- 用原生 input：手机点一下就能调起相机，比套一层上传组件轻 -->
+              <!-- 用原生 input：手机点一下就能调起相机，比套一层上传组件轻。
+                   capture 只在要求现场拍时加；桌面浏览器根本不认它，那边自己调摄像头 -->
               <input
                 ref="fileInput"
                 type="file"
                 accept="image/*"
-                capture="environment"
+                :capture="info.camera_only ? 'environment' : null"
                 class="ck-file"
                 @change="onFileChange"
               />
@@ -154,7 +155,9 @@
                   <template v-else-if="uploadError">{{ uploadError }}</template>
                   <template v-else-if="photoToken">已上传：{{ photoName }}</template>
                   <template v-else-if="photoFile">照片还没有上传成功</template>
-                  <template v-else>请拍照或从相册选一张</template>
+                  <template v-else>
+                    {{ info.camera_only ? '请现场拍一张照片' : '请拍照或从相册选一张' }}
+                  </template>
                 </span>
                 <el-button
                   v-if="uploadError && photoFile && !uploading"
@@ -169,9 +172,12 @@
                   type="primary"
                   :loading="compressing"
                   :disabled="uploading"
-                  @click="fileInput?.click()"
+                  @click="pickPhoto"
                 >
-                  {{ photoFile ? '重新选择' : '选择照片' }}
+                  <template v-if="photoFile">
+                    {{ info.camera_only ? '重新拍摄' : '重新选择' }}
+                  </template>
+                  <template v-else>{{ info.camera_only ? '现场拍照' : '选择照片' }}</template>
                 </el-button>
               </div>
               <!-- 选中就传，进度条立刻出现；传完之前「确认签到」点不了 -->
@@ -215,6 +221,13 @@
           <p v-else class="ck-tip ck-center ck-warn">你没有签到，记为「无应答」</p>
         </div>
       </template>
+
+    <!-- 桌面浏览器没有 capture，要求现场拍时只能自己开摄像头 -->
+    <CameraCaptureDialog
+      v-model="cameraVisible"
+      tip="请把本人和现场环境一起拍进来，别用相册里的旧照片"
+      @captured="acceptPhoto"
+    />
   </ShareLayout>
 </template>
 
@@ -223,6 +236,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import MapPicker from '@/components/MapPicker.vue'
+import CameraCaptureDialog from '@/components/CameraCaptureDialog.vue'
 import ShareLayout from '@/components/share/ShareLayout.vue'
 import ShareState from '@/components/share/ShareState.vue'
 import { getCheckinPublic, signCheckin, uploadCheckinPhoto } from '@/api/checkin'
@@ -265,7 +279,9 @@ const requirements = computed(() => {
   const items = []
   const loc = info.value?.location
   if (loc) items.push(`在「${loc.name || '指定地点'}」${loc.radius_m} 米范围内`)
-  if (info.value?.require_photo) items.push('上传一张照片')
+  if (info.value?.require_photo) {
+    items.push(info.value.camera_only ? '现场拍一张照片（不能选相册）' : '上传一张照片')
+  }
   return items
 })
 
@@ -451,11 +467,31 @@ async function uploadPhoto() {
   }
 }
 
+/** 桌面浏览器认不出 input 的 capture，要求现场拍时得自己开摄像头 */
+function isMobileUA() {
+  return /Android|iPhone|iPad|iPod|HarmonyOS|Mobile/i.test(navigator.userAgent)
+}
+
+const cameraVisible = ref(false)
+
+function pickPhoto() {
+  if (info.value?.camera_only && !isMobileUA()) {
+    cameraVisible.value = true
+    return
+  }
+  fileInput.value?.click()
+}
+
 async function onFileChange(event) {
   const picked = event.target.files?.[0]
   if (!picked) return
   // 清空 value：再选同一张图时 change 才会重新触发
   event.target.value = ''
+  await acceptPhoto(picked)
+}
+
+/** 相册选的和摄像头拍的走同一条路：压缩 → 立刻上传 */
+async function acceptPhoto(picked) {
   compressing.value = true
   uploadError.value = ''
   photoToken.value = ''

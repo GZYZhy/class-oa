@@ -88,6 +88,18 @@
             {{ form.require_photo ? '需上传照片才能签到' : '不要求照片' }}
           </span>
         </el-form-item>
+        <!-- 默认现场拍：签到的意义就是「人确实在这」，从相册翻旧图能绕过去。
+             关掉就退回普通选图，手机相册、电脑文件随便挑 -->
+        <el-form-item v-if="form.require_photo" label="照片来源">
+          <el-switch
+            v-model="form.camera_only"
+            active-text="只能现场拍"
+            inactive-text="允许选图"
+          />
+          <div class="cc-tip">
+            开启后手机直接调相机、电脑调摄像头，相册和文件都选不了
+          </div>
+        </el-form-item>
         <el-form-item label="开始提醒">
           <el-switch
             v-model="form.notify_on_start"
@@ -230,6 +242,7 @@ function blankForm() {
     start_at: defaultStart(),
     end_at: defaultEnd(),
     require_photo: false,
+    camera_only: true,
     notify_on_start: true,
     targets: [],
     useLocation: false,
@@ -256,7 +269,9 @@ const createdRequirements = computed(() => {
   const items = []
   const loc = created.value?.location
   if (loc) items.push(`在「${loc.name || '指定地点'}」${loc.radius_m} 米范围内`)
-  if (created.value?.require_photo) items.push('上传一张照片')
+  if (created.value?.require_photo) {
+    items.push(created.value.camera_only ? '现场拍一张照片（不能选相册）' : '上传一张照片')
+  }
   return items
 })
 
@@ -362,6 +377,8 @@ async function handleSubmit() {
     start_at: form.start_at,
     end_at: form.end_at,
     require_photo: form.require_photo,
+    // 不要求照片时这个开关没意义，后端也会归零，这里先给它一个诚实值
+    camera_only: form.require_photo ? form.camera_only : false,
     notify_on_start: form.notify_on_start,
     targets: [...form.targets]
   }

@@ -211,6 +211,7 @@ def _detail(db: Session, request: Request, checkin: Checkin) -> CheckinDetailRes
         **base.model_dump(),
         remark=checkin.remark or "",
         require_photo=bool(checkin.require_photo),
+        camera_only=bool(checkin.camera_only),
         location=_location_of(checkin),
         created_by_no=checkin.created_by_no or "",
         closed_at=checkin.closed_at,
@@ -276,6 +277,7 @@ def _public_response(
         start_at=checkin.start_at,
         end_at=checkin.end_at,
         require_photo=bool(checkin.require_photo),
+        camera_only=bool(checkin.camera_only),
         location=_location_of(checkin),
         target_count=db.query(CheckinTarget)
         .filter(CheckinTarget.checkin_id == checkin.id)
@@ -489,6 +491,8 @@ def create_checkin(
         end_at=data.end_at,
         notify_on_start=bool(data.notify_on_start),
         require_photo=data.require_photo,
+        # 不要求照片时这个开关没有意义，一律存 False，免得数据里留着矛盾的组合
+        camera_only=bool(data.require_photo and data.camera_only),
         lat=location.lat if location else None,
         lng=location.lng if location else None,
         radius_m=location.radius_m if location else None,
@@ -516,7 +520,11 @@ def create_checkin(
         detail=f"范围 {len(nos)} 人"
         + (f"，{data.start_at:%m-%d %H:%M} 开始" if data.start_at else "")
         + f"，截止 {data.end_at:%m-%d %H:%M}"
-        + ("，需照片" if data.require_photo else "")
+        + (
+            "，需照片" + ("（现场拍摄）" if data.camera_only else "")
+            if data.require_photo
+            else ""
+        )
         + ("，需定位" if location else "")
         + ("，开始时提醒" if data.notify_on_start else "，不提醒"),
         ip=get_client_ip(request),

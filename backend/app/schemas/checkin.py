@@ -27,6 +27,8 @@ class CheckinCreate(BaseModel):
     start_at: datetime | None = Field(None, description="开始时间，为空 = 发布即可签")
     end_at: datetime = Field(..., description="截止时间")
     require_photo: bool = Field(False, description="是否要求上传一张照片")
+    # 默认要求现场拍：签到的意义就是「人确实在这」，从相册里翻一张旧图能绕过去
+    camera_only: bool = Field(True, description="照片是否只能现场拍摄（关闭则可从相册/文件选）")
     # 默认提醒，与投票 / 收集同一口径；发布即可签时立即发，未来开始时到点发
     notify_on_start: bool = Field(True, description="到开始时间是否提醒范围内的人")
     location: CheckinLocationIn | None = None
@@ -92,6 +94,7 @@ class CheckinListResponse(BaseModel):
 class CheckinDetailResponse(CheckinListItem):
     remark: str = ""
     require_photo: bool = False
+    camera_only: bool = True
     location: CheckinLocationResponse | None = None
     created_by_no: str = ""
     closed_at: datetime | None = None
@@ -117,6 +120,8 @@ class CheckinPublicResponse(BaseModel):
     start_at: datetime | None = None
     end_at: datetime
     require_photo: bool = False
+    # 只有 require_photo 才有意义：前端据此决定是「拍照」还是「选图」
+    camera_only: bool = True
     location: CheckinLocationResponse | None = None
     target_count: int = 0
     link: str = ""

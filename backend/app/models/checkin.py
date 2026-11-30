@@ -59,6 +59,12 @@ class Checkin(Base):
     paused_at = Column(DateTime, nullable=True, comment="暂停的时刻，空=没暂停")
 
     require_photo = Column(Boolean, default=False, comment="是否要求上传一张照片")
+    # 要求照片时，默认还必须现场拍（相册里的图和文件都挡掉）。手机端走
+    # input[capture]，电脑端调摄像头；关掉就退回普通的「选图片」
+    camera_only = Column(
+        Boolean, nullable=False, default=True, server_default=text("1"),
+        comment="照片是否只能现场拍摄",
+    )
 
     # 地点四件套：有坐标才算要求定位，只填地点名不算
     lat = Column(Float, comment="签到地点纬度（GCJ-02）")
