@@ -1,0 +1,158 @@
+"""扫描件处理接口：GET /api/scan/strengths、POST /api/scan/enhance
+
+    cd backend && python -m pytest tests/test_scan_api.py -q
+
+盯三件事：
+
+1. **两条鉴权路都得通**：Cookie 会话和 `Authorization: Bearer` 令牌。令牌在
+   deps 里会被降级成学生身份，扫描接口只要求「登录」，不该因为降级而 403。
+2. **真的裁了**：白纸放蓝底上，返回图的尺寸必须小于原图，且 X-Scan-Cropped=1。
+3. **坏输入不能 500**：非图片 415、空文件 400、超限 413、非法档位 422。
+"""
+
+import io
+
+from PIL import Image, ImageDraw
+
+PW = "initpass123"
+ADMIN = "2024000001"
+ID_CARD = "110101200501010001"
+ADMIN_PW = "010001"  # 初始密码 = 身份证后 6 位
+
+
+def _scene(draw_box=(90, 120, 510, 680)) -> bytes:
+    """白纸放蓝桌布上。
+
+    选这个画面是因为它稳定命中「按颜色找纸面」那条判定：纸是低饱和+够亮，
+    桌布是高饱和，分界干净，四角检测不会因为降噪而随机失效。
+    """
+    im = Image.new("RGB", (600, 800), (46, 96, 156))
+    ImageDraw.Draw(im).rectangle(draw_box, fill=(252, 252, 250))
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def _ready(backend, db):
+    """走完初始化再返回。
+
+    不初始化的话所有业务接口都是 403「初始化还没完成」—— 这跟鉴权无关，
+    所以下面每个用例都必须先过这一关，否则测到的是 setup 守卫而不是扫描接口。
+    """
+    b = backend(db=db, BOOTSTRAP_PASSWORD=PW)
+    assert b.login(password=PW).status_code == 200
+    r = b.client.post(
+        "/api/students", json={"student_no": ADMIN, "name": "甲", "id_card": ID_CARD}
+    )
+    assert r.status_code < 300, r.text
+    r = b.client.post("/api/setup/finish", json={"admin_student_no": ADMIN})
+    assert r.status_code == 200, r.text
+    b.logout()
+    assert b.login(student_no=ADMIN, password=ADMIN_PW).status_code == 200
+    return b
+
+
+def _upload(b, data=None, name="a.png", ctype="image/png", headers=None, **params):
+    return b.client.post(
+        "/api/scan/enhance",
+        files={"file": (name, _scene() if data is None else data, ctype)},
+        params=params or None,
+        headers=headers,
+    )
+
+
+# ---------- 鉴权 ----------
+
+
+def test_requires_login(backend):
+    """没有任何凭据：401，不能因为「只是转一下图片」就放开"""
+    b = backend()
+    assert _upload(b).status_code == 401
+
+
+def test_cookie_session_crops(backend):
+    """Cookie 会话可用，且真的裁掉了蓝桌布"""
+    b = _ready(backend, "scan.db")
+
+    r = _upload(b)
+    assert r.status_code == 200, r.text
+    assert r.headers["content-type"] == "image/jpeg"
+    assert r.headers["X-Scan-Cropped"] == "1"
+
+    out = Image.open(io.BytesIO(r.content))
+    assert max(out.size) < 800, f"没裁边，还是原图尺寸 {out.size}"
+    assert out.size[0] < out.size[1], "竖版照片裁完应当还是竖版"
+
+
+def test_access_token_works(backend):
+    """令牌可用：清掉 Cookie 只带 Bearer，接口只要求登录，不该 403"""
+    b = _ready(backend, "scan_token.db")
+
+    r = b.client.post(
+        "/api/auth/tokens", json={"name": "扫描", "days": 30, "password": ADMIN_PW}
+    )
+    assert r.status_code == 200, r.text
+    token = r.json()["token"]
+
+    b.client.cookies.clear()  # 只靠令牌
+    r = _upload(b, headers={"Authorization": f"Bearer {token}"})
+    assert r.status_code == 200, r.text
+    assert r.headers["content-type"] == "image/jpeg"
+
+
+def test_strength_list_requires_login(backend):
+    """档位清单也要登录——它本身没秘密，但没必要给匿名用户开一个口子"""
+    b = backend()
+    assert b.client.get("/api/scan/strengths").status_code == 401
+
+
+# ---------- 参数 ----------
+
+
+def test_crop_can_be_turned_off(backend):
+    """crop=false 只白化不裁边：尺寸必须等于原图"""
+    b = _ready(backend, "scan_nocrop.db")
+
+    r = _upload(b, crop="false")
+    assert r.status_code == 200, r.text
+    assert r.headers["X-Scan-Cropped"] == "0"
+    out = Image.open(io.BytesIO(r.content))
+    assert out.size == (600, 800), f"关掉裁边后尺寸不该变：{out.size}"
+
+
+def test_strength_list(backend):
+    b = _ready(backend, "scan_list.db")
+
+    r = b.client.get("/api/scan/strengths")
+    assert r.status_code == 200, r.text
+    data = r.json()
+    values = [x["value"] for x in data["strengths"]]
+    assert values == ["light", "normal", "strong", "preserve"]
+    assert [x["value"] for x in data["strengths"] if x["default"]] == ["normal"]
+
+
+def test_unknown_strength_is_rejected(backend):
+    """档位用白名单卡在 schema 层：拼错的档位不该被悄悄当成 normal"""
+    b = _ready(backend, "scan_bad.db")
+    assert _upload(b, strength="ultra").status_code == 422
+
+
+# ---------- 坏输入 ----------
+
+
+def test_rejects_non_image(backend):
+    b = _ready(backend, "scan_mime.db")
+    r = _upload(b, data=b"not an image at all", name="a.txt", ctype="text/plain")
+    assert r.status_code == 415
+
+
+def test_rejects_empty_file(backend):
+    b = _ready(backend, "scan_empty.db")
+    assert _upload(b, data=b"").status_code == 400
+
+
+def test_rejects_oversize(backend):
+    """超过 20MB 直接 413，不进解码器——解压炸弹就是从这个口子进来的"""
+    b = _ready(backend, "scan_big.db")
+    payload = b"\x89PNG" + b"0" * (20 * 1024 * 1024)
+    assert _upload(b, data=payload).status_code == 413

@@ -31,6 +31,7 @@ from .sign_photos import router as sign_photos_router
 from .archive_views import router as archive_views_router
 from .passkeys import router as passkeys_router
 from .two_factor import router as two_factor_router
+from .scan import router as scan_router
 
 api_router = APIRouter()
 api_router.include_router(public_router)   # 首页摘要：公开
@@ -63,4 +64,5 @@ api_router.include_router(sign_photos_router)    # 签字图：管理员上传�
 api_router.include_router(archive_views_router)  # 完整档案：班委申请、管理员批准后一小时内可看敏感字段
 api_router.include_router(passkeys_router)       # 通行密钥：密码之外的登录方式，登记需登录
 api_router.include_router(two_factor_router)     # 二次验证：登录时校验，设置需登录+密码
+api_router.include_router(scan_router)           # 扫描件增强：登录即可，token/cookie 都认
 api_router.include_router(admin_router)          # 系统管理：仅管理员
