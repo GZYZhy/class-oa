@@ -157,6 +157,12 @@ NEW_COLUMNS = [
     # ---------- 收集是否允许撤回 ----------
     # 默认 0：已经存在的收集一律不允许撤回，行为和补列前一致
     ("collections", "allow_withdraw", "BOOLEAN NOT NULL DEFAULT 0"),
+    # ---------- 收集图片题的上传策略 ----------
+    # 白化策略老题一律补成 off：这些题出的时候还没有这个选项，突然给答题人
+    # 多出一层「要不要提亮」等于改已有的作答体验。新题走模型的默认 prompt。
+    # camera_only 同理，默认 0 = 不限制来源
+    ("collection_questions", "whiten_mode", "VARCHAR(10) NOT NULL DEFAULT 'off'"),
+    ("collection_questions", "camera_only", "BOOLEAN NOT NULL DEFAULT 0"),
     # ---------- 投票的暂停 ----------
     # 可空的时刻：非空 = 这场投票被发起人临时暂停了（不是结束，暂停期间到点照常
     # 自动结束）。老行补成 NULL = 从来没暂停过，与补列前行为完全一致，不需要回填
@@ -186,6 +192,9 @@ NEW_COLUMNS = [
     # 签到也开始支持「到点提醒」：旧签到当年是发布时立即发信，补列时一并标成已提醒
     ("checkins", "notify_on_start", "BOOLEAN NOT NULL DEFAULT 1"),
     ("checkins", "start_notified_at", "DATETIME"),
+    # 签到照片改成默认「只能现场拍摄」。旧签到都已经结算完了，补列统一给 1
+    # 不会改变任何还开着的签到（旧的都是「随便选张图」，但也都结束了）
+    ("checkins", "camera_only", "BOOLEAN NOT NULL DEFAULT 1"),
     # 收集答卷用时：旧答卷为 NULL，不参与统计
     ("collection_submissions", "duration_seconds", "INTEGER"),
     # ---------- 二次验证 ----------

@@ -54,7 +54,9 @@
       <div class="cd-line">
         <span class="cd-label">签到情况</span>
         <span>{{ detail.signed_count }} / {{ detail.target_count }} 人已签</span>
-        <span v-if="detail.require_photo" class="cd-sub">（需上传照片）</span>
+        <span v-if="detail.require_photo" class="cd-sub">
+          （{{ detail.camera_only ? '需现场拍照' : '需上传照片' }}）
+        </span>
         <!-- 一张张点开核对太慢，有照片就给一个整包下载 -->
         <el-button
           v-if="photoCount"

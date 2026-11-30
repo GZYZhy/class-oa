@@ -101,8 +101,8 @@ def _end_at(minutes=30):
 
 
 def _create(b, targets, *, minutes=30, title="晚点名", remark="宿舍区集合",
-            require_photo=False, location=None, end_at=None, start_at=None,
-            notify_on_start=None):
+            require_photo=False, camera_only=None, location=None, end_at=None,
+            start_at=None, notify_on_start=None):
     payload = {
         "title": title,
         "remark": remark,
@@ -111,6 +111,9 @@ def _create(b, targets, *, minutes=30, title="晚点名", remark="宿舍区集�
         "require_photo": require_photo,
         "location": location,
     }
+    # 不传 = 走 schema 的默认值（现场拍摄），用来验证默认口径
+    if camera_only is not None:
+        payload["camera_only"] = camera_only
     # 不传 = 发布即可签（老前端的写法），新前端总会带上
     if start_at is not None:
         payload["start_at"] = start_at.strftime("%Y-%m-%dT%H:%M:%S")
@@ -614,6 +617,28 @@ def test_public_info_still_readable_after_end(cb):
         "lat": LAT, "lng": LNG, "radius_m": 100, "name": "一公寓门口",
     }
     assert data["can_sign"] is False
+
+
+def test_photo_camera_only_defaults_on_and_can_be_turned_off(cb):
+    """照片默认「只能现场拍」：不传就是开启，显式传 False 才是普通选图。
+
+    不要求照片时这个开关没有意义，后端一律归零，免得库里留着
+    「不要求照片，但照片必须现场拍」这种自相矛盾的组合。
+    """
+    default = _create(cb, [PEOPLE[0][0]], require_photo=True)
+    assert default["require_photo"] is True
+    assert default["camera_only"] is True
+
+    off = _create(cb, [PEOPLE[0][0]], require_photo=True, camera_only=False)
+    assert off["camera_only"] is False
+    # 公开页（学生端真正读的那份）要和详情同一个值，否则前端白改
+    public = cb.client.get(f"/api/checkins/public/{off['code']}")
+    assert public.status_code == 200, public.text
+    assert public.json()["camera_only"] is False
+
+    no_photo = _create(cb, [PEOPLE[0][0]], require_photo=False, camera_only=True)
+    assert no_photo["require_photo"] is False
+    assert no_photo["camera_only"] is False
 
 
 # ---------- 签到 ----------
