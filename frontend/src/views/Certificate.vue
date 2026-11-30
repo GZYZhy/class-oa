@@ -75,7 +75,7 @@
                     正在处理照片（{{ attachmentsWhitening }} 张）…
                   </div>
                   <div
-                    v-else-if="selectedFiles.length"
+                    v-else-if="attachmentsCount"
                     class="el-upload__tip"
                     style="display: flex; align-items: center; gap: 8px;"
                   >
@@ -220,17 +220,13 @@
     />
 
     <!-- 扫描件处理前后对比：整批用同一个档位，看一张就够判断 -->
-    <WhitenPreviewDialog
-      v-model="preview.visible"
-      :origin="preview.origin"
-      :whitened="preview.whitened"
-    />
+    <WhitenPreviewDialog v-model="preview.visible" :items="preview.items" />
   </div>
 </template>
 
 <script setup>
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { syncRecordTab } from '@/composables/recordTab'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Upload } from '@element-plus/icons-vue'
@@ -277,6 +273,22 @@ const form = reactive({
 // 我们回写又会触发它内部的 watch 重建条目（压缩替换过的 raw 会丢）。它只在
 // resetForm 时被置空一次，用来把内部列表一起清掉
 const fileList = ref([])
+/**
+ * 附件的处理状态，按 el-upload 的 uid 记
+ *
+ * 不往 UploadFile 上挂 __whitenCandidate 这类属性：el-upload 在 file-list 变化、
+ * 重新渲染时会换掉对象，挂在对象上的东西跟着丢 —— 表现就是「看效果」说没有可
+ * 对比的图片、按钮行忽隐忽现。uid 由 el-upload 生成且稳定，拿它当键。
+ *
+ * { origin, candidate, useWhiten, current }
+ *   origin    选进来的原图（切回原图时拿它重压）
+ *   candidate 扫描件处理的结果，失败为 null
+ *   useWhiten 这一份用不用处理版
+ *   current   当前该提交的那一份
+ */
+const attachmentState = ref(new Map())
+// 手上有几个附件。不用 selectedFiles.length：那个要等压缩任务落地才准
+const attachmentsCount = computed(() => attachmentState.value.size)
 // 实际提交用的 File 对象数组（顺序即选择顺序）
 const selectedFiles = ref([])
 // 份数上限，与后端 certificates.MAX_ATTACHMENTS 对齐
@@ -288,7 +300,8 @@ const compressTasks = ref([])
 const attachmentsUseWhiten = ref(true)
 // 正在提亮的文件数，>0 时提示「正在提亮」
 const attachmentsWhitening = ref(0)
-const preview = reactive({ visible: false, origin: null, whitened: null })
+// 对比弹窗：多张时攒成列表，弹窗里翻页看
+const preview = reactive({ visible: false, items: [] })
 
 const validateConfirmed = (_rule, _value, callback) => {
   if (!form.confirmed) callback(new Error('请勾选确认'))
@@ -307,87 +320,88 @@ const rules = {
   confirmed: [{ validator: validateConfirmed, trigger: 'change' }]
 }
 
-/** el-upload 内部列表 → 待提交的 File 数组（on-change / on-remove 的第二个参数就是它） */
-function syncSelected(files) {
-  selectedFiles.value = (files || []).map((f) => f.raw).filter(Boolean)
+/** 附件状态 → 待提交的 File 数组（顺序即加入顺序） */
+function syncSelected() {
+  selectedFiles.value = [...attachmentState.value.values()]
+    .map((state) => state.current)
+    .filter(Boolean)
 }
 
-function handleFileChange(file, files) {
+function handleFileChange(file) {
   if (!file.raw) return
-  // 用 el-upload 传进来的 files，不看 fileList：早先拿 fileList.value 算待传文件，
-  // 而它是单向绑定、永远是空的 —— 选了文件也被当成没选
-  syncSelected(files)
-  // 图片附件先裁边提亮再压小（PDF / Word / 压缩包原样，规则见 utils/imageCompress.js）。
-  // 任务挂在文件上，提交前会等它
-  file.__compressTask = (async () => {
+  const state = {
+    origin: file.raw,
+    candidate: null,
+    useWhiten: attachmentsUseWhiten.value,
+    current: file.raw
+  }
+  attachmentState.value.set(file.uid, state)
+  syncSelected()
+
+  // 图片附件先裁边处理再压小（PDF / Word / 压缩包原样，规则见 utils/imageCompress.js）。
+  // 任务挂在 compressTasks 上，提交前会等它。别再往 file 上挂 —— 见 attachmentState 的注释
+  const task = (async () => {
     // 依据/范本常带红章和彩色表格，用 preserve 只压阴影、不动颜色；normal 会把
     // 底色当阴影一起抹掉，盖章的证明就变成一张白纸
-    if (shouldWhitenPhoto(file.raw)) {
+    if (shouldWhitenPhoto(state.origin)) {
       attachmentsWhitening.value += 1
       try {
-        const whitened = await enhanceFile(file.raw, 'preserve')
-        if (whitened) {
-          file.__whitenOrigin = file.raw
-          file.__whitenCandidate = whitened
-          file.__useWhiten = attachmentsUseWhiten.value
+        const processed = await enhanceFile(state.origin, 'preserve')
+        if (processed) {
+          state.candidate = processed
+          state.current = state.useWhiten ? processed : state.origin
         }
       } finally {
         attachmentsWhitening.value -= 1
       }
     }
-    const source = file.__useWhiten && file.__whitenCandidate ? file.__whitenCandidate : file.raw
-    const compressed = await compressImage(source)
-    if (compressed === file.raw) return
-    file.raw = compressed
-    file.name = compressed.name
-    file.size = compressed.size
-  })()
-  compressTasks.value.push(file.__compressTask)
-
-  task.then(() => {
-    if (file.raw.size > 50 * 1024 * 1024) {
+    const compressed = await compressImage(state.current)
+    state.current = compressed
+    syncSelected()
+    if (compressed.size > 50 * 1024 * 1024) {
       ElMessage.error(`文件「${file.name}」超过 50MB`)
-      // 交给 el-upload 自己删：它会带上最新的 files 回调 on-remove
+      // 交给 el-upload 自己删：它会回调 on-remove，状态跟着清
       uploadRef.value?.handleRemove(file)
-      return
     }
-    syncSelected(files)
-  })
+  })()
+  compressTasks.value.push(task)
 }
 
-function handleFileRemove(file, files) {
-  syncSelected(files)
+function handleFileRemove(file) {
+  attachmentState.value.delete(file.uid)
+  syncSelected()
 }
 
-/** 整批切「提亮 / 原图」：每个文件重新压一遍，提交前 await 的就是这批新任务 */
+/** 整批切「处理 / 原图」：每个文件重新压一遍，提交前 await 的就是这批新任务 */
 async function onAttachmentsWhitenChange() {
-  const files = uploadRef.value?.uploadFiles || []
-  for (const file of files) {
-    if (!file.__whitenCandidate) continue
-    file.__useWhiten = attachmentsUseWhiten.value
-    const task = (async () => {
-      const source = file.__useWhiten ? file.__whitenCandidate : file.__whitenOrigin
-      const compressed = await compressImage(source)
-      file.raw = compressed
-      file.name = compressed.name
-      file.size = compressed.size
-    })()
-    compressTasks.value.push(task)
-    await task
+  const tasks = []
+  for (const state of attachmentState.value.values()) {
+    state.useWhiten = attachmentsUseWhiten.value
+    // 处理失败的（candidate 为 null）没有第二份可切，保持原样
+    if (!state.candidate) continue
+    tasks.push(
+      (async () => {
+        state.current = await compressImage(state.useWhiten ? state.candidate : state.origin)
+        syncSelected()
+      })()
+    )
   }
-  syncSelected(files)
+  compressTasks.value.push(...tasks)
+  await Promise.all(tasks)
 }
 
-/** 预览对比：拿第一张真提亮过的图，PDF / Word 没有可比的画面 */
+/** 预览对比：把所有处理过的图都攒起来（PDF / Word 没有可比的画面） */
 function openWhitenPreview() {
-  const files = uploadRef.value?.uploadFiles || []
-  const target = files.find((file) => file.__whitenCandidate)
-  if (!target) {
-    ElMessage.info('这一批里没有可对比的图片')
+  const items = [...attachmentState.value.values()]
+    .filter((item) => item.candidate)
+    .map((item) => ({ origin: item.origin, whitened: item.candidate }))
+  if (!items.length) {
+    ElMessage.info(
+      attachmentsWhitening.value ? '照片还在处理，稍后再看效果' : '这一批暂时没有可比对的处理结果'
+    )
     return
   }
-  preview.origin = target.__whitenOrigin
-  preview.whitened = target.__whitenCandidate
+  preview.items = items
   preview.visible = true
 }
 
@@ -406,6 +420,7 @@ function resetForm() {
   fileList.value = []
   selectedFiles.value = []
   compressTasks.value = []
+  attachmentState.value.clear()
   attachmentsUseWhiten.value = true
   attachmentsWhitening.value = 0
   editingId.value = null
@@ -424,6 +439,7 @@ function startEdit(row) {
   fileList.value = []
   selectedFiles.value = []
   compressTasks.value = []
+  attachmentState.value.clear()
   // 「信息真实有效、已与班委联系」是每次提交都要认一遍的话，不替申请人预勾
   form.confirmed = false
   uploadRef.value?.clearFiles()
