@@ -21,7 +21,7 @@
       <div v-if="loading" class="cam-mask">正在打开摄像头…</div>
       <div v-else-if="error" class="cam-mask cam-mask-error">{{ error }}</div>
     </div>
-    <div class="cam-tip">{{ tip }}</div>
+    <div v-if="tip" class="cam-tip">{{ tip }}</div>
     <template #footer>
       <el-button @click="visible = false">取消</el-button>
       <el-button type="primary" :disabled="loading || !!error" @click="shoot">拍下</el-button>
