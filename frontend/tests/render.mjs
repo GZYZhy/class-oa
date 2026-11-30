@@ -5217,8 +5217,11 @@ console.log('\n▶ 上传前压缩：证明材料、证件照、签字图与附�
   const feedback = readFileSync(`${ROOT}/src/views/Feedback.vue`, 'utf8')
   check(/file\.__compressTask[\s\S]{0,200}compressImage\(/.test(feedback), '反馈附件里的图片压缩')
   const certificate = readFileSync(`${ROOT}/src/views/Certificate.vue`, 'utf8')
-  // 提亮串在压缩前面，中间隔了十几行（实测约 650 字），窗口给到 800
-  check(/file\.__compressTask[\s\S]{0,800}compressImage\(/.test(certificate), '证明附件里的图片压缩')
+  // 扫描件处理串在压缩前面：先 enhanceFile 出结果，再拿结果压小，最后任务进 compressTasks
+  const iEnhance = certificate.indexOf('await enhanceFile(')
+  const iCompress = certificate.indexOf('await compressImage(')
+  check(iEnhance > 0 && iCompress > iEnhance, '证明附件里的图片先扫描件处理再压缩')
+  check(certificate.includes('compressTasks.value.push(task)'), '处理与压缩的任务在提交前会被等到')
 }
 
 console.log('\n▶ 账号安全：三块折叠面板之间不再叠分割线')
