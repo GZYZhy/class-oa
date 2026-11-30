@@ -221,7 +221,8 @@
     <el-dialog append-to-body v-model="detailVisible" :title="detailTitle" width="560px">
       <!-- 这次点名的标题也带进来：翻明细时看得到「为什么这次状态长这样」 -->
       <div v-if="detail.remark" class="at-remark">{{ detail.remark }}</div>
-      <el-table v-loading="detailLoading" :data="detail.items" max-height="420">
+      <!-- 不是「到」的自动排前面，翻明细第一眼就是要处理的人 -->
+      <el-table v-loading="detailLoading" :data="detailRows" max-height="420">
         <el-table-column prop="student_name" label="姓名" />
         <el-table-column prop="student_no" label="学号" width="130" />
         <el-table-column label="状态" width="120">
@@ -358,6 +359,20 @@ const detailTitle = computed(() => {
   if (!detail.value.id) return '点名明细'
   if (detail.value.scope_label === '导入') return `${detail.value.call_date} 导入明细`
   return `${detail.value.call_date} ${detail.value.scope_label || detail.value.scope} 点名明细`
+})
+
+/**
+ * 明细的展示顺序：不是「到」的往前放，其余按原顺序（接口按学号排）
+ *
+ * 翻明细就是为了找那几个没到的人删改状态，默认一路往下扒拉不现实；
+ * sort 在 V8 里是稳定的，所以组内仍是学号序。改完状态 detail 会整体换新，
+ * 这层 computed 跟着重排，刚改成「到」的人当场沉到后半段。
+ */
+const detailRows = computed(() => {
+  const items = detail.value.items || []
+  return [...items].sort(
+    (a, b) => (a.status === 'present' ? 1 : 0) - (b.status === 'present' ? 1 : 0)
+  )
 })
 
 /**
