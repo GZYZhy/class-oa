@@ -42,6 +42,16 @@ export function createAttendance(data) {
 }
 
 /**
+ * 补点：把「重点无应答」「重点全部」这一轮的结果并进已落库的那一场
+ *
+ * 同一个人后一轮覆盖前一轮；不再新建一条考勤记录，
+ * 否则一次点名会在列表里裂成两三行、应到人数也会重复累加
+ */
+export function mergeAttendanceRecords(id, data) {
+  return request({ url: `/attendance/${id}/records`, method: 'post', data })
+}
+
+/**
  * 写某次点名的备注
  *
  * 整条替换：传什么存什么，传空串 = 清掉（后端就是这么理解的，没有单独的删除接口）

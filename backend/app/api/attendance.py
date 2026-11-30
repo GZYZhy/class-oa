@@ -34,6 +34,7 @@ from ..models import (
 from ..schemas import (
     AttendanceBatchDelete,
     AttendanceCreate,
+    AttendanceMerge,
     AttendanceImportConfirm,
     AttendanceImportPreviewResponse,
     AttendanceImportResult,
@@ -1242,6 +1243,81 @@ def create_attendance(
     db.commit()
     db.refresh(record)
     return _to_response(record, items)
+
+
+@router.post(
+    "/{record_id}/records",
+    response_model=AttendanceRecordResponse,
+    summary="补点：把新一轮结果并进同一场点名（班委及以上）",
+)
+def merge_attendance_records(
+    record_id: int,
+    data: AttendanceMerge,
+    request: Request,
+    user: User = Depends(committee_required),
+    db: Session = Depends(get_db),
+):
+    """「重点无应答」「重点全部」都走这里，而不是再 POST 一条新记录
+
+    同一个人后一轮的结果覆盖前一轮：只改状态、不新增明细行，所以
+    一场点名在列表里始终只占一行，应到人数也不会因为补点翻倍。
+    请求里没提到的人维持原状态（例如自动请假的人仍留在明细里）。
+    """
+    record = db.query(AttendanceRecord).filter(AttendanceRecord.id == record_id).first()
+    if not record:
+        raise HTTPException(status_code=404, detail="考勤记录不存在")
+    ensure_manage_attendance(record, user, "补点这次点名")
+
+    seen: set[str] = set()
+    for row in data.records:
+        if row.student_no in seen:
+            raise HTTPException(status_code=400, detail=f"学号 {row.student_no} 重复上报")
+        seen.add(row.student_no)
+
+    existing = {item.student_no: item for item in _items_of(db, record_id)}
+    changes: list[str] = []
+    for row in data.records:
+        item = existing.get(row.student_no)
+        if item is None:
+            item = AttendanceItem(
+                record_id=record_id,
+                student_no=row.student_no,
+                student_name=row.name,
+                status=row.status,
+            )
+            db.add(item)
+            existing[row.student_no] = item
+            changes.append(f"{row.name or row.student_no}({row.student_no})：新增")
+            continue
+        if item.status == row.status:
+            continue
+        changes.append(
+            f"{item.student_name or row.name}({row.student_no})："
+            f"{STATUS_LABELS.get(item.status, item.status)} → "
+            f"{STATUS_LABELS.get(row.status, row.status)}"
+        )
+        item.status = row.status
+
+    # flush 完再取一次：刚新增的明细也要算进日志里的合并后摘要
+    db.flush()
+    merged = _items_of(db, record_id)
+    log_operation(
+        db,
+        user,
+        action="点名补点",
+        target=f"{record.call_date} {record.scope}",
+        detail=(
+            f"补点：{'；'.join(changes)}。合并后 "
+            f"{_summary_detail(record.scope or '', merged)}"
+            if changes
+            else "补点结果与已有记录一致，无变化"
+        ),
+        ip=get_client_ip(request),
+        target_student_nos=[row.student_no for row in data.records],
+    )
+    db.commit()
+    db.refresh(record)
+    return _to_response(record, merged)
 
 
 def _manual_scope_label(scope: str, total: int | None = None) -> str:

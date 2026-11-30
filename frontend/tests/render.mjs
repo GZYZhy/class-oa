@@ -5964,8 +5964,13 @@ console.log('\n▶ 标题行与搜索：投票、学生、考勤、成绩、审�
     !rollCallSrc.includes('再点一次'),
   '结束后可以重点无应答或重点全部，不再回到选范围')
   check(rollCallSrc.includes('function retryAbsent') && rollCallSrc.includes('function retryAll') &&
-    rollCallSrc.includes("=== 'leave' ? 'leave' : 'present'"),
+    rollCallSrc.includes('function beginRound()') &&
+    rollCallSrc.includes("answered === false ? 'absent' : answered === 'leave' ? 'leave' : 'present'"),
   '补点只带无应答人员，全部补点沿用原范围，请假按请假状态上报')
+  check(rollCallSrc.includes('mergeAttendanceRecords(savedId.value') &&
+    rollCallSrc.includes('savedId.value = created?.id ?? null') &&
+    rollCallSrc.includes('第 {{ rounds }} 轮结果已计入本场'),
+  '补点并进同一场：第一轮创建、之后每轮 merge，不再新建一条考勤记录')
   check(rollCallSrc.includes('v-model="title"') && rollCallSrc.includes('maxlength="200"') &&
     rollCallSrc.includes("remark: title.value.trim()"),
   '开始点名页可以填本次标题，空标题也照常提交')

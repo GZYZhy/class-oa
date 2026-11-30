@@ -1,6 +1,6 @@
 # API 参考
 
-> 版本 3.1.4，共 344 个接口。
+> 版本 3.1.4，共 345 个接口。
 > 本文由 `scripts/gen_api_docs.py` 从 FastAPI 的 OpenAPI 描述自动生成，接口变动后重新运行该脚本即可。
 
 ## 通用约定
@@ -26,7 +26,7 @@
 - 关于班级（1）
 - 修改申请（6）
 - 请假申请（18）
-- 考勤记录（16）
+- 考勤记录（17）
 - 签到（15）
 - 意见反馈（8）
 - 未读红点（1）
@@ -1793,6 +1793,35 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 | `scope` | string | 是 | 点名范围：全班 / 男生 / 女生 / 共青团员 |
 | `remark` | string | 否 | 本次点名标题，可空 |
 | `records` | AttendanceItemIn[] | 是 | 被点到的每个人 |
+
+`records` 的字段：
+
+  - `student_no`：string（必填）
+  - `name`：string
+  - `status`：string（必填）
+
+**响应**
+
+- `200` `AttendanceRecordResponse` — 成功
+  - 字段：`id`、`call_date`、`scope`、`scope_label`、`called_at`、`operator_no`、`operator_name`、`remark`、`total`、`present`、`late`、`leave`、`absent`、`items`
+
+### 补点：把新一轮结果并进同一场点名（班委及以上）
+
+`POST /api/attendance/{record_id}/records`
+
+「重点无应答」「重点全部」都走这里，而不是再 POST 一条新记录 同一个人后一轮的结果覆盖前一轮：只改状态、不新增明细行，所以 一场点名在列表里始终只占一行，应到人数也不会因为补点翻倍。 请求里没提到的人维持原状态（例如自动请假的人仍留在明细里）。
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `record_id` | path | 是 | integer |  |
+
+**请求体**（`application/json`，JSON）
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `records` | AttendanceItemIn[] | 是 | 这一轮点到的人 |
 
 `records` 的字段：
 

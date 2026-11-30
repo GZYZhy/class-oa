@@ -27,6 +27,15 @@ class AttendanceCreate(BaseModel):
     records: list[AttendanceItemIn] = Field(..., min_length=1, description="被点到的每个人")
 
 
+class AttendanceMerge(BaseModel):
+    """补点：把「重点无应答」「重点全部」这一轮的结果并进同一场点名
+
+    只带这一轮点到的人。后端按学号逐个覆盖 —— 同一个人后一轮的结果
+    盖掉前一轮，没提到的人维持已有状态，不新增第二场记录。
+    """
+    records: list[AttendanceItemIn] = Field(..., min_length=1, description="这一轮点到的人")
+
+
 class AttendanceItemResponse(BaseModel):
     student_no: str
     student_name: str

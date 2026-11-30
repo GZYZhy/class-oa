@@ -90,16 +90,20 @@
     <!-- 第三步：汇总。应到 = 逐个点到的人 + 本范围内请假的人，
          口径和「考勤记录」页完全一致（那边也是从明细里数出来的） -->
     <div v-else-if="step === 'result'" class="rc-result">
-      <div v-if="!absentList.length && !leaveInScope.length" class="rc-all-present">
+      <div v-if="!absentList.length && !leaveCount" class="rc-all-present">
         <el-icon style="font-size: 40px; color: #67c23a;"><CircleCheck /></el-icon>
         <p>全部到齐（共 {{ scopeTotal }} 人）</p>
       </div>
       <template v-else>
         <p class="rc-tip">
-          {{ scope }}应到 {{ scopeTotal }} 人，实到 {{ presentCount }} 人，请假
+          {{ baseScope }}应到 {{ scopeTotal }} 人，实到 {{ presentCount }} 人，请假
           {{ leaveCount }} 人，<strong :class="absentList.length ? 'rc-absent-count' : ''"
             >无应答 {{ absentList.length }} 人</strong
           >
+        </p>
+        <!-- 补点不是新的一场：一律并进同一场，同一个人只看最后一次判定 -->
+        <p v-if="rounds > 1" class="rc-round-tip">
+          第 {{ rounds }} 轮结果已计入本场，同一人以后一轮为准
         </p>
         <div v-if="absentList.length" class="rc-absent-list">
           <div v-for="item in absentList" :key="item.student_no" class="rc-absent-item">
@@ -126,7 +130,7 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { getStudentList } from '@/api/student'
-import { createAttendance } from '@/api/attendance'
+import { createAttendance, mergeAttendanceRecords } from '@/api/attendance'
 import { getLeaveList } from '@/api/leave'
 // 名单规则与抽签共用，规则说明见 utils/roster.js
 import { onLeaveNow, pickByScope, splitByLeave, splitBySchoolStatus } from '@/utils/roster'
@@ -139,19 +143,27 @@ const loading = ref(false)
 
 // scope=选范围，calling=逐个点名，result=汇总
 const step = ref('scope')
-const scope = ref('全班')
 const baseScope = ref('全班')
 const title = ref('')
 const roster = ref([])   // 能参与点名的名单（open 时一次性拉回，已滤掉在校状态非正常的）
 const excluded = ref([]) // 被滤掉的人，只用来在第一步提示一句
-const queue = ref([])    // 本次要点的人（不含请假的）
-const answers = ref([])  // 与 queue 一一对应的结果，true=到，false=无应答
+const queue = ref([])    // 这一轮要点的人（不含请假的）
+const answers = ref([])  // 与 queue 一一对应：true=到，false=无应答，'leave'=请假
 
-// 请假联动：这三项在第一次点名时定下来，汇总和上报都用它们
-const onLeave = ref([])      // 当前处在已批准请假区间内的人（第一步提示用）
-const leaveInScope = ref([]) // 本次范围内应记为「请假」的人
-const scopeTotal = ref(0)    // 本次应到人数 = queue + leaveInScope
-// 学号 → 请假记录。startCall 每次都拿它求交集，所以要留住
+// 本场累计结果：学号 → present / absent / leave。
+// 「重点无应答」「重点全部」都是同一场的下一轮，后一轮直接盖掉前一轮，
+// 不另起一场 —— 否则列表里一次点名会裂成两三行，应到人数也跟着翻倍
+const results = ref(new Map())
+// 本场范围内所有人（含请假），汇总的「应到」以它为准
+const scopeStudents = ref([])
+// 这一场已经落库的 id：第一轮走创建，之后每轮都并进它
+const savedId = ref(null)
+// 这是本场的第几轮，只在界面上提示一句
+const rounds = ref(1)
+
+// 请假联动
+const onLeave = ref([]) // 当前处在已批准请假区间内的人（第一步提示用）
+// 学号 → 请假记录。每次开点都要拿它求交集，所以要留住
 const leaveByNoRef = ref(new Map())
 
 const counts = computed(() => ({
@@ -168,15 +180,20 @@ const progressPercent = computed(() =>
   queue.value.length ? Math.round((answers.value.length / queue.value.length) * 100) : 0
 )
 
-/** 逐条对照 queue 和 answers，挑出无应答的人 */
-const absentList = computed(() =>
-  queue.value.filter((_, i) => answers.value[i] === false)
-)
+const scopeTotal = computed(() => scopeStudents.value.length)
 
-/** 点到的人里答「到」的；请假的不算在内（他们压根没被叫） */
-const presentCount = computed(() => answers.value.filter((a) => a === true).length)
+/**
+ * 汇总一律看本场的累计结果，而不是这一轮的 queue/answers：
+ * 补点之后名单里不该再出现「第一轮已经答到、第二轮没被叫到」的人
+ */
+const absentList = computed(() =>
+  scopeStudents.value.filter((s) => results.value.get(s.student_no) === 'absent')
+)
+const presentCount = computed(
+  () => scopeStudents.value.filter((s) => results.value.get(s.student_no) === 'present').length
+)
 const leaveCount = computed(
-  () => leaveInScope.value.length + answers.value.filter((a) => a === 'leave').length
+  () => scopeStudents.value.filter((s) => results.value.get(s.student_no) === 'leave').length
 )
 
 function open() {
@@ -187,7 +204,6 @@ function open() {
 
 function reset() {
   step.value = 'scope'
-  scope.value = '全班'
   baseScope.value = '全班'
   title.value = ''
   roster.value = []   // 一并清掉，否则拉取失败时会拿着上一轮的人数误报
@@ -195,8 +211,10 @@ function reset() {
   queue.value = []
   answers.value = []
   onLeave.value = []
-  leaveInScope.value = []
-  scopeTotal.value = 0
+  scopeStudents.value = []
+  results.value = new Map()
+  savedId.value = null
+  rounds.value = 1
   leaveByNoRef.value = new Map()
 }
 
@@ -228,18 +246,27 @@ async function fetchRoster() {
 }
 
 function startCall(picked) {
-  scope.value = picked
   baseScope.value = picked
-  const inScope = pickByScope(roster.value, picked)
+  // 从选范围进去就是新的一场：累计结果、已落库 id、轮次全部重来
+  results.value = new Map()
+  savedId.value = null
+  rounds.value = 1
+  beginRound()
+}
+
+/** 按 baseScope 把整个范围点一遍：第一轮和「重点全部」共用 */
+function beginRound() {
+  const inScope = pickByScope(roster.value, baseScope.value)
 
   // 请假的人不在场（也就不该被叫到），从队列里剔掉，但留在应到人数里。
   // splitByLeave 内部会和 inScope 求交集 —— 不然选「男生」时请假的女生也会被算进来
   const { calling, onLeave: leaving } = splitByLeave(inScope, leaveByNoRef.value)
+  scopeStudents.value = inScope
   queue.value = calling
-  leaveInScope.value = leaving
-  scopeTotal.value = inScope.length
-
   answers.value = []
+
+  // 请假的人先记成请假：补点不会叫到他们，但汇总里得算进应到
+  for (const s of leaving) results.value.set(s.student_no, 'leave')
 
   // 整个范围都在请假时没人可点，直接出汇总（否则会卡在第二步不动）
   if (!queue.value.length) {
@@ -264,58 +291,74 @@ function undo() {
 }
 
 function finish() {
+  // 这一轮的结果记进本场累计表：同一个人后一轮直接覆盖前一轮
+  queue.value.forEach((s, i) => {
+    results.value.set(s.student_no, statusOf(answers.value[i]))
+  })
   step.value = 'result'
   reportResult()
 }
 
+/** 界面上的三种回答（到 / 无应答 / 请假）→ 库里的状态码 */
+function statusOf(answered) {
+  return answered === false ? 'absent' : answered === 'leave' ? 'leave' : 'present'
+}
+
+/** 这一轮要上报的明细 */
+function roundRecords() {
+  const rows = queue.value.map((s, i) => ({
+    student_no: s.student_no,
+    name: s.name,
+    status: statusOf(answers.value[i])
+  }))
+  // 第一轮还得把自动请假的人一起带上，否则这条记录的「应到」会少人；
+  // 补点时不用再发 —— 后端没提到的学号维持原状态
+  if (!savedId.value) {
+    for (const [no, status] of results.value) {
+      if (status !== 'leave' || rows.some((row) => row.student_no === no)) continue
+      const s = scopeStudents.value.find((item) => item.student_no === no)
+      if (s) rows.push({ student_no: s.student_no, name: s.name, status: 'leave' })
+    }
+  }
+  return rows
+}
+
 /** 上报落库：结果已经在界面上了，上报失败只提示，不回滚界面 */
 async function reportResult() {
+  const records = roundRecords()
+  if (!records.length) return
   try {
-    // 点到的每个人都要报（不只是缺席的）：考勤明细要能逐个改状态，
-    // 后端也就存了全部人，两边的「应到」才是同一个数
-    // 两组人都是从 roster 出来的学生对象，姓名字段一律是 name。
-    // 别写成 student_name —— 那是请假记录那套字段名，这里取到的是 undefined，
-    // 会往库里写一条没有姓名的请假记录（页面上只剩学号）
-    const records = [
-      ...queue.value.map((s, i) => ({
-        student_no: s.student_no,
-        name: s.name,
-        status: answers.value[i] === false
-          ? 'absent'
-          : answers.value[i] === 'leave' ? 'leave' : 'present'
-      })),
-      ...leaveInScope.value.map((s) => ({
-        student_no: s.student_no,
-        name: s.name,
-        status: 'leave'
-      }))
-    ]
-    await createAttendance({
-      scope: scope.value,
-      remark: title.value.trim(),
-      records
-    })
+    // 第一轮建一场新的；之后每轮都并进这一场，不再新建记录
+    if (savedId.value) {
+      await mergeAttendanceRecords(savedId.value, { records })
+    } else {
+      const created = await createAttendance({
+        scope: baseScope.value,
+        remark: title.value.trim(),
+        records
+      })
+      savedId.value = created?.id ?? null
+    }
     emit('saved')
   } catch (e) {
     ElMessage.error(e?.response?.data?.detail || '点名结果保存失败')
   }
 }
 
-/** 汇总后重开一轮：只点刚才无应答的人 */
+/** 汇总后重开一轮：只点刚才无应答的人，结果并进同一场 */
 function retryAbsent() {
   const absent = [...absentList.value]
   if (!absent.length) return
-  scope.value = `${baseScope.value}（重点无应答）`
+  rounds.value += 1
   queue.value = absent
   answers.value = []
-  leaveInScope.value = []
-  scopeTotal.value = absent.length
   step.value = 'calling'
 }
 
-/** 汇总后按原范围重新点全部（已批准请假仍自动记请假） */
+/** 汇总后按原范围重新点全部（已批准请假仍自动记请假），同样并进这一场 */
 function retryAll() {
-  startCall(baseScope.value)
+  rounds.value += 1
+  beginRound()
 }
 
 // 点了半天再关掉等于白点，先问一句
@@ -375,6 +418,13 @@ defineExpose({ open })
   margin: 0 0 14px 0;
   font-size: 14px;
   color: var(--el-text-color-regular);
+}
+
+/* 补点说明：不是新的一场，只是一句话提示 */
+.rc-round-tip {
+  margin: -6px 0 14px 0;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 
 .rc-excluded {
