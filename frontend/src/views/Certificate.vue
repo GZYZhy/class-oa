@@ -341,12 +341,12 @@ function handleFileChange(file) {
   // 图片附件先裁边处理再压小（PDF / Word / 压缩包原样，规则见 utils/imageCompress.js）。
   // 任务挂在 compressTasks 上，提交前会等它。别再往 file 上挂 —— 见 attachmentState 的注释
   const task = (async () => {
-    // 依据/范本常带红章和彩色表格，用 preserve 只压阴影、不动颜色；normal 会把
-    // 底色当阴影一起抹掉，盖章的证明就变成一张白纸
+    // 依据/范本用 normal 压到纸色；纸面带明显颜色时服务端会自动降级 preserve，
+    // 所以彩色表单不会整片洗白。只有行驶证固定 preserve（见 EvPass）
     if (shouldWhitenPhoto(state.origin)) {
       attachmentsWhitening.value += 1
       try {
-        const processed = await enhanceFile(state.origin, 'preserve')
+        const processed = await enhanceFile(state.origin, 'normal')
         if (processed) {
           state.candidate = processed
           state.current = state.useWhiten ? processed : state.origin

@@ -403,6 +403,47 @@ def trim_by_content(scan, margin_ratio=0.05, keep_min_ratio=0.55):
 # ---------------- 对外入口 ----------------
 
 
+def trim_bleed(scan, outside=None, limit_ratio=0.12, pad=2):
+    """裁掉 warp 外扩带留下的白边
+
+    warp_page 把四角外扩 5%，为的是防检测偏内把纸顶的标题切掉；代价是纸外面必然
+    带进来一圈背景。seal_outside 把那圈抹成 251，不裁掉就是一条白边 —— 看着像
+    「裁完边拿白的填上了」。
+
+    优先用 `outside` 掩码：整行 / 整列都是「纸外背景」才裁，纸自己的留白动不到。
+    没有掩码（纸边没拍全、判据失效）时退回白像素判定。每边最多收 limit_ratio，
+    防止整页大白底被裁得只剩中间一块。
+    """
+    h, w = scan.shape[:2]
+    limit_y, limit_x = max(int(h * limit_ratio), 1), max(int(w * limit_ratio), 1)
+
+    def run(flags, limit):
+        n = 0
+        while n < limit and flags[n]:
+            n += 1
+        return n
+
+    if outside is not None and outside.any():
+        rows = outside.mean(axis=1) > 0.99
+        cols = outside.mean(axis=0) > 0.99
+    else:
+        # 允许 1% 的杂点：纸边抹白处总有几像素插值过渡，卡「全白」会一条都裁不动
+        white = np.all(scan >= 245, axis=2)
+        rows, cols = white.mean(axis=1) > 0.99, white.mean(axis=0) > 0.99
+
+    top, bottom = run(rows, limit_y), run(rows[::-1], limit_y)
+    left, right = run(cols, limit_x), run(cols[::-1], limit_x)
+    if not (top or bottom or left or right):
+        return scan
+
+    # 留两个像素的纸边，边缘不做成刀切
+    top, left = max(top - pad, 0), max(left - pad, 0)
+    bottom, right = max(bottom - pad, 0), max(right - pad, 0)
+    if h - top - bottom < h * 0.5 or w - left - right < w * 0.5:
+        return scan
+    return scan[top:h - bottom, left:w - right]
+
+
 def enhance(data: bytes, strength: str = "normal", crop: bool = True):
     """一次跑完：解码 → 找纸面 → 透视矫正 → 抹背景 → 白化
 
@@ -439,6 +480,7 @@ def enhance(data: bytes, strength: str = "normal", crop: bool = True):
     if outside is not None:
         scan = scan.copy()
         scan[outside] = 251  # 外扩带进来的背景，放在白化之后抹
+        scan = trim_bleed(scan, outside)  # 抹白的那圈别留着，收掉才是干净的纸边
     elif crop:
         scan = trim_by_content(scan)  # 纸边界找不到时，退而用内容包围盒兜底
 

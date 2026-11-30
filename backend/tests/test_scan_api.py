@@ -93,6 +93,18 @@ def test_cookie_session_crops(backend):
     assert max(out.size) < 800, f"没裁边，还是原图尺寸 {out.size}"
     assert out.size[0] < out.size[1], "竖版照片裁完应当还是竖版"
 
+    # 纸在 600×800 的画面里是 420×560；warp 外扩 5% 后约 441×588，抹白的
+    # 那圈必须裁掉，否则手机上看到的就是一条白边（「拿白的填上了」）
+    assert 400 <= out.size[0] <= 435, f"横向还带着外扩带：{out.size}"
+    assert 535 <= out.size[1] <= 580, f"纵向还带着外扩带：{out.size}"
+
+    # 四边只能吃到纸：背景蓝的 b-r 有 110，纸面接近 0
+    rgb = out.convert("RGB")
+    w, h = rgb.size
+    edge = [rgb.getpixel((x, y)) for x in range(w) for y in (0, h - 1)]
+    edge += [rgb.getpixel((x, y)) for y in range(h) for x in (0, w - 1)]
+    assert max(b - r for r, _, b in edge) < 40, "边上还留着纸外的桌面"
+
 
 def test_access_token_works(backend):
     """令牌可用：清掉 Cookie 只带 Bearer，接口只要求登录，不该 403"""
