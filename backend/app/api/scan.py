@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, 
 from fastapi.responses import Response
 
 from ..models import User
+from ..schemas import StrengthList
 from ..services.scan_service import STRENGTHS, enhance
 from .deps import get_current_user
 
@@ -28,7 +29,20 @@ MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 CONTENT_TYPE = "image/jpeg"
 
 
-@router.post("/enhance", summary="扫描件增强：自动裁边 + 去阴影变白")
+@router.post(
+    "/enhance",
+    summary="扫描件增强：自动裁边 + 去阴影变白",
+    # 显式声明 200 是二进制。不写的话 OpenAPI 会按默认的 JSONResponse 描述，
+    # 前端照着 schema 去 expect JSON，接到的却是 JPEG 字节流
+    responses={
+        200: {
+            "description": "增强后的图片，不是 JSON",
+            "content": {
+                CONTENT_TYPE: {"schema": {"type": "string", "format": "binary"}}
+            },
+        }
+    },
+)
 def enhance_scan(
     file: UploadFile = File(..., description="原始照片（jpg/png/bmp/webp）"),
     strength: str = Query(
@@ -39,17 +53,11 @@ def enhance_scan(
     crop: bool = Query(True, description="是否自动裁边（关掉就只做白化）"),
     _user: User = Depends(get_current_user),
 ):
-    """需要登录；Cookie 会话和 `Authorization: Bearer` 访问令牌都认。
+    """需要登录；Cookie 会话和 Bearer 令牌都认，令牌按学生身份处理。
 
-    令牌那条路在 deps 里已经被降级成学生身份（见 `_user_from_pat` 的注释），
-    所以这个接口对令牌持有者天然是「学生权限」，不存在被当成管理员的问题。
-
-    返回的是 image/jpeg 二进制，不是 JSON —— 前端拿到 blob 直接 `URL.createObjectURL`
-    显示或另存即可，省掉 base64 那 33% 的体积膨胀。
-
-    响应头带上判定结果，前端可以据此提示「已自动裁边 / 未检测到纸张」：
-      - `X-Scan-Cropped`：1 表示找到了纸面并做了透视矫正
-      - `X-Scan-Strength`：**实际生效**的档位（彩色纸面会把 normal 降成 preserve）
+    返回 image/jpeg 二进制而不是 JSON，前端拿 blob 直接 `URL.createObjectURL`。
+    判定结果在响应头：`X-Scan-Cropped` 为 1 表示找到纸面并做了透视矫正，
+    `X-Scan-Strength` 是实际生效的档位（彩色纸面会把 normal 自动降成 preserve）。
     """
     # 多读 1 字节用来判断是否超限：一次性读到内存，避免先落盘再检查
     data = file.file.read(MAX_UPLOAD_BYTES + 1)
@@ -87,12 +95,9 @@ def enhance_scan(
     )
 
 
-@router.get("/strengths", summary="可用的白化档位")
+@router.get("/strengths", summary="可用的白化档位", response_model=StrengthList)
 def list_strengths(_user: User = Depends(get_current_user)):
-    """把档位清单给前端，免得又在前端硬编码一份对不上。
-
-    顺便说明每个档位适合什么图 —— 前端拿去做下拉框的说明文字。
-    """
+    """档位清单，供前端做下拉框；带默认项标记，省得前端再硬编码一份对不上的。"""
     labels = {
         "light": "轻柔：只压一层阴影，适合本来就很白净的纸",
         "normal": "标准：常规白纸首选",

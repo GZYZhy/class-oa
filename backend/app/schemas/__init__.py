@@ -268,6 +268,7 @@ from .weather import (
     WeatherNotifySettingsResponse,
     WeatherNotifySettingsUpdate,
 )
+from .scan import StrengthOption, StrengthList
 
 __all__ = [
     "StudentBase",
@@ -482,4 +483,6 @@ __all__ = [
     "SignPhotoRequestListResponse",
     "SignPhotoRequestResponse",
     "SignPhotoStatusResponse",
+    "StrengthOption",
+    "StrengthList",
 ]

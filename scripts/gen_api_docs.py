@@ -199,7 +199,11 @@ def _response_lines(responses: dict, schemas: dict) -> list[str]:
         name = _ref_name(spec or {})
 
         if not spec:
-            lines.append(f"- `{code}` — {desc}")
+            # 二进制响应（图片等）没有 json schema，但媒体类型得写出来，
+            # 否则读者只知道「成功」，不知道手里拿到的其实是一张图
+            media = next((m for m in content if m != "application/json"), None)
+            suffix = f"（`{media}`）" if media else ""
+            lines.append(f"- `{code}` — {desc}{suffix}")
             continue
 
         resolved = _resolve(spec, schemas)
