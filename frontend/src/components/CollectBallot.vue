@@ -76,12 +76,18 @@
       <!-- 图片 / 附件 -->
       <div v-else-if="UPLOAD_TYPES.has(q.qtype)" class="cb-images">
         <div v-for="(entry, fi) in draft[q.id]" :key="entry.key" class="cb-image">
-          <!-- 图片给缩略图；附件给一个后缀角标（pdf/zip 之类没法当图看） -->
-          <img
+          <!-- 图片给缩略图；附件给一个后缀角标（pdf/zip 之类没法当图看）。
+               缩略图点一下能放大：小图看不出纸边裁没裁对、字糊没糊 -->
+          <el-image
             v-if="entry.previewUrl"
             :src="entry.previewUrl"
+            :preview-src-list="[entry.previewUrl]"
+            :initial-index="0"
+            fit="cover"
             class="cb-thumb"
             alt="待上传图片"
+            preview-teleported
+            hide-on-click-modal
           />
           <div v-else class="cb-thumb cb-file-badge">{{ entry.badge }}</div>
           <div class="cb-image-info">
@@ -89,16 +95,26 @@
             <!-- 每张图各一个开关：一张卷子三页，可能只有中间那页反光，不该一刀切。
                  whitening 没跑成（服务端解不开这张图）就不显示开关，免得给出一个
                  切回去还是同一张的假选项 -->
-            <el-switch
+            <div
               v-if="entry.whitenCandidate && q.whiten_mode === 'prompt'"
-              v-model="entry.useWhiten"
-              size="small"
-              inline-prompt
-              active-text="处理"
-              inactive-text="原图"
-              :disabled="entry.uploading || submitting"
-              @change="(use) => onWhitenChange(q, entry, use)"
-            />
+              class="cb-whiten-row"
+            >
+              <el-switch
+                v-model="entry.useWhiten"
+                size="small"
+                inline-prompt
+                active-text="处理"
+                inactive-text="原图"
+                :disabled="entry.uploading || submitting"
+                @change="(use) => onWhitenChange(q, entry, use)"
+              />
+              <span
+                class="cb-whiten-hint"
+                title="按扫描件处理：自动裁掉桌面背景、压平纸色，看着像扫描件；不合适可以切回原图"
+              >
+                按扫描件处理
+              </span>
+            </div>
             <div v-if="entry.whitening" class="cb-sub">正在处理…</div>
             <el-progress
               v-else-if="entry.uploading"
@@ -645,6 +661,25 @@ async function handleSubmit() {
   object-fit: cover;
   border-radius: 4px;
   background: var(--el-fill-color-light);
+}
+
+/* 缩略图点一下放大看效果，给个手型 */
+.el-image.cb-thumb {
+  cursor: zoom-in;
+}
+
+/* 处理开关 + 说明同一行 */
+.cb-whiten-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.cb-whiten-hint {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  cursor: help;
 }
 
 /* 附件没有缩略图：同一个 54×54 的方块里写后缀，和图片列表对齐 */
