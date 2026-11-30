@@ -106,6 +106,7 @@ from .attendance import (
     AttendanceItemIn,
     AttendanceItemResponse,
     AttendanceItemUpdate,
+    AttendanceMerge,
     MyAttendanceItem,
     MyAttendanceListResponse,
     AttendanceListResponse,

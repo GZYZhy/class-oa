@@ -320,6 +320,71 @@ def test_unwritten_remark_exports_blank(b):
     assert not any(isinstance(v, str) for v in values), "别把 Python 的 None 当字符串打进单元格"
 
 
+# ---------- 补点并进同一场 ----------
+
+def test_retry_round_merges_into_same_record(b):
+    """「重点无应答」不该新建一场：补点的结果并进原记录，后者覆盖前者
+
+    点名页的「重点无应答」「重点全部」都是同一场里的下一轮。要是每轮都 POST
+    一条新记录，列表里一次点名会裂成两三行，应到人数还按行重复累加。
+    """
+    rid = make_record(b)  # 甲=到，乙=无应答
+    total_before = b.rows("SELECT COUNT(*) FROM attendance_records")[0][0]
+
+    # 第二轮只带乙，改成「到」
+    r = b.client.post(f"/api/attendance/{rid}/records", json={
+        "records": [{"student_no": ROSTER[1][0], "name": "乙", "status": "present"}],
+    })
+    assert r.status_code == 200, r.text
+    assert b.rows("SELECT COUNT(*) FROM attendance_records")[0][0] == total_before, \
+        "补点必须是同一场，不能多出一条记录"
+
+    row = b.client.get(f"/api/attendance/{rid}").json()
+    statuses = {item["student_no"]: item["status"] for item in row["items"]}
+    assert statuses[ROSTER[1][0]] == "present", "后一轮的结果覆盖前一轮"
+    assert statuses[ADMIN_NO] == "present", "没提到的学号维持原状态"
+    assert row["total"] == 2 and row["present"] == 2, "补点后应到人数不翻倍"
+    assert len(row["items"]) == 2, "同一个人不该出现两行明细"
+
+    # 再补一轮：改回无应答，仍不应新增明细
+    r = b.client.post(f"/api/attendance/{rid}/records", json={
+        "records": [{"student_no": ROSTER[1][0], "name": "乙", "status": "absent"}],
+    })
+    assert r.status_code == 200, r.text
+    row = b.client.get(f"/api/attendance/{rid}").json()
+    assert len(row["items"]) == 2 and row["absent"] == 1
+
+    details = [x[0] for x in b.rows(
+        "SELECT detail FROM operation_logs WHERE action='点名补点' ORDER BY id"
+    )]
+    assert len(details) == 2
+    assert "到 → 无应答" in details[-1], "日志要写清谁被改成什么"
+
+
+def test_merge_rejects_unknown_record_and_duplicate_rows(b):
+    rid = make_record(b)
+    assert b.client.post("/api/attendance/999999/records", json={
+        "records": [{"student_no": ADMIN_NO, "name": "甲", "status": "present"}],
+    }).status_code == 404
+
+    r = b.client.post(f"/api/attendance/{rid}/records", json={
+        "records": [
+            {"student_no": ADMIN_NO, "name": "甲", "status": "present"},
+            {"student_no": ADMIN_NO, "name": "甲", "status": "absent"},
+        ],
+    })
+    assert r.status_code == 400, "同一学号在一轮里出现两次说明前端算错了"
+
+
+def test_merge_requires_committee_permission(b):
+    rid = make_record(b)
+    c = as_student(b, 1)
+    r = c.post(f"/api/attendance/{rid}/records", json={
+        "records": [{"student_no": ROSTER[1][0], "name": "乙", "status": "present"}],
+    })
+    assert r.status_code == 403
+
+
 # ---------- 迟到 ----------
 
 def test_late_is_manual_only_and_shows_everywhere(b):
