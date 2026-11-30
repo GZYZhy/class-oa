@@ -61,6 +61,10 @@ def test_admin_export_is_auto_approved_and_generated(export_backend):
     data = r.json()
     assert data["status"] == "generated"
     assert data["file_original_name"]
+    # 学生身份的管理员 display_name 是空的，早期直接兜底到学号；统一走 account_name 后
+    # 应当落学生表里的姓名（「办件记录」的处理人列显示的就是它）
+    assert data["reviewer_name"] == "甲", data["reviewer_name"]
+    assert data["reviewer_no"] == ADMIN
 
     mine = b.client.get("/api/export-requests/mine").json()
     assert mine["items"][0]["status"] == "generated"
@@ -109,6 +113,11 @@ def test_committee_export_still_waits_for_admin(export_backend):
         pdf_labels = [f["label"] for f in pdf_detail["sensitive_fields"]]
         assert "实地照片" in pdf_labels
         assert "身份证号" in pdf_labels
+
+        # 审批人同样要落姓名：班委的办件记录里「处理人」一列读的就是这个字段
+        approved = b.client.post(f"/api/export-requests/{r.json()['id']}/approve")
+        assert approved.status_code == 200, approved.text
+        assert approved.json()["reviewer_name"] == "甲", approved.json()["reviewer_name"]
     finally:
         client.close()
 
