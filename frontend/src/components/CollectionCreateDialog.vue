@@ -226,6 +226,28 @@
           <span>{{ question.qtype === 'image' ? '张图片' : '个附件' }}</span>
         </div>
 
+        <!-- 图片题专属的上传策略。附件题传的是 PDF/压缩包，提亮和现场拍摄都无从谈起 -->
+        <div v-if="question.qtype === 'image'" class="cc-opt-actions">
+          <label :for="`whiten-mode-${index}`">提交前提亮</label>
+          <el-select
+            :id="`whiten-mode-${index}`"
+            v-model="question.whiten_mode"
+            style="width: 190px;"
+            :disabled="structuralLocked"
+          >
+            <el-option label="不开启" value="off" />
+            <el-option label="由提交人逐张选择" value="prompt" />
+            <el-option label="强制开启" value="force" />
+          </el-select>
+          <span class="cc-inline-tip">去阴影压白，不裁边、不旋转</span>
+        </div>
+        <div v-if="question.qtype === 'image'" class="cc-opt-actions">
+          <el-checkbox v-model="question.camera_only" :disabled="structuralLocked">
+            只允许现场拍摄（禁用相册）
+          </el-checkbox>
+          <span class="cc-inline-tip">电脑端会调用摄像头</span>
+        </div>
+
         <template v-if="CHOICE_TYPES.has(question.qtype)">
           <div v-for="(option, oi) in question.options" :key="oi" class="cc-opt">
             <span class="cc-letter">{{ letters[oi] }}.</span>
@@ -513,11 +535,16 @@ function typeHint(question) {
 function buildQuestions() {
   return form.questions.map((question) => {
     const choice = CHOICE_TYPES.has(question.qtype)
+    const image = question.qtype === 'image'
     return {
       title: question.title.trim(),
       qtype: question.qtype,
       required: question.required,
       max_files: UPLOAD_TYPES.has(question.qtype) ? question.max_files : null,
+      // 白化和「只允许现场拍」只对图片题成立：附件题传的是 PDF/压缩包。
+      // 后端也会再归零一次，这里显式给值是为了请求体自解释
+      whiten_mode: image ? question.whiten_mode || 'prompt' : 'off',
+      camera_only: image ? !!question.camera_only : false,
       options: choice ? question.options.map((option) => option.trim()) : [],
       max_choices:
         question.qtype === 'multiple'

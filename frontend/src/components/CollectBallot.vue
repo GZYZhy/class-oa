@@ -86,8 +86,22 @@
           <div v-else class="cb-thumb cb-file-badge">{{ entry.badge }}</div>
           <div class="cb-image-info">
             <div class="cb-image-name">{{ entry.name }}</div>
+            <!-- 每张图各一个开关：一张卷子三页，可能只有中间那页反光，不该一刀切。
+                 whitening 没跑成（服务端解不开这张图）就不显示开关，免得给出一个
+                 切回去还是同一张的假选项 -->
+            <el-switch
+              v-if="entry.whitenCandidate && q.whiten_mode === 'prompt'"
+              v-model="entry.useWhiten"
+              size="small"
+              inline-prompt
+              active-text="提亮"
+              inactive-text="原图"
+              :disabled="entry.uploading || submitting"
+              @change="(use) => onWhitenChange(q, entry, use)"
+            />
+            <div v-if="entry.whitening" class="cb-sub">正在提亮…</div>
             <el-progress
-              v-if="entry.uploading"
+              v-else-if="entry.uploading"
               :percentage="entry.percent ?? 0"
               :indeterminate="entry.percent === null"
               :stroke-width="5"
@@ -115,7 +129,7 @@
           :disabled="submitting"
           @click="pickFiles(q)"
         >
-          {{ q.qtype === 'image' ? '添加图片' : '添加附件' }}（{{ draft[q.id].length }}/{{ maxFilesOf(q) }}）
+          {{ addLabel(q) }}（{{ draft[q.id].length }}/{{ maxFilesOf(q) }}）
         </el-button>
         <div class="cb-sub">{{ uploadHint(q) }}</div>
       </div>
@@ -131,14 +145,19 @@
         提交这份答卷
       </el-button>
     </div>
+
+    <!-- 只有一个实例，靠 cameraQuestion 记住是哪个题要拍，避免每题挂一个弹窗 -->
+    <CameraCaptureDialog v-model="cameraOpen" @captured="onCameraShot" />
   </div>
 </template>
 
 <script setup>
-import { onBeforeUnmount, reactive, watch } from 'vue'
+import { onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { uploadCollectionFile } from '@/api/collection'
+import CameraCaptureDialog from '@/components/CameraCaptureDialog.vue'
 import { compressImage } from '@/utils/imageCompress'
+import { whitenFile } from '@/utils/imageWhiten'
 import {
   ATTACH_SUFFIXES,
   FILE_MAX_FILES,
@@ -170,6 +189,10 @@ let entrySeq = 0
 /** 上一次弹出、用户直接点了「取消」的 input。下次选文件前顺手扔掉 */
 let stalePicker = null
 
+/** 电脑端摄像头弹窗；同一时刻只会有题目在拍，用 cameraQuestion 记住是哪个 */
+const cameraOpen = ref(false)
+let cameraQuestion = null
+
 function blankValue(question) {
   if (question.qtype === 'single') return null
   if (question.qtype === 'multiple') return []
@@ -184,12 +207,28 @@ function maxFilesOf(question) {
   return question.max_files || FILE_MAX_FILES
 }
 
-/** 上传区下面那行小字：说清能传什么、多大、会不会被压缩 */
+/** 图片题的提亮策略；非图片题后端已经一律存成 off */
+function whitenModeOf(question) {
+  return question.qtype === 'image' ? question.whiten_mode || 'off' : 'off'
+}
+
+/** 上传区下面那行小字：说清能传什么、多大、会不会被压缩、能不能挑来源 */
 function uploadHint(question) {
   if (question.qtype === 'image') {
-    return `JPG / PNG / WebP，单张 ≤${IMAGE_MAX_MB}MB，自动压缩`
+    const parts = [`JPG / PNG / WebP，单张 ≤${IMAGE_MAX_MB}MB，自动压缩`]
+    if (question.camera_only) parts.push('仅限现场拍摄，不能从相册选')
+    const mode = whitenModeOf(question)
+    if (mode === 'force') parts.push('提交前自动提亮')
+    else if (mode === 'prompt') parts.push('每张可单独选择提亮或用原图')
+    return parts.join('；')
   }
   return `图片 / 视频 / 音频 / 文档 / 压缩包，单个 ≤${FILE_MAX_MB}MB`
+}
+
+/** 按钮文案：只允许现场拍摄时，「添加图片」这个词就是错的 */
+function addLabel(question) {
+  if (question.qtype !== 'image') return '添加附件'
+  return question.camera_only ? '拍照' : '添加图片'
 }
 
 function resetDraft() {
@@ -226,7 +265,30 @@ function ratingValues(question) {
 /** 图片题只收这三种，跟后端 IMAGE_SUFFIXES 对齐 */
 const IMAGE_ACCEPT = 'image/jpeg,image/png,image/webp'
 
+/** 手机/平板：只有这种设备能靠 input 的 capture 属性直接进系统相机 */
+function isMobileCamera() {
+  return (
+    typeof navigator !== 'undefined' &&
+    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
+  )
+}
+
 function pickFiles(question) {
+  // 出卷人要求只能现场拍：手机上给 capture 直接进相机，电脑上没有 capture，
+  // 只能走 getUserMedia 弹窗
+  if (question.qtype === 'image' && question.camera_only) {
+    if (isMobileCamera()) {
+      openNativePicker(question, 'environment')
+      return
+    }
+    cameraQuestion = question
+    cameraOpen.value = true
+    return
+  }
+  openNativePicker(question)
+}
+
+function openNativePicker(question, capture = '') {
   // 每次都新建一个 input，不复用模板里那一个：安卓微信（X5 内核）会把运行时
   // 改过的 accept 忽略掉，附件题于是还带着上一题图片题的 accept，点下去只能
   // 从相册挑图，系统文件管理器压根不出来。
@@ -237,8 +299,10 @@ function pickFiles(question) {
   stalePicker?.remove()
   const input = document.createElement('input')
   input.type = 'file'
-  input.multiple = true
+  // 现场拍摄一次只有一张；同时给 multiple 的话部分安卓机会退回相册选择
+  input.multiple = !capture
   if (question.qtype === 'image') input.accept = IMAGE_ACCEPT
+  if (capture) input.capture = capture
   input.style.position = 'fixed'
   input.style.left = '-9999px'
   input.addEventListener('change', (event) => {
@@ -250,6 +314,13 @@ function pickFiles(question) {
   document.body.appendChild(input)
   stalePicker = input
   input.click()
+}
+
+/** 电脑摄像头拍完一张，走和「选文件」同一条路 */
+function onCameraShot(file) {
+  const question = cameraQuestion
+  cameraQuestion = null
+  if (question && file) onFilesPicked(question, [file])
 }
 
 /** 小写后缀（含点） */
@@ -291,6 +362,9 @@ async function onFilesPicked(question, picked) {
     }
     const entry = reactive({
       key: `up-${entrySeq++}`,
+      // 原图单独留一份：prompt 模式下用户随时可能切回来，切回来要的是没被提亮
+      // 也没被压缩的那一张
+      originalFile: file,
       file,
       previewUrl: isImage ? URL.createObjectURL(file) : '',
       // 附件没有缩略图，用后缀当角标（PDF / ZIP / DOCX）
@@ -299,11 +373,50 @@ async function onFilesPicked(question, picked) {
       token: '',
       uploading: true,
       percent: null,
-      error: ''
+      error: '',
+      // 白化为 null 表示这张没提亮：策略是 off，或者服务端没处理成功
+      whitening: false,
+      whitenCandidate: null,
+      useWhiten: false
     })
     draft[question.id].push(entry)
+    if (isImage && whitenModeOf(question) !== 'off') {
+      await applyWhiten(entry)
+    }
     await uploadEntry(question, entry)
   }
+}
+
+/**
+ * 提亮这张图
+ *
+ * 失败就什么都不做（whitenCandidate 保持 null），继续传原图 —— 美化不能挡路。
+ * force 模式下也不额外提示：提交人没有别的选择，报个错只是徒增焦虑。
+ */
+async function applyWhiten(entry) {
+  entry.whitening = true
+  try {
+    const whitened = await whitenFile(entry.originalFile)
+    if (!whitened) return
+    entry.whitenCandidate = whitened
+    entry.useWhiten = true
+    entry.file = whitened
+    if (entry.previewUrl) URL.revokeObjectURL(entry.previewUrl)
+    entry.previewUrl = URL.createObjectURL(whitened)
+  } finally {
+    entry.whitening = false
+  }
+}
+
+/** 切「提亮 / 原图」：换了文件就必须重传，token 绑的是已经落到服务端那一份 */
+async function onWhitenChange(question, entry, use) {
+  const next = use ? entry.whitenCandidate : entry.originalFile
+  if (!next) return
+  entry.file = next
+  if (entry.previewUrl) URL.revokeObjectURL(entry.previewUrl)
+  entry.previewUrl = URL.createObjectURL(next)
+  entry.token = ''
+  await uploadEntry(question, entry)
 }
 
 async function uploadEntry(question, entry) {

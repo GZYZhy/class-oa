@@ -102,6 +102,26 @@
                     支持 PDF / 图片，最大 50MB。建议上传；暂时没有可以先提交，之后可由管理员补录。
                     超过 1MB 的图片会自动压缩
                   </div>
+                  <div v-if="proofWhitening" class="el-upload__tip">正在提亮照片…</div>
+                  <div
+                    v-else-if="proofWhitened"
+                    class="el-upload__tip"
+                    style="display: flex; align-items: center; gap: 8px;"
+                  >
+                    <span>照片已提亮，可切回原图后再提交</span>
+                    <el-switch
+                      v-model="proofUseWhiten"
+                      size="small"
+                      inline-prompt
+                      active-text="提亮"
+                      inactive-text="原图"
+                      :disabled="submitting"
+                      @change="onProofWhitenChange"
+                    />
+                    <el-button link type="primary" size="small" @click="proofPreviewVisible = true">
+                      看效果
+                    </el-button>
+                  </div>
                 </template>
               </el-upload>
             </el-form-item>
@@ -251,6 +271,13 @@
       title="我的证明材料"
     />
 
+    <!-- 提亮前后对比：看得见效果，才谈得上「要不要切回原图」 -->
+    <WhitenPreviewDialog
+      v-model="proofPreviewVisible"
+      :origin="proofOrigin"
+      :whitened="proofWhitened"
+    />
+
     <!-- 没有签字图时先让人手写一张：请假审批表上要印本人签字 -->
     <QuickSignDialog ref="signGuard" />
   </div>
@@ -264,9 +291,11 @@ import { syncRecordTab } from '@/composables/recordTab'
 import { getMyLeaves, submitLeave, updateLeave, deleteLeave, downloadLeavePdf } from '@/api/leave'
 import { formatDate, formatDateTime } from '@/utils/format'
 import { compressImage } from '@/utils/imageCompress'
+import { useWhitenFile } from '@/composables/useWhitenFile'
 import { blobErrorDetail } from '@/utils/download'
 import { useDownloadProgress } from '@/composables/useDownloadProgress'
 import FileViewer from '@/components/FileViewer.vue'
+import WhitenPreviewDialog from '@/components/WhitenPreviewDialog.vue'
 import ServiceIntro from '@/components/ServiceIntro.vue'
 import QuickSignDialog from '@/components/QuickSignDialog.vue'
 
@@ -348,15 +377,39 @@ const days = computed(() => {
   return Math.round((b - a) / 86400000) + 1
 })
 
+// 证明多是拍照：默认提亮，同时留一份原图让提交人随时切回去
+const {
+  origin: proofOrigin,
+  whitened: proofWhitened,
+  whitening: proofWhitening,
+  useWhiten: proofUseWhiten,
+  accept: acceptProof,
+  source: proofSource,
+  reset: resetProofWhiten
+} = useWhitenFile()
+const proofPreviewVisible = ref(false)
+
 async function handleFileChange(file) {
-  // 手机拍的证明动辄好几 MB，上传前先压小（PDF 不动，规则见 utils/imageCompress.js）。
-  // 压完把 raw 换掉 —— 提交时取的就是它
-  if (file.raw) file.raw = await compressImage(file.raw)
+  if (!file.raw) return
+  // 先提亮再压缩。反过来的话，压完再提亮是在糊掉的图上做增强，纸上那点细节
+  // 已经没了。compressImage 对 PDF 原样放行（规则见 utils/imageCompress.js）
+  const source = await acceptProof(file.raw)
+  file.raw = await compressImage(source)
+  fileList.value = [file]
+  if (proofWhitened.value) ElMessage.info('照片已自动提亮，觉得不合适可以切回原图')
+}
+
+/** 切「提亮 / 原图」：换源文件重新压一遍，提交时取的就是 file.raw */
+async function onProofWhitenChange() {
+  const file = fileList.value[0]
+  if (!file) return
+  file.raw = await compressImage(proofSource(file.raw))
   fileList.value = [file]
 }
 
 function handleFileRemove() {
   fileList.value = []
+  resetProofWhiten()
 }
 
 /** 清空表单，回到「新建」状态 */
@@ -375,6 +428,7 @@ function resetForm() {
     signConfirmed: false
   })
   fileList.value = []
+  resetProofWhiten()
   editingId.value = null
   markSaved()
 }

@@ -71,6 +71,28 @@
                   <div v-else class="el-upload__tip">
                     支持 PDF / 图片 / Word / 压缩包，每个文件不超过 50MB，最多 {{ MAX_FILES }} 个。超过 1MB 的图片会自动压缩
                   </div>
+                  <div v-if="attachmentsWhitening" class="el-upload__tip">
+                    正在提亮其中的照片（{{ attachmentsWhitening }} 张）…
+                  </div>
+                  <div
+                    v-else-if="selectedFiles.length"
+                    class="el-upload__tip"
+                    style="display: flex; align-items: center; gap: 8px;"
+                  >
+                    <span>选中的图片已自动提亮（保留原色），可整批切回原图</span>
+                    <el-switch
+                      v-model="attachmentsUseWhiten"
+                      size="small"
+                      inline-prompt
+                      active-text="提亮"
+                      inactive-text="原图"
+                      :disabled="submitting"
+                      @change="onAttachmentsWhitenChange"
+                    />
+                    <el-button link type="primary" size="small" @click="openWhitenPreview">
+                      看效果
+                    </el-button>
+                  </div>
                 </template>
               </el-upload>
             </el-form-item>
@@ -196,6 +218,13 @@
       :file-name="attachmentFileName"
       title="依据/范本附件"
     />
+
+    <!-- 提亮前后对比：整批用同一个档位，看一张就够判断 -->
+    <WhitenPreviewDialog
+      v-model="preview.visible"
+      :origin="preview.origin"
+      :whitened="preview.whitened"
+    />
   </div>
 </template>
 
@@ -215,6 +244,8 @@ import {
 } from '@/api/certificate'
 import { formatDateTime, formatFileSize } from '@/utils/format'
 import { compressImage } from '@/utils/imageCompress'
+import { shouldWhitenPhoto, whitenFile } from '@/utils/imageWhiten'
+import WhitenPreviewDialog from '@/components/WhitenPreviewDialog.vue'
 import { blobErrorDetail, downloadFile } from '@/utils/download'
 import { useDownloadProgress } from '@/composables/useDownloadProgress'
 import FileViewer from '@/components/FileViewer.vue'
@@ -250,8 +281,14 @@ const fileList = ref([])
 const selectedFiles = ref([])
 // 份数上限，与后端 certificates.MAX_ATTACHMENTS 对齐
 const MAX_FILES = 5
-// 还没落地的图片压缩任务；提交前要等它们
+// 还没落地的图片压缩任务；提交前要等它们（提亮也串在这条链上）
 const compressTasks = ref([])
+
+// 证据/范本多是盖章的彩色材料，所以整批统一用 preserve 提亮；开关一关就全部用原图
+const attachmentsUseWhiten = ref(true)
+// 正在提亮的文件数，>0 时提示「正在提亮」
+const attachmentsWhitening = ref(0)
+const preview = reactive({ visible: false, origin: null, whitened: null })
 
 const validateConfirmed = (_rule, _value, callback) => {
   if (!form.confirmed) callback(new Error('请勾选确认'))
@@ -280,10 +317,26 @@ function handleFileChange(file, files) {
   // 用 el-upload 传进来的 files，不看 fileList：早先拿 fileList.value 算待传文件，
   // 而它是单向绑定、永远是空的 —— 选了文件也被当成没选
   syncSelected(files)
-  // 图片附件先压小（PDF / Word / 压缩包原样，规则见 utils/imageCompress.js）。
+  // 图片附件先提亮再压小（PDF / Word / 压缩包原样，规则见 utils/imageCompress.js）。
   // 任务挂在文件上，提交前会等它
   file.__compressTask = (async () => {
-    const compressed = await compressImage(file.raw)
+    // 依据/范本常带红章和彩色表格，用 preserve 只压阴影、不动颜色；normal 会把
+    // 底色当阴影一起抹掉，盖章的证明就变成一张白纸
+    if (shouldWhitenPhoto(file.raw)) {
+      attachmentsWhitening.value += 1
+      try {
+        const whitened = await whitenFile(file.raw, 'preserve')
+        if (whitened) {
+          file.__whitenOrigin = file.raw
+          file.__whitenCandidate = whitened
+          file.__useWhiten = attachmentsUseWhiten.value
+        }
+      } finally {
+        attachmentsWhitening.value -= 1
+      }
+    }
+    const source = file.__useWhiten && file.__whitenCandidate ? file.__whitenCandidate : file.raw
+    const compressed = await compressImage(source)
     if (compressed === file.raw) return
     file.raw = compressed
     file.name = compressed.name
@@ -306,6 +359,38 @@ function handleFileRemove(file, files) {
   syncSelected(files)
 }
 
+/** 整批切「提亮 / 原图」：每个文件重新压一遍，提交前 await 的就是这批新任务 */
+async function onAttachmentsWhitenChange() {
+  const files = uploadRef.value?.uploadFiles || []
+  for (const file of files) {
+    if (!file.__whitenCandidate) continue
+    file.__useWhiten = attachmentsUseWhiten.value
+    const task = (async () => {
+      const source = file.__useWhiten ? file.__whitenCandidate : file.__whitenOrigin
+      const compressed = await compressImage(source)
+      file.raw = compressed
+      file.name = compressed.name
+      file.size = compressed.size
+    })()
+    compressTasks.value.push(task)
+    await task
+  }
+  syncSelected(files)
+}
+
+/** 预览对比：拿第一张真提亮过的图，PDF / Word 没有可比的画面 */
+function openWhitenPreview() {
+  const files = uploadRef.value?.uploadFiles || []
+  const target = files.find((file) => file.__whitenCandidate)
+  if (!target) {
+    ElMessage.info('这一批里没有可对比的图片')
+    return
+  }
+  preview.origin = target.__whitenOrigin
+  preview.whitened = target.__whitenCandidate
+  preview.visible = true
+}
+
 /** 超出份数上限时 el-upload 只会静默不接，得自己说一句 */
 function handleFileExceed() {
   ElMessage.warning(`最多上传 ${MAX_FILES} 个文件`)
@@ -321,6 +406,8 @@ function resetForm() {
   fileList.value = []
   selectedFiles.value = []
   compressTasks.value = []
+  attachmentsUseWhiten.value = true
+  attachmentsWhitening.value = 0
   editingId.value = null
   uploadRef.value?.clearFiles()
   markSaved()

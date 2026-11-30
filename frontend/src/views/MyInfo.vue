@@ -740,6 +740,7 @@ import {
 } from '@/utils/changeFields'
 import { formatDate, formatDateTime } from '@/utils/format'
 import { compressImage } from '@/utils/imageCompress'
+import { shouldWhitenPhoto, whitenOrOriginal } from '@/utils/imageWhiten'
 import { useIsMobile } from '@/composables/useIsMobile'
 import { useUserStore } from '@/store/user'
 import { rankOf } from '@/utils/roles'
@@ -1147,7 +1148,10 @@ async function handleSignPicked(e) {
   mySign.uploading = true
   mySign.progress = 0
   try {
-    await uploadSignImage(me.value.id, file, (loaded, total) => {
+    // 拍/扫来的签名，阴影和发黄会把「白底」变成灰底，打印出来一片脏。
+    // 这里不给开关：PNG/WebP 多半是透明底电子签名，shouldWhitenPhoto 会放过它们
+    const toUpload = shouldWhitenPhoto(file) ? await whitenOrOriginal(file) : file
+    await uploadSignImage(me.value.id, toUpload, (loaded, total) => {
       mySign.progress = total ? Math.round((loaded / total) * 100) : 0
     })
     mySign.uploaded = true

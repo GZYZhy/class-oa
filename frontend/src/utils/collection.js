@@ -62,7 +62,10 @@ export function blankQuestion(type = 'single') {
     required: true,
     options: type === 'confirm' ? [] : ['', ''],
     max_choices: 2,
-    max_files: 3
+    max_files: 3,
+    // 只对图片题生效；附件题提交时会被后端归成 off（见 api/collections.py）
+    whiten_mode: 'prompt',
+    camera_only: false
   }
 }
 
@@ -93,7 +96,10 @@ export function questionsFromCollection(collection) {
       ? [...(question.options || [])]
       : question.qtype === 'confirm' ? [] : ['', ''],
     max_choices: question.max_choices || 2,
-    max_files: question.max_files || 3
+    max_files: question.max_files || 3,
+    // 老题后端给的是 off，照抄即可；不要在这里「补成默认值」，那等于偷偷改了卷子
+    whiten_mode: question.whiten_mode || 'off',
+    camera_only: !!question.camera_only
   }))
   return questions.length ? questions : [blankQuestion()]
 }

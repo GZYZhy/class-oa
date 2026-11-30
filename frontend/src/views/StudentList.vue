@@ -1488,6 +1488,7 @@ import { copyText } from '@/utils/clipboard'
 import { renderMarkdown, stripMarkdown, formatFileSize } from '@/utils/markdown'
 import { downloadFile } from '@/utils/download'
 import { compressImage } from '@/utils/imageCompress'
+import { shouldWhitenPhoto, whitenOrOriginal } from '@/utils/imageWhiten'
 import { getStudentAttendance } from '@/api/attendance'
 import { getStudentSubmitted } from '@/api/workspace'
 
@@ -2417,8 +2418,9 @@ async function handleSignPicked(e) {
   // 一定要清空：不清的话连着选同一个文件不会再触发 change
   e.target.value = ''
   if (!raw) return
-  // 签字图多是手机拍的，先压小再传（规则见 utils/imageCompress.js）
-  const file = await compressImage(raw)
+  // 先提亮（PNG/WebP 跳过，透明底转 JPEG 会变黑），再压缩：顺序反了细节就糊了
+  const source = shouldWhitenPhoto(raw) ? await whitenOrOriginal(raw) : raw
+  const file = await compressImage(source)
   if (file.size > 10 * 1024 * 1024) {
     ElMessage.warning('签字图片不能超过 10MB')
     return

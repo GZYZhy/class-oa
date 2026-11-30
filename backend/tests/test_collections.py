@@ -1144,3 +1144,48 @@ def test_upload_limits_survive_edit_and_legacy_upgrade(cb, backend):
     assert upgraded.login(CREATOR, CREATOR_PW).status_code == 200
     item = upgraded.client.get(f'/api/collections/{collection["id"]}').json()
     assert item['questions'][0]['max_files'] == 3
+
+
+def test_image_question_whiten_policy(cb):
+    """图片题的白化策略与来源限制存得住、读得出；附件题传了也一律归零"""
+    image_q = dict(_q("image", "拍答题纸"), whiten_mode="force", camera_only=True)
+    file_q = dict(_q("file", "交材料"), whiten_mode="force", camera_only=True)
+
+    collection = _create(cb, questions=[image_q, file_q])
+    questions = collection["questions"]
+    assert questions[0]["whiten_mode"] == "force"
+    assert questions[0]["camera_only"] is True
+    # 附件题传的是 PDF/压缩包，没有「拍照提亮」这回事，落库前就被归零
+    assert questions[1]["whiten_mode"] == "off"
+    assert questions[1]["camera_only"] is False
+
+
+def test_whiten_mode_defaults_to_prompt_and_rejects_unknown(cb):
+    """新题默认由提交人自己选；拼错的策略直接 400，不静默当成 off"""
+    collection = _create(cb, questions=[_q("image", "拍答题纸")])
+    question = collection["questions"][0]
+    assert question["whiten_mode"] == "prompt"
+    assert question["camera_only"] is False
+
+    bad = dict(_q("image", "拍答题纸"), whiten_mode="ultra")
+    r = cb.client.post("/api/collections", json=_body(questions=[bad]))
+    assert r.status_code == 400
+    assert "白化策略" in r.json()["detail"]
+
+
+def test_legacy_questions_default_to_whiten_off(cb, backend):
+    """老题补列后必须是 off：这些题出的时候还没有这个选项，不能凭空多出一层交互"""
+    import sqlite3
+
+    collection = _create(cb, questions=[_q("image", "拍答题纸")])
+    old_db = cb.db.parent / "old-collection-whiten.db"
+    with sqlite3.connect(cb.db) as source, sqlite3.connect(old_db) as target:
+        source.backup(target)
+        target.execute("ALTER TABLE collection_questions DROP COLUMN whiten_mode")
+        target.execute("ALTER TABLE collection_questions DROP COLUMN camera_only")
+
+    upgraded = backend(db=old_db.name)
+    assert upgraded.login(CREATOR, CREATOR_PW).status_code == 200
+    item = upgraded.client.get(f'/api/collections/{collection["id"]}').json()
+    assert item["questions"][0]["whiten_mode"] == "off"
+    assert item["questions"][0]["camera_only"] is False
