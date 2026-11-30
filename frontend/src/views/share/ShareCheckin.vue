@@ -155,9 +155,7 @@
                   <template v-else-if="uploadError">{{ uploadError }}</template>
                   <template v-else-if="photoToken">已上传：{{ photoName }}</template>
                   <template v-else-if="photoFile">照片还没有上传成功</template>
-                  <template v-else>
-                    {{ info.camera_only ? '请现场拍一张照片' : '请拍照或从相册选一张' }}
-                  </template>
+                  <template v-else>请拍照上传一张照片</template>
                 </span>
                 <el-button
                   v-if="uploadError && photoFile && !uploading"
@@ -167,6 +165,7 @@
                 >
                   重试上传
                 </el-button>
+                <!-- 文案不跟着 camera_only 走：要拍什么由发起人定，学生端不该看出差别 -->
                 <el-button
                   link
                   type="primary"
@@ -174,10 +173,7 @@
                   :disabled="uploading"
                   @click="pickPhoto"
                 >
-                  <template v-if="photoFile">
-                    {{ info.camera_only ? '重新拍摄' : '重新选择' }}
-                  </template>
-                  <template v-else>{{ info.camera_only ? '现场拍照' : '选择照片' }}</template>
+                  {{ photoFile ? '重新选择' : '选择照片' }}
                 </el-button>
               </div>
               <!-- 选中就传，进度条立刻出现；传完之前「确认签到」点不了 -->
@@ -222,12 +218,8 @@
         </div>
       </template>
 
-    <!-- 桌面浏览器没有 capture，要求现场拍时只能自己开摄像头 -->
-    <CameraCaptureDialog
-      v-model="cameraVisible"
-      tip="请把本人和现场环境一起拍进来，别用相册里的旧照片"
-      @captured="acceptPhoto"
-    />
+    <!-- 桌面浏览器没有 capture，要求现场拍时只能自己开摄像头；不带额外提示语 -->
+    <CameraCaptureDialog v-model="cameraVisible" tip="" @captured="acceptPhoto" />
   </ShareLayout>
 </template>
 
@@ -279,9 +271,8 @@ const requirements = computed(() => {
   const items = []
   const loc = info.value?.location
   if (loc) items.push(`在「${loc.name || '指定地点'}」${loc.radius_m} 米范围内`)
-  if (info.value?.require_photo) {
-    items.push(info.value.camera_only ? '现场拍一张照片（不能选相册）' : '上传一张照片')
-  }
+  // 不说明来源：要求清单只说「要照片」，强制拍摄与否不在学生端露出来
+  if (info.value?.require_photo) items.push('上传一张照片')
   return items
 })
 

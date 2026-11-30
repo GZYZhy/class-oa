@@ -6304,7 +6304,8 @@ console.log('\n▶ 签到：公开链接页（不登录也能看，登录后才�
   check(form.includes('class="ck-center"'), '确认签到按钮居中')
   check(form.includes('class="ck-line"') && !form.includes('ck-block'),
     '定位与照片各占一行，不再套一层分块')
-  check(formText.includes('请拍照或从相册选一张'), '要求照片时页面内给出选择入口')
+  // 文案不区分「现场拍」还是「选相册」：否则等于告诉学生怎么绕过拍摄要求
+  check(formText.includes('请拍照上传一张照片'), '要求照片时页面内给出选择入口，不暴露照片来源')
 
   // 还没到开始时间：只说几时开始，不给签到按钮
   const { html: pending } = await renderPatched(
