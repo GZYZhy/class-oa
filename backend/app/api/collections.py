@@ -107,6 +107,7 @@ from ..services.collection_service import (
     TEXT_LIMITS,
     UPLOAD_TYPES,
     TEXT_TYPES,
+    WHITEN_MODES,
     can_manage,
     can_submit,
     cap_reached,
@@ -269,6 +270,18 @@ def _check_questions(items: list[CollectionQuestionIn]) -> list[dict]:
         else:
             options = []
 
+        # 白化策略和来源限制只对图片题有意义：附件题传的是 PDF/压缩包，谈不上
+        # 「拍照提亮」，统一存成关，出参也就干净了
+        if qtype == QTYPE_IMAGE:
+            whiten_mode = (item.whiten_mode or "prompt").strip()
+            if whiten_mode not in WHITEN_MODES:
+                raise HTTPException(
+                    status_code=400, detail=f"第 {index} 题的白化策略不支持"
+                )
+            camera_only = bool(item.camera_only)
+        else:
+            whiten_mode, camera_only = "off", False
+
         normalized.append(
             {
                 "title": title,
@@ -277,6 +290,8 @@ def _check_questions(items: list[CollectionQuestionIn]) -> list[dict]:
                 "options": options,
                 "max_choices": max_choices,
                 "max_files": (item.max_files or FILE_MAX_FILES) if qtype in UPLOAD_TYPES else None,
+                "whiten_mode": whiten_mode,
+                "camera_only": camera_only,
             }
         )
     return normalized
@@ -583,6 +598,8 @@ def create_collection(
                 options=json.dumps(question["options"], ensure_ascii=False),
                 max_choices=question["max_choices"],
                 max_files=question["max_files"],
+                whiten_mode=question["whiten_mode"],
+                camera_only=question["camera_only"],
             )
             for index, question in enumerate(questions)
         ]
@@ -710,6 +727,8 @@ def update_collection(
                     options=json.dumps(question["options"], ensure_ascii=False),
                     max_choices=question["max_choices"],
                     max_files=question["max_files"],
+                    whiten_mode=question["whiten_mode"],
+                    camera_only=question["camera_only"],
                 )
                 for index, question in enumerate(questions)
             ]

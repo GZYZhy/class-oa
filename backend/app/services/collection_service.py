@@ -78,6 +78,10 @@ TEXT_TYPES = {QTYPE_SHORT_TEXT, QTYPE_LONG_TEXT}
 # 两种「上传文件」的题：流程一样，白名单、大小和说明文案不同
 UPLOAD_TYPES = {QTYPE_IMAGE, QTYPE_FILE}
 
+# 图片题的白化策略：off = 不开启（老题迁移后的值），prompt = 每张由提交人
+# 自己选，force = 出卷人要求必须提亮。处理在前端上传前做，后端只存这个意图
+WHITEN_MODES = ("off", "prompt", "force")
+
 # 这些是产品定的常量，不落库：改的时候前后端一起改
 TEXT_LIMITS = {QTYPE_SHORT_TEXT: 200, QTYPE_LONG_TEXT: 2000}
 RATING_MIN = 1
@@ -302,6 +306,9 @@ def question_payload(question: CollectionQuestion) -> dict:
         "rating_min": RATING_MIN if qtype == QTYPE_RATING else None,
         "rating_max": RATING_MAX if qtype == QTYPE_RATING else None,
         "max_files": question_file_limit(question) if qtype in UPLOAD_TYPES else None,
+        # 只对图片题有意义：附件题传的是 PDF/压缩包，没有「拍照提亮」这回事
+        "whiten_mode": (question.whiten_mode or "off") if qtype == QTYPE_IMAGE else "off",
+        "camera_only": bool(question.camera_only) if qtype == QTYPE_IMAGE else False,
     }
 
 

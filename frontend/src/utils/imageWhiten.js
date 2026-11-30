@@ -1,0 +1,72 @@
+import { whitenImage } from '@/api/scan'
+
+/**
+ * 上传前的图片提亮
+ *
+ * 白化是「锦上添花」，所以这里的约定是：**失败就返回 null，绝不抛**。
+ * 服务端解不开这张图（HEIC 之类）、网络抖一下、接口超时 —— 调用方拿 null
+ * 继续用原图上传即可。不能因为美化失败让用户交不了作业。
+ */
+
+/** 白化后的文件名：统一 .jpg，因为服务端出的是 JPEG */
+function jpegName(file) {
+  const base = (file.name || 'photo').replace(/\.[^./\\]+$/, '')
+  return `${base || 'photo'}.jpg`
+}
+
+/**
+ * 把一张图送去白化
+ *
+ * @param {File|Blob} file 原始图片
+ * @param {string} strength light / normal / strong / preserve
+ * @returns {Promise<File|null>} 白化后的 JPEG 文件；失败返回 null
+ */
+export async function whitenFile(file, strength = 'normal') {
+  try {
+    const blob = await whitenImage(file, strength)
+    if (!blob || !blob.size) return null
+    return new File([blob], jpegName(file), { type: 'image/jpeg' })
+  } catch (error) {
+    console.warn('图片提亮失败，改用原图：', error)
+    return null
+  }
+}
+
+/**
+ * 白化结果转成可预览的 blob URL
+ *
+ * 调用方负责在组件卸载/重新选择时 revoke，否则一个页面选十张图就漏十个 URL。
+ */
+export function previewUrl(file) {
+  return file ? URL.createObjectURL(file) : ''
+}
+
+/** 确实会改动像素吗？PNG/WebP 也走同一条路，所以直接看是不是图片 */
+export function isImageFile(file) {
+  return !!file && (file.type || '').startsWith('image/')
+}
+
+/**
+ * 这张图该不该送去提亮
+ *
+ * 只放行实拍常见的不透明格式。PNG / WebP / GIF 可能是**透明底的电子签名**，
+ * 而服务端 `_decode` 里那句 `convert("RGB")` 会把透明像素填成黑 —— 送进去
+ * 等于把一张好图变成一张黑底废图。这类直接放过，原样上传也是对的。
+ *
+ * 用在「不给用户选择、直接接入」的地方（签字图）；有开关的场景不需要这么保守，
+ * 用户自己会看着缩略图决定。
+ */
+export function shouldWhitenPhoto(file) {
+  return ['image/jpeg', 'image/jpg', 'image/pjpeg', 'image/bmp'].includes(file?.type || '')
+}
+
+/**
+ * 只需要图片提亮的场景（签字图这类「直接接入、不给选择」的地方）用这个
+ *
+ * 与 whitenFile 的唯一区别：它保证**一定**返回一个 File，失败时就是原文件本身。
+ * 这样调用点不用写 `whitened || file`，少一处忘记兜底的机会。
+ */
+export async function whitenOrOriginal(file, strength = 'normal') {
+  if (!isImageFile(file)) return file
+  return (await whitenFile(file, strength)) || file
+}

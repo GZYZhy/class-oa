@@ -141,6 +141,18 @@ class CollectionQuestion(Base):
     max_choices = Column(Integer, nullable=True, comment="多选题最多选几项")
     max_files = Column(Integer, nullable=True, default=3, comment="图片/附件题最大上传数量")
 
+    # 以下两列只对 image 题有意义，file 题（PDF/压缩包）出参恒为关。
+    # 白化（去阴影、压平纸面）在前端上传时做，后端只存策略 —— 图片字节不经过
+    # 这个接口，所以这里不需要任何处理逻辑，只是把出卷人的意图带给答题页。
+    whiten_mode = Column(
+        String(10), nullable=False, default="prompt", server_default=text("'prompt'"),
+        comment="图片题白化策略：off=不开启 / prompt=由提交人逐张选 / force=强制开启",
+    )
+    camera_only = Column(
+        Boolean, nullable=False, default=False, server_default=text("0"),
+        comment="图片题是否只允许现场拍摄（禁用相册，电脑端走摄像头）",
+    )
+
 
 class CollectionSubmission(Base):
     """一份答卷（一次提交）

@@ -49,6 +49,31 @@
                   <div v-else class="el-upload__tip">
                     只支持图片或 PDF，大小不超过 50MB，必填；超过 1MB 的图片会自动压缩
                   </div>
+                  <div v-if="licenseWhitening" class="el-upload__tip">正在提亮证件照片…</div>
+                  <div
+                    v-else-if="licenseWhitened"
+                    class="el-upload__tip"
+                    style="display: flex; align-items: center; gap: 8px;"
+                  >
+                    <span>证件已提亮（保留原色），可切回原图后再提交</span>
+                    <el-switch
+                      v-model="licenseUseWhiten"
+                      size="small"
+                      inline-prompt
+                      active-text="提亮"
+                      inactive-text="原图"
+                      :disabled="submitting"
+                      @change="onLicenseWhitenChange"
+                    />
+                    <el-button
+                      link
+                      type="primary"
+                      size="small"
+                      @click="licensePreviewVisible = true"
+                    >
+                      看效果
+                    </el-button>
+                  </div>
                 </template>
               </el-upload>
             </el-form-item>
@@ -176,6 +201,13 @@
       title="电动车行驶证"
     />
 
+    <!-- 提亮前后对比，证件用 preserve，只压阴影不动颜色 -->
+    <WhitenPreviewDialog
+      v-model="licensePreviewVisible"
+      :origin="licenseOrigin"
+      :whitened="licenseWhitened"
+    />
+
     <!-- 没有签字图时先让人手写一张：承诺书上要印本人签字 -->
     <QuickSignDialog ref="signGuard" />
   </div>
@@ -195,9 +227,11 @@ import {
 } from '@/api/evPass'
 import { formatDate, formatDateTime } from '@/utils/format'
 import { compressImage } from '@/utils/imageCompress'
+import { useWhitenFile } from '@/composables/useWhitenFile'
 import { blobErrorDetail } from '@/utils/download'
 import { useDownloadProgress } from '@/composables/useDownloadProgress'
 import FileViewer from '@/components/FileViewer.vue'
+import WhitenPreviewDialog from '@/components/WhitenPreviewDialog.vue'
 import ServiceIntro from '@/components/ServiceIntro.vue'
 import QuickSignDialog from '@/components/QuickSignDialog.vue'
 
@@ -249,21 +283,41 @@ const rules = {
   signConfirmed: [{ validator: validateSignConfirmed, trigger: 'change' }],
 }
 
+// 行驶证默认提亮，但留一个切回原图的开关
+const {
+  origin: licenseOrigin,
+  whitened: licenseWhitened,
+  whitening: licenseWhitening,
+  useWhiten: licenseUseWhiten,
+  accept: acceptLicense,
+  source: licenseSource,
+  reset: resetLicenseWhiten
+} = useWhitenFile()
+const licensePreviewVisible = ref(false)
+
 // 选择文件
 async function handleFileChange(file) {
-  // 手机拍的行驶证通常有好几 MB，先压小再校验（PDF 不动，规则见 utils/imageCompress.js）
-  if (file.raw) file.raw = await compressImage(file.raw)
+  if (!file.raw) return
+  // 行驶证是彩色证件，必须用 preserve：normal 会把蓝色/绿色底纹当阴影压白，
+  // 证件识别就废了。提亮放在压缩之前，压完再提就只剩糊掉的细节
+  const source = await acceptLicense(file.raw, 'preserve')
+  file.raw = await compressImage(source)
   // 再校验一遍大小和类型（和请假证明一致）
   const raw = file.raw
-  if (raw) {
-    if (raw.size > 50 * 1024 * 1024) {
-      ElMessage.error('文件不能超过 50MB')
-      form.license = null
-      return
-    }
+  if (raw && raw.size > 50 * 1024 * 1024) {
+    ElMessage.error('文件不能超过 50MB')
+    form.license = null
+    return
   }
   form.license = raw
   formRef.value?.validateField('license')
+  if (licenseWhitened.value) ElMessage.info('证件已自动提亮，觉得不合适可以切回原图')
+}
+
+/** 切「提亮 / 原图」：换源文件重新压一遍 */
+async function onLicenseWhitenChange() {
+  if (!licenseSource(form.license)) return
+  form.license = await compressImage(licenseSource(form.license))
 }
 
 function handleExceed() {
@@ -279,6 +333,7 @@ function resetForm() {
   form.signConfirmed = false
   editingId.value = null
   uploadRef.value?.clearFiles()
+  resetLicenseWhiten()
 }
 
 /** 修改：把这条记录预填进表单并切回申请那一栏 */
@@ -288,6 +343,7 @@ function startEdit(row) {
   form.plate_number = row.plate_number
   // 行驶证不预填（拿不到原来的文件对象），不重选后端就沿用原来那张
   form.license = null
+  resetLicenseWhiten()
   // 两条承诺是每次提交都要认一遍的话，不替申请人预勾
   form.confirmed = false
   form.signConfirmed = false

@@ -20,6 +20,13 @@ class CollectionQuestionIn(BaseModel):
     options: list[str] = Field(default_factory=list, description="选择题选项")
     max_choices: int | None = Field(None, ge=1, description="多选题最多选几项")
     max_files: int | None = Field(None, ge=1, description="图片/附件题最大上传数量，默认 3")
+    whiten_mode: str = Field(
+        "prompt",
+        description="图片题白化策略：off 不开启 / prompt 由提交人逐张选 / force 强制开启",
+    )
+    camera_only: bool = Field(
+        False, description="图片题是否只允许现场拍摄（禁用相册，电脑端走摄像头）"
+    )
 
 
 class CollectionCreate(BaseModel):
@@ -82,6 +89,8 @@ class CollectionQuestionResponse(BaseModel):
     rating_min: int | None = None
     rating_max: int | None = None
     max_files: int | None = None
+    whiten_mode: str = "off"
+    camera_only: bool = False
 
 
 # 答卷形状放在分享返回之前：CollectionShareResponse 里的 my_responses 直接引用它
