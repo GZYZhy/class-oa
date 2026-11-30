@@ -5222,6 +5222,10 @@ console.log('\n▶ 上传前压缩：证明材料、证件照、签字图与附�
   const iCompress = certificate.indexOf('await compressImage(')
   check(iEnhance > 0 && iCompress > iEnhance, '证明附件里的图片先扫描件处理再压缩')
   check(certificate.includes('compressTasks.value.push(task)'), '处理与压缩的任务在提交前会被等到')
+  // 档位：只有行驶证固定保色，请假证明与证明依据走 normal（彩色纸服务端会自动降级）
+  check(certificate.includes("enhanceFile(state.origin, 'normal')"), '证明依据用 normal 档位')
+  const evpass = readFileSync(`${ROOT}/src/views/EvPass.vue`, 'utf8')
+  check(evpass.includes("acceptLicense(file.raw, 'preserve')"), '只有行驶证保留 preserve 档位')
 }
 
 console.log('\n▶ 账号安全：三块折叠面板之间不再叠分割线')
