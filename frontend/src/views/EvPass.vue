@@ -49,18 +49,18 @@
                   <div v-else class="el-upload__tip">
                     只支持图片或 PDF，大小不超过 50MB，必填；超过 1MB 的图片会自动压缩
                   </div>
-                  <div v-if="licenseWhitening" class="el-upload__tip">正在提亮证件照片…</div>
+                  <div v-if="licenseWhitening" class="el-upload__tip">正在处理证件照片…</div>
                   <div
                     v-else-if="licenseWhitened"
                     class="el-upload__tip"
                     style="display: flex; align-items: center; gap: 8px;"
                   >
-                    <span>证件已提亮（保留原色），可切回原图后再提交</span>
+                    <span>证件照片已按扫描件处理，请核对效果</span>
                     <el-switch
                       v-model="licenseUseWhiten"
                       size="small"
                       inline-prompt
-                      active-text="提亮"
+                      active-text="处理"
                       inactive-text="原图"
                       :disabled="submitting"
                       @change="onLicenseWhitenChange"
@@ -201,7 +201,7 @@
       title="电动车行驶证"
     />
 
-    <!-- 提亮前后对比，证件用 preserve，只压阴影不动颜色 -->
+    <!-- 扫描件处理前后对比，证件用 preserve，只压阴影不动颜色 -->
     <WhitenPreviewDialog
       v-model="licensePreviewVisible"
       :origin="licenseOrigin"
@@ -311,7 +311,7 @@ async function handleFileChange(file) {
   }
   form.license = raw
   formRef.value?.validateField('license')
-  if (licenseWhitened.value) ElMessage.info('证件已自动提亮，觉得不合适可以切回原图')
+  if (licenseWhitened.value) ElMessage.info('证件照片已按扫描件处理，不合适可切回原图')
 }
 
 /** 切「提亮 / 原图」：换源文件重新压一遍 */

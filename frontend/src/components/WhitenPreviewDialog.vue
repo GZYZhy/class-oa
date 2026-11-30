@@ -1,7 +1,7 @@
 <!--
-  提亮前后对比
+  扫描件处理前后对比
 
-  提亮是「默认帮忙做，但留了反悔的口子」——那用户就得先看见效果才能决定要不要
+  处理是「默认帮忙做，但留了反悔的口子」——那用户就得先看见效果才能决定要不要
   反悔。并排两图，一眼就够，不做滑块那种花活（手机上调滑块体验很差）。
 
   用法：
@@ -10,7 +10,7 @@
 <template>
   <el-dialog
     v-model="visible"
-    title="提亮效果对比"
+    title="扫描件处理效果"
     width="min(94vw, 720px)"
     append-to-body
   >
@@ -21,13 +21,10 @@
         <figcaption>原图</figcaption>
       </figure>
       <figure class="wp-item">
-        <img v-if="whitenedUrl" :src="whitenedUrl" alt="提亮后" />
-        <div v-else class="wp-empty">这张没有提亮</div>
-        <figcaption>提亮后</figcaption>
+        <img v-if="whitenedUrl" :src="whitenedUrl" alt="处理后" />
+        <div v-else class="wp-empty">这张没有处理</div>
+        <figcaption>处理后</figcaption>
       </figure>
-    </div>
-    <div class="wp-tip">
-      提亮只压阴影、抹平纸色，不裁边、不旋转。看着不合适就在外面切回「原图」。
     </div>
     <template #footer>
       <el-button @click="visible = false">关闭</el-button>
@@ -113,12 +110,6 @@ watch(visible, (open) => {
   background: #f5f5f7;
   border-radius: 8px;
   font-size: 13px;
-}
-.wp-tip {
-  margin-top: 12px;
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-  line-height: 1.6;
 }
 @media (max-width: 640px) {
   .wp-grid {

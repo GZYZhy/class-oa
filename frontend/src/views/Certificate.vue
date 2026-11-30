@@ -72,19 +72,19 @@
                     支持 PDF / 图片 / Word / 压缩包，每个文件不超过 50MB，最多 {{ MAX_FILES }} 个。超过 1MB 的图片会自动压缩
                   </div>
                   <div v-if="attachmentsWhitening" class="el-upload__tip">
-                    正在提亮其中的照片（{{ attachmentsWhitening }} 张）…
+                    正在处理照片（{{ attachmentsWhitening }} 张）…
                   </div>
                   <div
                     v-else-if="selectedFiles.length"
                     class="el-upload__tip"
                     style="display: flex; align-items: center; gap: 8px;"
                   >
-                    <span>选中的图片已自动提亮（保留原色），可整批切回原图</span>
+                    <span>照片已按扫描件处理，请核对效果</span>
                     <el-switch
                       v-model="attachmentsUseWhiten"
                       size="small"
                       inline-prompt
-                      active-text="提亮"
+                      active-text="处理"
                       inactive-text="原图"
                       :disabled="submitting"
                       @change="onAttachmentsWhitenChange"
@@ -219,7 +219,7 @@
       title="依据/范本附件"
     />
 
-    <!-- 提亮前后对比：整批用同一个档位，看一张就够判断 -->
+    <!-- 扫描件处理前后对比：整批用同一个档位，看一张就够判断 -->
     <WhitenPreviewDialog
       v-model="preview.visible"
       :origin="preview.origin"
@@ -244,7 +244,7 @@ import {
 } from '@/api/certificate'
 import { formatDateTime, formatFileSize } from '@/utils/format'
 import { compressImage } from '@/utils/imageCompress'
-import { shouldWhitenPhoto, whitenFile } from '@/utils/imageWhiten'
+import { enhanceFile, shouldWhitenPhoto } from '@/utils/imageWhiten'
 import WhitenPreviewDialog from '@/components/WhitenPreviewDialog.vue'
 import { blobErrorDetail, downloadFile } from '@/utils/download'
 import { useDownloadProgress } from '@/composables/useDownloadProgress'
@@ -317,7 +317,7 @@ function handleFileChange(file, files) {
   // 用 el-upload 传进来的 files，不看 fileList：早先拿 fileList.value 算待传文件，
   // 而它是单向绑定、永远是空的 —— 选了文件也被当成没选
   syncSelected(files)
-  // 图片附件先提亮再压小（PDF / Word / 压缩包原样，规则见 utils/imageCompress.js）。
+  // 图片附件先裁边提亮再压小（PDF / Word / 压缩包原样，规则见 utils/imageCompress.js）。
   // 任务挂在文件上，提交前会等它
   file.__compressTask = (async () => {
     // 依据/范本常带红章和彩色表格，用 preserve 只压阴影、不动颜色；normal 会把
@@ -325,7 +325,7 @@ function handleFileChange(file, files) {
     if (shouldWhitenPhoto(file.raw)) {
       attachmentsWhitening.value += 1
       try {
-        const whitened = await whitenFile(file.raw, 'preserve')
+        const whitened = await enhanceFile(file.raw, 'preserve')
         if (whitened) {
           file.__whitenOrigin = file.raw
           file.__whitenCandidate = whitened

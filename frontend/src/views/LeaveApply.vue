@@ -102,18 +102,18 @@
                     支持 PDF / 图片，最大 50MB。建议上传；暂时没有可以先提交，之后可由管理员补录。
                     超过 1MB 的图片会自动压缩
                   </div>
-                  <div v-if="proofWhitening" class="el-upload__tip">正在提亮照片…</div>
+                  <div v-if="proofWhitening" class="el-upload__tip">正在处理照片…</div>
                   <div
                     v-else-if="proofWhitened"
                     class="el-upload__tip"
                     style="display: flex; align-items: center; gap: 8px;"
                   >
-                    <span>照片已提亮，可切回原图后再提交</span>
+                    <span>照片已按扫描件处理，请核对效果</span>
                     <el-switch
                       v-model="proofUseWhiten"
                       size="small"
                       inline-prompt
-                      active-text="提亮"
+                      active-text="处理"
                       inactive-text="原图"
                       :disabled="submitting"
                       @change="onProofWhitenChange"
@@ -271,7 +271,7 @@
       title="我的证明材料"
     />
 
-    <!-- 提亮前后对比：看得见效果，才谈得上「要不要切回原图」 -->
+    <!-- 扫描件处理前后对比：看得见效果，才谈得上「要不要切回原图」 -->
     <WhitenPreviewDialog
       v-model="proofPreviewVisible"
       :origin="proofOrigin"
@@ -396,7 +396,7 @@ async function handleFileChange(file) {
   const source = await acceptProof(file.raw)
   file.raw = await compressImage(source)
   fileList.value = [file]
-  if (proofWhitened.value) ElMessage.info('照片已自动提亮，觉得不合适可以切回原图')
+  if (proofWhitened.value) ElMessage.info('照片已按扫描件处理，不合适可切回原图')
 }
 
 /** 切「提亮 / 原图」：换源文件重新压一遍，提交时取的就是 file.raw */

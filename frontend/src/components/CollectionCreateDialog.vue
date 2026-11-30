@@ -226,9 +226,9 @@
           <span>{{ question.qtype === 'image' ? '张图片' : '个附件' }}</span>
         </div>
 
-        <!-- 图片题专属的上传策略。附件题传的是 PDF/压缩包，提亮和现场拍摄都无从谈起 -->
+        <!-- 图片题专属的上传策略。附件题传的是 PDF/压缩包，扫描件处理和现场拍摄都无从谈起 -->
         <div v-if="question.qtype === 'image'" class="cc-opt-actions">
-          <label :for="`whiten-mode-${index}`">提交前提亮</label>
+          <label :for="`whiten-mode-${index}`">提交前扫描件处理</label>
           <el-select
             :id="`whiten-mode-${index}`"
             v-model="question.whiten_mode"
