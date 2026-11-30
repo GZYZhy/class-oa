@@ -43,6 +43,7 @@ from ..services import (
     settle_topic,
 )
 from ..schemas.student import COMMITTEE_VISIBLE_FIELDS
+from ..services.user_service import account_name
 from ..services.list_filters import created_between, keyword_like
 from ..services.export_service import (
     ALL_PHOTO_FIELDS,
@@ -298,7 +299,7 @@ def create_request(
         ),
         status="approved" if admin else "pending",
         reviewer_no=user.student_no if admin else "",
-        reviewer_name=(user.display_name or user.student_no) if admin else "",
+        reviewer_name=account_name(db, user) if admin else "",
         reviewed_at=datetime.now() if admin else None,
     )
     db.add(req)
@@ -553,7 +554,7 @@ def approve_request(
         raise HTTPException(status_code=400, detail=f"当前状态为 {req.status}，无法审批")
 
     req.status = "approved"
-    req.reviewer_name = user.display_name or user.student_no
+    req.reviewer_name = account_name(db, user)
     req.reviewer_no = user.student_no
     req.reviewed_at = datetime.now()
     db.flush()
@@ -612,7 +613,7 @@ def reject_request(
         raise HTTPException(status_code=400, detail=f"当前状态为 {req.status}，无法审批")
 
     req.status = "rejected"
-    req.reviewer_name = user.display_name or user.student_no
+    req.reviewer_name = account_name(db, user)
     req.reviewer_no = user.student_no
     req.reject_reason = body.reason
     req.reviewed_at = datetime.now()
