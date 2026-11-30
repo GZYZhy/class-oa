@@ -1,6 +1,6 @@
 # API 参考
 
-> 版本 3.1.6，共 345 个接口。
+> 版本 3.1.6，共 347 个接口。
 > 本文由 `scripts/gen_api_docs.py` 从 FastAPI 的 OpenAPI 描述自动生成，接口变动后重新运行该脚本即可。
 
 ## 通用约定
@@ -45,6 +45,7 @@
 - 档案查看（5）
 - 通行密钥（6）
 - 二次验证（9）
+- 扫描件（2）
 - 系统管理（39）
 - 健康检查（1）
 
@@ -3182,7 +3183,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 **响应**
 
-- `200` — 成功
+- `200` — 成功（`text/html`）
 
 ### 标记一条为已读
 
@@ -5394,6 +5395,42 @@ App 里显示的 6 位码对得上，才把密钥搬到账号上并生成恢复�
 **响应**
 
 - `200` — 成功
+
+## 扫描件
+
+### 扫描件增强：自动裁边 + 去阴影变白
+
+`POST /api/scan/enhance`
+
+需要登录；Cookie 会话和 Bearer 令牌都认，令牌按学生身份处理。 返回 image/jpeg 二进制而不是 JSON，前端拿 blob 直接 `URL.createObjectURL`。 判定结果在响应头：`X-Scan-Cropped` 为 1 表示找到纸面并做了透视矫正， `X-Scan-Strength` 是实际生效的档位（彩色纸面会把 normal 自动降成 preserve）。
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `strength` | query | 否 | string | 白化强度：light 轻 / normal 标准 / strong 强 / preserve 保色 默认 `normal` |
+| `crop` | query | 否 | boolean | 是否自动裁边（关掉就只做白化） 默认 `True` |
+
+**请求体**（`multipart/form-data`，文件上传）
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `file` | string | 是 | 原始照片（jpg/png/bmp/webp） |
+
+**响应**
+
+- `200` — 增强后的图片，不是 JSON（`image/jpeg`）
+
+### 可用的白化档位
+
+`GET /api/scan/strengths`
+
+档位清单，供前端做下拉框；带默认项标记，省得前端再硬编码一份对不上的。
+
+**响应**
+
+- `200` `StrengthList` — 成功
+  - 字段：`strengths`
 
 ## 系统管理
 
