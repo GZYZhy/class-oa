@@ -403,6 +403,11 @@ async function handleFileChange(file) {
     source = await acceptProof(file.raw, 'normal', (loaded, total) => {
       proofPercent.value = total ? Math.min(100, Math.round((loaded / total) * 100)) : null
     })
+  } catch (e) {
+    // 同行驶证：处理出异常不能挡住选图，提示后让用户重选
+    ElMessage.error(e?.response?.data?.detail || e?.message || '照片处理失败，请重新选择')
+    fileList.value = []
+    return
   } finally {
     proofPercent.value = null
   }
