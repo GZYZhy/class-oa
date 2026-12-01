@@ -404,6 +404,30 @@ class PollCloseResponse(BaseModel):
     voted_count: int
 
 
+class PollTallyAttendanceOption(BaseModel):
+    """计票报告「关联签到」里能挑的一场
+
+    只列**已结算**的：签到没结算就没有考勤明细，说不出实到多少人；点名一提交
+    就落明细，天然算结算完。
+    """
+
+    record_id: int
+    kind: str = Field(..., description="checkin=签到结算 / rollcall=点名 / import=导入")
+    title: str = ""
+    at: str = Field("", description="场次时刻，显示用")
+    expected: int = Field(0, ge=0, description="应到（该签到的目标人数）")
+    present: int = Field(0, ge=0, description="实到（状态为「到」的人数，含迟到）")
+    usable: bool = Field(True, description="能不能选：实到必须不少于已收回选票")
+    reason: str = Field("", description="不能选的原因，直接显示给操作人")
+
+
+class PollTallyAttendanceResponse(BaseModel):
+    """计票报告的候选场次；同时把已收回选票数带回去，前端可以自己再校一遍"""
+
+    total_submissions: int = 0
+    items: list[PollTallyAttendanceOption] = Field(default_factory=list)
+
+
 class PollTallyReportIn(BaseModel):
     """生成「计票报告」时填的东西
 

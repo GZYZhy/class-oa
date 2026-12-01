@@ -21,12 +21,15 @@ from pathlib import Path
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse, Response
 from urllib.parse import quote
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..models import (
+    AttendanceItem,
+    AttendanceRecord,
+    Checkin,
     FileAccessLog,
     Poll,
     PollAnswer,
@@ -53,6 +56,8 @@ from ..schemas import (
     PollVoteIn,
     PollBallotSubmitIn,
     PollBallotResultResponse,
+    PollTallyAttendanceOption,
+    PollTallyAttendanceResponse,
     PollTallyReportIn,
 )
 from ..services import (
@@ -1341,6 +1346,87 @@ def tally_report_external_signers(
             "has_sign_photo": bool(path and path.exists()),
         })
     return result
+
+
+@router.get(
+    "/{poll_id}/tally-attendances",
+    response_model=PollTallyAttendanceResponse,
+    summary="计票报告可关联的签到 / 点名场次（发起人/管理员）",
+)
+def list_tally_attendances(
+    poll_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """投票开始前后 3 天内、已经结算完的考勤场次，连同「到」的人数
+
+    只用考勤记录做来源，不用签到表：签到结束时会结算出一份考勤记录，没结算的
+    签到在库里就没有明细，实到多少人根本说不出来 —— 用它当来源，等于把「只能
+    选已结算的场次」这条规则落实在查询里，而不是靠前端过滤。
+
+    实到少于已收回选票的场次照样返回，但标成不可选：报告上「实到会」同时就是
+    「发出选票」，收回的票比到场的人多，纸面立刻自相矛盾。
+    """
+    poll = _load_manageable(db, poll_id, user, is_admin(user))
+    if poll.mode != "ballot":
+        raise HTTPException(status_code=400, detail="这不是选票模式的投票")
+
+    received = int(ballot_result(db, poll).get("total_submissions", 0))
+    # 「投票发起时刻」在系统里就是开始时间；老数据没有 start_at 时退回创建时间
+    center = poll.start_at or poll.created_at or datetime.now()
+    start, end = center.date() - timedelta(days=3), center.date() + timedelta(days=3)
+
+    records = (
+        db.query(AttendanceRecord)
+        .filter(AttendanceRecord.call_date >= start, AttendanceRecord.call_date <= end)
+        .order_by(AttendanceRecord.called_at.desc(), AttendanceRecord.id.desc())
+        .all()
+    )
+    ids = [r.id for r in records]
+
+    # 签到结算生成的那条记录，标题用签到标题（点名记录只有范围/备注，不好认）
+    titles: dict[int, str] = {}
+    # 每个场次的总人数与「到」的人数（含迟到：迟到的人确实到场，也领了票）
+    totals: dict[int, int] = {}
+    presents: dict[int, int] = {}
+    if ids:
+        titles = {
+            record_id: title
+            for record_id, title in db.query(
+                Checkin.attendance_record_id, Checkin.title
+            ).filter(Checkin.attendance_record_id.in_(ids)).all()
+        }
+        for record_id, status, count in (
+            db.query(AttendanceItem.record_id, AttendanceItem.status, func.count())
+            .filter(AttendanceItem.record_id.in_(ids))
+            .group_by(AttendanceItem.record_id, AttendanceItem.status)
+            .all()
+        ):
+            totals[record_id] = totals.get(record_id, 0) + count
+            if status in ("present", "late"):
+                presents[record_id] = presents.get(record_id, 0) + count
+
+    items = []
+    for record in records:
+        expected = totals.get(record.id, 0)
+        present = presents.get(record.id, 0)
+        title = titles.get(record.id)
+        kind = "checkin" if title else ("import" if record.import_batch_id else "rollcall")
+        if not title:
+            day = f"{record.call_date:%m-%d}" if record.call_date else ""
+            title = record.remark or f"{day} 点名".strip()
+        usable = present >= received
+        items.append(PollTallyAttendanceOption(
+            record_id=record.id,
+            kind=kind,
+            title=title,
+            at=f"{record.called_at:%m-%d %H:%M}" if record.called_at else "",
+            expected=expected,
+            present=present,
+            usable=usable,
+            reason="" if usable else f"「到」{present} 人，少于已收回的 {received} 张选票",
+        ))
+    return PollTallyAttendanceResponse(total_submissions=received, items=items)
 
 
 @router.post(
