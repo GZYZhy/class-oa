@@ -454,7 +454,7 @@
     >
       <p class="vt-hint">
         报告里要签字的数字由系统算，这里只填会议实况：应到会、实到会，以及要不要印上
-        监票人、计票人的签字（本场表决人和域外账号都可以）。<strong>生成后存档，每场只能生成一次</strong>，要改只能等下一场。
+        监票人、计票人的签字（本场表决人和域外账号都可以）。<strong>生成后存档，每场只能生成一次</strong>。
       </p>
       <el-form label-width="96px" size="small">
         <el-form-item label="报告标题">
@@ -467,7 +467,7 @@
             <el-button size="small" @click="toggleCheckinPicker">关联签到</el-button>
           </div>
         </el-form-item>
-        <el-form-item v-if="reportCheckinOpen" label="这场签到">
+        <el-form-item v-if="reportCheckinOpen" label="选择场次">
           <el-select
             v-model="reportDialog.checkinId"
             :loading="reportCheckinLoading"
@@ -1238,12 +1238,20 @@ async function loadReportAttendances() {
 function fillAllPresent() {
   const total = ballotResult.value?.target_count ?? 0
   applyReportNumbers(total, total)
+  // 换成按全员填了，把还开着的场次下拉收起：留着它，下一次点「关联签到」只是
+  // 把它关掉，看着同样像按钮失灵
+  reportCheckinOpen.value = false
+  reportDialog.value.checkinId = ''
 }
 
 /** 关联签到：展开下拉，选一场已结算的签到/点名，把人数填进输入框 */
 function toggleCheckinPicker() {
   reportCheckinOpen.value = !reportCheckinOpen.value
-  if (reportCheckinOpen.value) loadReportAttendances()
+  if (!reportCheckinOpen.value) return
+  // 每次展开都从空开始：留着上次的选中值，再选同一场时 @change 不触发（值没变），
+  // 看着就像这个按钮失灵 —— 先点过「全员到会」再点回来最容易撞上
+  reportDialog.value.checkinId = ''
+  loadReportAttendances()
 }
 
 /** 选中一场签到/点名：应到取该场应签到人数，实到取其中「到」的人数 */

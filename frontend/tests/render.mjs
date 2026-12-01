@@ -3598,6 +3598,10 @@ console.log('\n▶ 投票能暂停：暂停不是结束')
   check(/getTallyAttendances/.test(voteSrc)
     && /export function getTallyAttendances[\s\S]{0,160}?\/tally-attendances/.test(voteApi),
   '关联签到的人数走 tally-attendances 接口，前端不算')
+  // 展开时清空选中值：不清的话再选同一场 @change 不触发，按钮看着就是坏的
+  check(/function toggleCheckinPicker[\s\S]{0,300}?checkinId = ''/.test(voteSrc)
+    && /function fillAllPresent[\s\S]{0,300}?reportCheckinOpen\.value = false/.test(voteSrc),
+  '两个填充按钮可以来回切，不会因残留选中值失灵')
   // 「到」的人少于已收回选票的场次置灰；实到输入框的上限跟着应到走
   check(/:disabled="!row\.usable"/.test(voteSrc)
     && /v-model="reportDialog\.present"[\s\S]{0,120}?:max="reportDialog\.expected"/.test(voteSrc),
