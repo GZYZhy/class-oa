@@ -6,7 +6,7 @@
         deadline="7 个工作日（仅供参考）"
         notice="提交前请先与班委联系。"
         submitted="依据/范本，PDF / 图片 / Word / 压缩包，单个 ≤50MB，最多 5 个，选填（可后补）"
-        finished="班委上传的成品（PDF），审批后可下载"
+        finished="班委上传的成品（PDF / 压缩包），多份可打包下载，审批后可取"
       />
 
       <el-tabs v-model="activeTab">
@@ -130,79 +130,138 @@
             </el-table-column>
             <el-table-column label="操作" min-width="340" align="center">
               <template #default="{ row }">
-                <!-- 依据/范本最多 5 个（管理员还能后补）：只有一个就直接开，多个列出来挑 -->
-                <template v-if="row.attachments?.length === 1">
+                <!-- 一行里并排好几个 link 按钮，套一层 flex 统一基线：下拉按钮和普通
+                     按钮的行高差一点，不套的时候「查看依据」会比「下载证明」错开 -->
+                <div class="cert-actions">
+                  <!-- 依据/范本最多 5 个（管理员还能后补）：只有一个就直接开，多个列出来挑 -->
+                  <template v-if="row.attachments?.length === 1">
+                    <el-button
+                      type="primary"
+                      link
+                      size="small"
+                      @click="viewAttachment(row, 0)"
+                    >
+                      查看依据
+                    </el-button>
+                  </template>
+                  <el-dropdown v-else-if="row.attachments?.length > 1" trigger="click">
+                    <el-button type="primary" link size="small">
+                      查看依据（{{ row.attachments.length }}）
+                    </el-button>
+                    <template #dropdown>
+                      <el-dropdown-menu>
+                        <el-dropdown-item
+                          v-for="(item, i) in row.attachments"
+                          :key="i"
+                          @click="viewAttachment(row, i)"
+                        >
+                          {{ item.name }}
+                        </el-dropdown-item>
+                      </el-dropdown-menu>
+                    </template>
+                  </el-dropdown>
+                  <!-- 多个附件时给个整包：交上去的东西自己也留个底，转给别人看也方便 -->
                   <el-button
+                    v-if="row.attachments?.length > 1"
                     type="primary"
                     link
                     size="small"
-                    @click="viewAttachment(row, 0)"
+                    :loading="isDownloading(`cert-zip-${row.id}`)"
+                    @click="downloadAttachmentsZip(row)"
                   >
-                    查看依据
+                    {{ isDownloading(`cert-zip-${row.id}`) && downloadPercent
+                      ? `${downloadPercent}%` : '打包下载' }}
                   </el-button>
-                </template>
-                <el-dropdown v-else-if="row.attachments?.length > 1" trigger="click">
-                  <el-button type="primary" link size="small">
-                    查看依据（{{ row.attachments.length }}）
-                  </el-button>
-                  <template #dropdown>
-                    <el-dropdown-menu>
-                      <el-dropdown-item
-                        v-for="(item, i) in row.attachments"
-                        :key="i"
-                        @click="viewAttachment(row, i)"
+                  <template v-if="row.status === 'approved'">
+                    <el-button
+                      v-if="row.results?.length === 1"
+                      type="success"
+                      link
+                      size="small"
+                      :loading="isDownloading(`cert-${row.id}`)"
+                      @click="downloadResult(row, 0)"
+                    >
+                      {{ isDownloading(`cert-${row.id}`) && downloadPercent
+                        ? `${downloadPercent}%` : '下载证明' }}
+                    </el-button>
+                    <el-dropdown
+                      v-else-if="row.results?.length > 1"
+                      trigger="click"
+                    >
+                      <el-button
+                        type="success"
+                        link
+                        size="small"
+                        :loading="isDownloading(`cert-${row.id}`)"
                       >
-                        {{ item.name }}
-                      </el-dropdown-item>
-                    </el-dropdown-menu>
+                        下载证明（{{ row.results.length }}）
+                      </el-button>
+                      <template #dropdown>
+                        <el-dropdown-menu>
+                          <el-dropdown-item
+                            v-for="item in row.results"
+                            :key="item.index"
+                            @click="downloadResult(row, item.index)"
+                          >
+                            {{ item.name }}
+                          </el-dropdown-item>
+                          <el-dropdown-item divided @click="downloadResultsZip(row)">
+                            打包下载
+                          </el-dropdown-item>
+                        </el-dropdown-menu>
+                      </template>
+                    </el-dropdown>
+                    <el-button
+                      v-if="row.results?.length > 1"
+                      type="success"
+                      link
+                      size="small"
+                      :loading="isDownloading(`cert-zip-${row.id}`)"
+                      @click="downloadResultsZip(row)"
+                    >
+                      {{ isDownloading(`cert-zip-${row.id}`) && downloadPercent
+                        ? `${downloadPercent}%` : '打包下载证明' }}
+                    </el-button>
+                    <span
+                      v-if="!row.results?.length"
+                      style="color: #e6a23c; font-size: 12px;"
+                    >
+                      成品上传中…
+                    </span>
                   </template>
-                </el-dropdown>
-                <template v-if="row.status === 'approved'">
+                  <template v-if="row.status === 'rejected' && row.reject_reason">
+                    <el-tooltip :content="row.reject_reason" placement="top">
+                      <span style="color: #f56c6c; font-size: 12px; cursor: help;">驳回原因</span>
+                    </el-tooltip>
+                  </template>
+                  <!-- 退回补正的理由是让申请人照办的话，得看得见才补得对 -->
+                  <el-tooltip
+                    v-if="row.status === 'correcting' && row.correction_reason"
+                    :content="row.correction_reason"
+                    placement="top"
+                  >
+                    <span style="color: #e6a23c; font-size: 12px; cursor: help;">补正说明</span>
+                  </el-tooltip>
+                  <!-- 待受理、待补正都能改；撤只有待受理能撤（受理过的要撤得找班委先撤回受理） -->
                   <el-button
-                    v-if="row.result_original_name"
-                    type="success"
+                    v-if="row.status === 'pending' || row.status === 'correcting'"
+                    type="warning"
                     link
                     size="small"
-                    :loading="isDownloading(`cert-${row.id}`)"
-                    @click="downloadResult(row)"
+                    @click="startEdit(row)"
                   >
-                    {{ isDownloading(`cert-${row.id}`) && downloadPercent
-                      ? `${downloadPercent}%` : '下载证明' }}
+                    修改
                   </el-button>
-                  <span v-else style="color: #e6a23c; font-size: 12px;">成品上传中…</span>
-                </template>
-                <template v-if="row.status === 'rejected' && row.reject_reason">
-                  <el-tooltip :content="row.reject_reason" placement="top">
-                    <span style="color: #f56c6c; font-size: 12px; cursor: help;">驳回原因</span>
-                  </el-tooltip>
-                </template>
-                <!-- 退回补正的理由是让申请人照办的话，得看得见才补得对 -->
-                <el-tooltip
-                  v-if="row.status === 'correcting' && row.correction_reason"
-                  :content="row.correction_reason"
-                  placement="top"
-                >
-                  <span style="color: #e6a23c; font-size: 12px; cursor: help;">补正说明</span>
-                </el-tooltip>
-                <!-- 待受理、待补正都能改；撤只有待受理能撤（受理过的要撤得找班委先撤回受理） -->
-                <el-button
-                  v-if="row.status === 'pending' || row.status === 'correcting'"
-                  type="warning"
-                  link
-                  size="small"
-                  @click="startEdit(row)"
-                >
-                  修改
-                </el-button>
-                <el-button
-                  v-if="row.status === 'pending'"
-                  type="danger"
-                  link
-                  size="small"
-                  @click="handleDelete(row)"
-                >
-                  撤销
-                </el-button>
+                  <el-button
+                    v-if="row.status === 'pending'"
+                    type="danger"
+                    link
+                    size="small"
+                    @click="handleDelete(row)"
+                  >
+                    撤销
+                  </el-button>
+                </div>
               </template>
             </el-table-column>
           </el-table>
@@ -533,13 +592,44 @@ function viewAttachment(row, index) {
   attachmentViewerVisible.value = true
 }
 
-// 下载成品
-async function downloadResult(row) {
+// 下载成品（第 index 份；裸 PDF 由后端盖水印）
+async function downloadResult(row, index = 0) {
+  const item = row.results?.[index]
   try {
     await runDownload(`cert-${row.id}`, (onProgress) =>
       downloadFile(
-        `/api/certificates/${row.id}/result`,
-        row.result_original_name || `证明_${row.title}.pdf`,
+        `/api/certificates/${row.id}/result/${index}`,
+        item?.name || `证明_${row.title}.pdf`,
+        onProgress
+      )
+    )
+  } catch (e) {
+    ElMessage.error(await blobErrorDetail(e))
+  }
+}
+
+/** 多份成品打成一个 zip（包里的 PDF 后端逐份盖水印） */
+async function downloadResultsZip(row) {
+  try {
+    await runDownload(`cert-zip-${row.id}`, (onProgress) =>
+      downloadFile(
+        `/api/certificates/${row.id}/results/zip`,
+        `${row.title || '证明'}_成品.zip`,
+        onProgress
+      )
+    )
+  } catch (e) {
+    ElMessage.error(await blobErrorDetail(e))
+  }
+}
+
+/** 依据/范本一次打包下来（多个附件时才有这个按钮） */
+async function downloadAttachmentsZip(row) {
+  try {
+    await runDownload(`cert-zip-${row.id}`, (onProgress) =>
+      downloadFile(
+        `/api/certificates/${row.id}/attachments/zip`,
+        `${row.title || '证明'}_依据.zip`,
         onProgress
       )
     )
@@ -563,6 +653,15 @@ onMounted(fetchList)
 </script>
 
 <style scoped>
+/* 操作列一行多按钮：统一基线、居中，窄屏自动换行 */
+.cert-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
 /* 文件类表单项不能靠 el-form-item 的 required，星号单独画 */
 .req-star {
   color: var(--el-color-danger);

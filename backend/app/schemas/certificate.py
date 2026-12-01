@@ -24,7 +24,10 @@ class CertificateRequestResponse(BaseModel):
     # 退回补正的理由（受理后发现材料不对）。和 reject_reason 不是一回事：补正是
     # 「补齐了还能批」，驳回是「这件事不批了」
     correction_reason: Optional[str] = None
+    # 旧字段：第一份成品的名字，留着给还没跟上的调用方
     result_original_name: Optional[str] = None
+    # 成品（最多 5 份）：[{index, name, size}]，下载地址按 index 拼
+    results: list[dict] = Field(default_factory=list, description="成品列表 [{index, name, size}]")
 
     class Config:
         from_attributes = True

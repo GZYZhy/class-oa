@@ -43,8 +43,14 @@ class CertificateRequest(Base):
     # 新记录是 NULL、老记录是空串，同一列两种「没有」，响应体里一会儿 null 一会儿 ""
     correction_reason = Column(Text, default="", comment="退回补正的理由")
 
-    # 成品 PDF（管理员上传）
-    result_file = Column(String(100), comment="成品 PDF 存盘名")
-    result_original_name = Column(String(200), comment="成品 PDF 原始文件名")
+    # 成品（管理员上传，最多 5 份）：[{"file": "存盘名", "name": "原始名", "size": 字节数}]
+    # 一份证明可能是一张正本 + 一张副本，或者整包扫描件压成一个 zip，所以按列表存。
+    # 与 attachments 一样用 TEXT 存 JSON，不单开表
+    results = Column(Text, default="", comment="成品列表（JSON，最多 5 个）")
+
+    # 旧版单份成品的两个字段：**只作兼容读**。写入时跟着 results 的第一份走，
+    # 老数据不迁移也能被 _load_results 读成一条
+    result_file = Column(String(100), comment="成品存盘名（旧版单份，兼容用）")
+    result_original_name = Column(String(200), comment="成品原始文件名（旧版单份，兼容用）")
 
     student = relationship("Student", backref="certificate_requests")

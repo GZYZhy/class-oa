@@ -125,21 +125,26 @@ export function revokeCertificate(id) {
 }
 
 /**
- * 上传成品 PDF（管理员）
+ * 上传成品证明（管理员，追加到已有成品里，最多 5 份）
  * @param {number} id
- * @param {File} file
+ * @param {File[]} files PDF / 压缩包
  * @param {Function} [onProgress]
  */
-export function uploadCertificateResult(id, file, onProgress) {
+export function uploadCertificateResults(id, files, onProgress) {
   const formData = new FormData()
-  formData.append('file', file)
+  ;(files || []).forEach((f) => formData.append('files', f))
   return request({
-    url: `/certificates/${id}/result`,
+    url: `/certificates/${id}/results`,
     method: 'post',
     data: formData,
     headers: { 'Content-Type': 'multipart/form-data' },
     onUploadProgress: progressHandler(onProgress)
   })
+}
+
+/** 删掉一份成品（管理员）：传错了能撤 */
+export function deleteCertificateResult(id, index) {
+  return request({ url: `/certificates/${id}/result/${index}`, method: 'delete' })
 }
 
 /**
@@ -192,17 +197,31 @@ export function downloadCertificateAttachmentsZip(id, onProgress) {
 }
 
 /**
- * 下载成品证明 PDF
+ * 下载一份成品证明（本人或管理员）
+ *
+ * 裸 PDF 由后端盖隐写水印；成品是压缩包的原样下发。
+ *
  * @param {number} id
- * @param {boolean} [admin=false]
+ * @param {number} [index=0] 第几份，从 0 起
  * @param {Function} [onProgress] - 下载进度回调
  */
-export function downloadCertificateResult(id, admin = false, onProgress) {
-  const url = admin
-    ? `/certificates/${id}/result/admin`
-    : `/certificates/${id}/result`
+export function downloadCertificateResult(id, index = 0, onProgress) {
   return request({
-    url,
+    url: `/certificates/${id}/result/${index}`,
+    method: 'get',
+    responseType: 'blob',
+    onDownloadProgress: progressHandler(onProgress)
+  })
+}
+
+/**
+ * 打包下载全部成品（本人或管理员）
+ *
+ * 包里的 PDF 逐份盖水印，所以拿到的 zip 和逐份下的内容口径一致。
+ */
+export function downloadCertificateResultsZip(id, onProgress) {
+  return request({
+    url: `/certificates/${id}/results/zip`,
     method: 'get',
     responseType: 'blob',
     onDownloadProgress: progressHandler(onProgress)

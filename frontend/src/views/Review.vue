@@ -544,20 +544,42 @@
               >
                 {{ row.attachments?.length ? '补依据' : '上传依据' }}
               </el-button>
-              <!-- 成品：仅管理员可见下载，班委不能下 -->
+              <!-- 成品：仅管理员可见下载，班委不能下。多份时按份挑，也能整包带走 -->
               <template v-if="row.status === 'approved'">
                 <el-button
-                  v-if="userStore.isAdmin && row.result_original_name"
+                  v-if="userStore.isAdmin && row.results?.length === 1"
                   size="small"
                   link
                   type="success"
                   :loading="isDownloading(`cert-${row.id}`)"
-                  @click="downloadCertResult(row)"
+                  @click="downloadCertResult(row, 0)"
                 >
                   {{ isDownloading(`cert-${row.id}`) && downloadPercent
-                    ? `${downloadPercent}%` : '成品 PDF' }}
+                    ? `${downloadPercent}%` : '下载成品' }}
                 </el-button>
-                <span v-if="userStore.isAdmin && !row.result_original_name" style="color: #e6a23c; font-size: 12px;">
+                <el-dropdown
+                  v-else-if="userStore.isAdmin && row.results?.length > 1"
+                  trigger="click"
+                >
+                  <el-button size="small" link type="success">
+                    成品（{{ row.results.length }}）
+                  </el-button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item
+                        v-for="item in row.results"
+                        :key="item.index"
+                        @click="downloadCertResult(row, item.index)"
+                      >
+                        {{ item.name }}
+                      </el-dropdown-item>
+                      <el-dropdown-item divided @click="downloadCertResultsZip(row)">
+                        打包下载
+                      </el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+                <span v-if="userStore.isAdmin && !row.results?.length" style="color: #e6a23c; font-size: 12px;">
                   待上传成品
                 </span>
               </template>
@@ -1261,7 +1283,7 @@
     </el-dialog>
 
     <!-- 上传成品 PDF 弹框 -->
-    <el-dialog append-to-body v-model="certResultUploadVisible" title="上传成品证明 PDF" width="520px">
+    <el-dialog append-to-body v-model="certResultUploadVisible" title="上传成品证明" width="520px">
       <div v-if="certResultUploadRow">
         <div style="margin-bottom: 8px;">
           <strong>{{ certResultUploadRow.student_name }}</strong>（{{ certResultUploadRow.student_no }}）
@@ -1269,18 +1291,37 @@
         <div style="margin-bottom: 16px; color: var(--el-text-color-regular);">
           证明标题：{{ certResultUploadRow.title }}
         </div>
+        <!-- 已经传过的可以逐份撤掉：传错了不用整单重来 -->
+        <div v-if="certResultUploadRow.results?.length" class="cert-result-list">
+          <div
+            v-for="item in certResultUploadRow.results"
+            :key="item.index"
+            class="cert-result-item"
+          >
+            <span class="cert-result-name">{{ item.name }}</span>
+            <el-button link type="danger" size="small" @click="removeCertResult(item.index)">
+              删除
+            </el-button>
+          </div>
+        </div>
         <el-upload
+          v-if="certResultSlots > 0"
           :auto-upload="false"
-          :limit="1"
+          :limit="certResultSlots"
           :on-change="handleCertResultFileChange"
+          :on-remove="handleCertResultRemove"
           :on-exceed="handleCertResultExceed"
-          accept=".pdf,.jpg,.jpeg,.png,.gif,.bmp,.webp,.zip,.rar,.7z"
+          accept=".pdf,.zip,.rar,.7z"
+          multiple
           drag
         >
           <el-icon class="el-icon--upload"><UploadFilled /></el-icon>
-          <div class="el-upload__text">将 PDF 文件拖到此处，或<em>点击选择</em></div>
+          <div class="el-upload__text">将成品拖到此处，或<em>点击选择</em></div>
           <template #tip>
-            <div class="el-upload__tip">仅支持 PDF 格式，大小不超过 50MB</div>
+            <div class="el-upload__tip">
+              PDF 或压缩包，单个不超过 50MB；一份证明最多 {{ MAX_CERT_RESULTS }} 份成品，
+              这里还能传 {{ certResultSlots }} 份
+            </div>
           </template>
         </el-upload>
       </div>
@@ -1289,7 +1330,7 @@
         <el-button
           type="primary"
           :loading="certResultUploading"
-          :disabled="!certResultFile"
+          :disabled="!certResultFiles.length"
           @click="doUploadCertResult"
         >
           上传{{ certResultUploading && certResultUploadProgress ? ` ${certResultUploadProgress}%` : '' }}
@@ -1374,7 +1415,9 @@ import {
   correctCertificate,
   approveCertificate,
   rejectCertificate,
-  uploadCertificateResult,
+  deleteCertificateResult,
+  downloadCertificateResultsZip,
+  uploadCertificateResults,
   uploadCertificateAttachment,
   downloadCertificateAttachment,
   downloadCertificateAttachmentsZip,
@@ -2138,17 +2181,24 @@ async function downloadCertAttachmentFile(row, index) {
   }
 }
 
-// 下载成品 PDF（管理员用）
-async function downloadCertResult(row) {
+// 下载成品（管理员用）：多份时按份下，也可以整包带走
+async function downloadCertResult(row, index = 0) {
+  const item = row.results?.[index]
   try {
     await runDownload(`cert-${row.id}`, async (onProgress) => {
-      const blob = await downloadCertificateResult(row.id, true, onProgress)
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = row.result_original_name || `${row.student_name}_证明.pdf`
-      a.click()
-      URL.revokeObjectURL(url)
+      const blob = await downloadCertificateResult(row.id, index, onProgress)
+      saveBlob(blob, item?.name || `${row.student_name}_证明.pdf`)
+    })
+  } catch (e) {
+    ElMessage.error(await blobErrorDetail(e, '下载失败'))
+  }
+}
+
+async function downloadCertResultsZip(row) {
+  try {
+    await runDownload(`cert-zip-${row.id}`, async (onProgress) => {
+      const blob = await downloadCertificateResultsZip(row.id, onProgress)
+      saveBlob(blob, `${row.student_name}_证明成品.zip`)
     })
   } catch (e) {
     ElMessage.error(await blobErrorDetail(e, '下载失败'))
@@ -2166,11 +2216,11 @@ function handleApproveCertificate(row) {
   ).then(async () => {
     try {
       await approveCertificate(row.id)
-      ElMessage.success('已通过，请上传成品 PDF')
+      ElMessage.success('已通过，请上传成品')
       fetchCertificateList()
       // 通过后直接弹上传成品的对话框
       certResultUploadRow.value = row
-      certResultFile.value = null
+      certResultFiles.value = []
       certResultUploadVisible.value = true
     } catch (e) {
       ElMessage.error(e?.response?.data?.detail || '操作失败')
@@ -2356,32 +2406,63 @@ function handleRejectArchive(row) {
 // 上传成品 PDF
 const certResultUploadVisible = ref(false)
 const certResultUploadRow = ref(null)
-const certResultFile = ref(null)
+const certResultFiles = ref([])
 const certResultUploading = ref(false)
 const certResultUploadProgress = ref(0)
+/** 一份证明最多几份成品，和后端 MAX_RESULTS 对齐 */
+const MAX_CERT_RESULTS = 5
+/** 这次还能传几份：已有的成品占坑 */
+const certResultSlots = computed(() =>
+  Math.max(MAX_CERT_RESULTS - (certResultUploadRow.value?.results?.length || 0), 0)
+)
 
-function handleCertResultFileChange(file) {
-  const raw = file.raw
-  if (!raw) return
-  if (raw.size > 50 * 1024 * 1024) {
-    ElMessage.error('文件不能超过 50MB')
-    return
+function handleCertResultFileChange(file, files) {
+  // 一次多选：on-change 每次只给一个 file，但能拿到这一批的全部
+  const raws = (files || []).map((item) => item.raw).filter(Boolean)
+  const ok = raws.filter((raw) => raw.size <= 50 * 1024 * 1024)
+  if (ok.length !== raws.length) {
+    ElMessage.error('单个成品不超过 50MB，超限的那份已略过')
   }
-  certResultFile.value = raw
+  certResultFiles.value = ok
+}
+
+function handleCertResultRemove(file, files) {
+  certResultFiles.value = (files || []).map((item) => item.raw).filter(Boolean)
 }
 
 function handleCertResultExceed() {
-  ElMessage.warning('只能上传一个 PDF 文件')
+  ElMessage.warning(`一份证明最多 ${MAX_CERT_RESULTS} 份成品`)
+}
+
+/** 撤掉已经传上去的一份（传错了不用整单重来） */
+async function removeCertResult(index) {
+  const row = certResultUploadRow.value
+  if (!row) return
+  try {
+    await ElMessageBox.confirm('删除这一份成品？申请人那边会看不到它。', '删除成品', {
+      type: 'warning'
+    })
+  } catch {
+    return
+  }
+  try {
+    const res = await deleteCertificateResult(row.id, index)
+    certResultUploadRow.value = { ...row, results: res.results || [] }
+    fetchCertificateList()
+    ElMessage.success('已删除')
+  } catch (e) {
+    ElMessage.error('删除失败：' + (e.response?.data?.detail || e.message))
+  }
 }
 
 async function doUploadCertResult() {
-  if (!certResultFile.value || !certResultUploadRow.value) return
+  if (!certResultFiles.value.length || !certResultUploadRow.value) return
   certResultUploading.value = true
   certResultUploadProgress.value = 0
   try {
-    await uploadCertificateResult(
+    await uploadCertificateResults(
       certResultUploadRow.value.id,
-      certResultFile.value,
+      certResultFiles.value,
       (loaded, total) => {
         certResultUploadProgress.value = total ? Math.round((loaded / total) * 100) : 0
       }
@@ -2681,6 +2762,26 @@ onMounted(handleTabChange)
 </script>
 
 <style scoped>
+/* 已上传的成品：一行一份，右边能撤掉 */
+.cert-result-list {
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border-radius: 4px;
+  background: var(--el-fill-color-light);
+}
+.cert-result-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 0;
+}
+.cert-result-name {
+  font-size: 13px;
+  color: var(--el-text-color-regular);
+  word-break: break-all;
+}
+
 .export-detail-head {
   display: flex;
   align-items: center;

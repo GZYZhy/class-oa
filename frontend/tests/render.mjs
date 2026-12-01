@@ -2214,10 +2214,12 @@ console.log('\n▶ 撤销：三个办件都能撤，撤完是终态')
       name: '证明', tab: 'certificate', list: 'certificateList',
       row: (o) => ({
         id: 1, student_name: '丙', title: '在读证明', recipient: '某某公司',
-        status: 'approved', attachments: [], result_original_name: '在读证明.pdf',
+        status: 'approved', attachments: [],
+        // 成品是一份时按钮直接显示「下载成品」；多份才变成下拉
+        results: [{ index: 0, name: '在读证明.pdf' }],
         created_at: '2026-10-12 09:00', ...o
       }),
-      download: '成品 PDF'
+      download: '下载成品'
     }
   ]
 
@@ -2409,7 +2411,7 @@ console.log('\n▶ 办件下载按钮：慢网络下显示百分比，与其他�
   const reads = (p) => readFileSync(`${ROOT}${p}`, 'utf8')
   const apis = {
     '/src/api/leave.js': ['export function downloadLeavePdf(id, onProgress)'],
-    '/src/api/certificate.js': ['export function downloadCertificateResult(id, admin = false, onProgress)'],
+    '/src/api/certificate.js': ['export function downloadCertificateResult(id, index = 0, onProgress)'],
     '/src/api/feedback.js': ['export function downloadFeedbackAttachment(feedbackId, index, onProgress)']
   }
   for (const [p, sigs] of Object.entries(apis)) {
@@ -2529,9 +2531,9 @@ console.log('\n▶ 请假与电动车：承诺语照抄表上原话，各加一�
     '审核页：导出详情弹窗带水印')
   check(/<el-dialog[^>]*v-model="certDetailVisible"[\s\S]{0,600}<Watermark :text="watermarkText"/.test(R),
     '审核页：证明详情弹窗带水印')
-  // 成品不限于 PDF：盖章拍照、整包扫描件都算
-  check(R.includes('accept=".pdf,.jpg,.jpeg,.png,.gif,.bmp,.webp,.zip,.rar,.7z"'),
-    '审核页：成品可以是图片或压缩包')
+  // 成品只收 PDF 与压缩包：整包扫描件压成 zip 是常事，裸图片不算正式件
+  check(R.includes('accept=".pdf,.zip,.rar,.7z"'),
+    '审核页：成品收 PDF 与压缩包')
 
   for (const f of ['agreed', 'promised', 'signConfirmed']) {
     check(new RegExp(`${f}: mustCheck\\(`).test(L), `请假：${f} 挂了校验`)
@@ -2623,7 +2625,7 @@ console.log('\n▶ 三个办件的顶部说明：办件详情、提交材料、�
       deadline: '7 个工作日（仅供参考）',
       notice: '提交前请先与班委联系',
       submitted: '依据/范本，PDF / 图片 / Word / 压缩包',
-      finished: '班委上传的成品（PDF）'
+      finished: '班委上传的成品（PDF / 压缩包）'
     }
   ]
 
@@ -5228,7 +5230,8 @@ console.log('\n▶ 上传前压缩：证明材料、证件照、签字图与附�
   const student = readFileSync(`${ROOT}/src/views/StudentList.vue`, 'utf8')
   check(/async function uploadPhotoFile[\s\S]{0,300}await compressImage\(/.test(student),
     '学生照片（高考 / 实地 / 证件照）上传前压缩')
-  check(/async function handleSignPicked[\s\S]{0,300}await compressImage\(/.test(student),
+  // 白化也报进度之后，compressImage 离函数头更远了，窗口放到 900
+  check(/async function handleSignPicked[\s\S]{0,900}await compressImage\(/.test(student),
     '签字图上传前压缩')
   const feedback = readFileSync(`${ROOT}/src/views/Feedback.vue`, 'utf8')
   check(/file\.__compressTask[\s\S]{0,200}compressImage\(/.test(feedback), '反馈附件里的图片压缩')
@@ -5241,7 +5244,36 @@ console.log('\n▶ 上传前压缩：证明材料、证件照、签字图与附�
   // 档位：只有行驶证固定保色，请假证明与证明依据走 normal（彩色纸服务端会自动降级）
   check(certificate.includes("enhanceFile(state.origin, 'normal')"), '证明依据用 normal 档位')
   const evpass = readFileSync(`${ROOT}/src/views/EvPass.vue`, 'utf8')
-  check(evpass.includes("acceptLicense(file.raw, 'preserve')"), '只有行驶证保留 preserve 档位')
+  check(/acceptLicense\(file\.raw,\s*'preserve'/.test(evpass), '只有行驶证保留 preserve 档位')
+
+  // 操作列一行里好几个 link 按钮：不套 flex 的话下拉按钮会和普通按钮错开基线
+  check(/class="cert-actions"/.test(certificate)
+    && /\.cert-actions \{[\s\S]{0,120}?align-items: center/.test(certificate),
+  '证明记录的操作列用 flex 对齐按钮')
+  // 依据多个时学生也能整包下载：管理端有的口子，本人也该有
+  check(/downloadAttachmentsZip/.test(certificate)
+    && /attachments\/zip/.test(certificate)
+    && /打包下载/.test(certificate),
+  '学生本人的依据可以打包下载')
+  check(/成品（PDF \/ 压缩包）/.test(certificate),
+    '成品说明里写明也收压缩包')
+
+  const review = readFileSync(`${ROOT}/src/views/Review.vue`, 'utf8')
+  check(/PDF 或压缩包，单个不超过 50MB/.test(review)
+    && !/仅支持 PDF 格式/.test(review)
+    && /将成品拖到此处/.test(review),
+  '成品上传弹窗按实际支持的类型说明，不再只写 PDF')
+  // 成品可以多份：一次多选、最多 5 份、按份删
+  check(/MAX_CERT_RESULTS = 5/.test(review)
+    && /multiple/.test(review)
+    && /removeCertResult/.test(review)
+    && /uploadCertificateResults/.test(review),
+  '管理端成品支持多份（最多 5 份），能逐份删')
+  // 多份时按份下或打包；裸 PDF 由后端盖水印
+  const certificateApi = readFileSync(`${ROOT}src/api/certificate.js`, 'utf8')
+  check(/downloadCertificateResultsZip/.test(review) && /打包下载/.test(review)
+    && /result\/\$\{index\}/.test(certificateApi),
+  '成品多份时可打包下载，单份按序号取')
 }
 
 console.log('\n▶ 账号安全：三块折叠面板之间不再叠分割线')

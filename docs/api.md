@@ -1,6 +1,6 @@
 # API 参考
 
-> 版本 3.3.1，共 349 个接口。
+> 版本 3.3.1，共 350 个接口。
 > 本文由 `scripts/gen_api_docs.py` 从 FastAPI 的 OpenAPI 描述自动生成，接口变动后重新运行该脚本即可。
 
 ## 通用约定
@@ -32,7 +32,7 @@
 - 未读红点（1）
 - 电动车通行证（17）
 - 学生信息导出（8）
-- 证明开具（18）
+- 证明开具（19）
 - 办件空间（3）
 - 站内信（5）
 - 生日关怀（4）
@@ -2833,7 +2833,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 **响应**
 
 - `200` `CertificateRequestResponse` — 成功
-  - 字段：`id`、`student_id`、`student_name`、`student_no`、`title`、`recipient`、`content`、`extra_request`、`attachments`、`status`、`created_at`、`reviewer_name`、`reviewed_at`、`reject_reason`、`correction_reason`、`result_original_name`
+  - 字段：`id`、`student_id`、`student_name`、`student_no`、`title`、`recipient`、`content`、`extra_request`、`attachments`、`status`、`created_at`、`reviewer_name`、`reviewed_at`、`reject_reason`、`correction_reason`、`result_original_name`、`results`
 
 ### 查看我的申请附件
 
@@ -2877,7 +2877,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 **响应**
 
 - `200` `CertificateRequestResponse` — 成功
-  - 字段：`id`、`student_id`、`student_name`、`student_no`、`title`、`recipient`、`content`、`extra_request`、`attachments`、`status`、`created_at`、`reviewer_name`、`reviewed_at`、`reject_reason`、`correction_reason`、`result_original_name`
+  - 字段：`id`、`student_id`、`student_name`、`student_no`、`title`、`recipient`、`content`、`extra_request`、`attachments`、`status`、`created_at`、`reviewer_name`、`reviewed_at`、`reject_reason`、`correction_reason`、`result_original_name`、`results`
 
 ### 撤销证明申请（待受理时）
 
@@ -2895,39 +2895,51 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 - `200` — 成功
 
-### 下载成品证明 PDF（本人）
+### 下载一份成品证明（本人或管理员）
 
-`GET /api/certificates/{req_id}/result`
+`GET /api/certificates/{req_id}/result/{index}`
 
-学生下载自己申请的成品（仅已通过状态） 成品多半是 PDF：下发时盖隐写水印（来源码 crt，file_id 指向 certificate_requests.id）， 令牌记「谁、何时、下载了哪一单」，外流后把文件传回溯源接口就能查出来。 PNG / zip 之类的成品按原字节发。
+单份成品直接下 **裸 PDF 一律盖隐写水印**（来源码 crt，file_id 指向 certificate_requests.id）， 令牌记「谁、何时、下载了哪一单」，外流后把文件传回溯源接口就能查出来。 成品只收 PDF 与压缩包，压缩包按原字节发；包里的 PDF 在打包下载那条路上逐份盖。
 
 **参数**
 
 | 名称 | 位置 | 必填 | 类型 | 说明 |
 | --- | --- | --- | --- | --- |
 | `req_id` | path | 是 | integer |  |
+| `index` | path | 是 | integer |  |
 
 **响应**
 
 - `200` — 成功
 
-### 上传成品证明 PDF（管理员）
+### 删除一份成品证明（管理员）
 
-`POST /api/certificates/{req_id}/result`
+`DELETE /api/certificates/{req_id}/result/{index}`
 
-管理员上传成品证明 PDF。申请须已通过，覆盖已有的成品文件。
+传错了、传重了要能撤掉一份 删完一份不剩的话，申请人那边的按钮会自动退回「成品上传中」。
 
 **参数**
 
 | 名称 | 位置 | 必填 | 类型 | 说明 |
 | --- | --- | --- | --- | --- |
 | `req_id` | path | 是 | integer |  |
+| `index` | path | 是 | integer |  |
 
-**请求体**（`multipart/form-data`，文件上传）
+**响应**
 
-| 字段 | 类型 | 必填 | 说明 |
-| --- | --- | --- | --- |
-| `file` | string | 是 | 成品 PDF |
+- `200` — 成功
+
+### 打包下载成品证明（本人或管理员）
+
+`GET /api/certificates/{req_id}/results/zip`
+
+多份成品打成一个 zip 包里的 PDF **逐份盖水印**（同一个令牌）：不然打个包就把「裸 PDF 必带水印」 这条口径绕过去了。成品本身是压缩包的，原样放进包里，不再套第二层。
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `req_id` | path | 是 | integer |  |
 
 **响应**
 
@@ -2950,11 +2962,11 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 - `200` — 成功
 
-### 打包下载依据/范本（管理员）
+### 打包下载依据/范本（申请人本人或管理员）
 
 `GET /api/certificates/{req_id}/attachments/zip`
 
-把这条申请的依据/范本打成一个 zip 带走 学生一次交五个附件是常事，审核的人一个个点开、再一个个另存太费事； 多附件时前端直接给这个口子。压缩包里保留原始文件名，重名的自动加序号 （同名文件存一起，解压时后一个会把前一个盖掉）。
+把这条申请的依据/范本打成一个 zip 带走 学生一次交五个附件是常事，审核的人一个个点开、再一个个另存太费事； 多附件时前端直接给这个口子。**申请人本人也能打**：交上去的东西自己留个底、 或者转给别人对一下都用得上。班委仍然不行 —— 附件内容对他们一律不可见， 与列表脱敏是同一口径。 压缩包里保留原始文件名，重名的自动加序号（同名文件存一起，解压时后一个 会把前一个盖掉）。
 
 **参数**
 
@@ -2987,7 +2999,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 **响应**
 
 - `200` `CertificateRequestResponse` — 成功
-  - 字段：`id`、`student_id`、`student_name`、`student_no`、`title`、`recipient`、`content`、`extra_request`、`attachments`、`status`、`created_at`、`reviewer_name`、`reviewed_at`、`reject_reason`、`correction_reason`、`result_original_name`
+  - 字段：`id`、`student_id`、`student_name`、`student_no`、`title`、`recipient`、`content`、`extra_request`、`attachments`、`status`、`created_at`、`reviewer_name`、`reviewed_at`、`reject_reason`、`correction_reason`、`result_original_name`、`results`
 
 ### 受理申请（管理员）
 
@@ -3093,17 +3105,23 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 - `200` — 成功
 
-### 下载成品证明 PDF（管理员）
+### 上传成品证明（管理员，最多 5 份）
 
-`GET /api/certificates/{req_id}/result/admin`
+`POST /api/certificates/{req_id}/results`
 
-管理员下载成品 PDF。班委不可下（用 admin_required 锁住）。 是 PDF 就盖隐写水印（来源码 crt，file_id 指向 certificate_requests.id）， 令牌记的是下这份文件的管理员。
+管理员上传成品证明，**追加**到已有的成品里，最多 5 份 一份证明可能是正本 + 副本，也可能是整包扫描件压成一个 zip，所以按列表存。 只有从「一份都没有」变成「有」的时候才通知申请人 —— 一次补传三份不该发三条。
 
 **参数**
 
 | 名称 | 位置 | 必填 | 类型 | 说明 |
 | --- | --- | --- | --- | --- |
 | `req_id` | path | 是 | integer |  |
+
+**请求体**（`multipart/form-data`，文件上传）
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `files` | string[] | 是 | 成品 PDF / 压缩包 |
 
 **响应**
 
