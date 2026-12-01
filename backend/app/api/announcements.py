@@ -122,7 +122,8 @@ def _watermarked_pdf_response(
 ) -> Response:
     """读取原 PDF、打上不可见水印后返回
 
-    水印内容：OA-WM:<file_id>:<user_no>:<timestamp>
+    水印内容：OAWM2.<实例码>.<来源>.<file_id>.<时间戳>.<签名>.<账号>
+    （格式与验签都在 services/pdf_watermark_service）
     """
     with open(file_path, "rb") as f:
         pdf_bytes = f.read()

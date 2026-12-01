@@ -160,7 +160,7 @@ def test_deleting_a_file_that_nobody_ever_opened_is_quiet(b):
 
 def test_expired_logs_are_purged_when_a_new_one_is_written(b):
     """保留期两边各造一条：过期的被清掉，期内的留着，新写的那条也在"""
-    assert FILE_ACCESS_KEEP_DAYS == 30, "用户口径是「记录保留一个月」"
+    assert FILE_ACCESS_KEEP_DAYS == 180, "用户口径是一个学期（材料类靠它验真）"
 
     row = upload(b, "甲文件")
     _insert_log(b, row["id"], days_ago=FILE_ACCESS_KEEP_DAYS + 1, title="过了保留期")
@@ -226,18 +226,18 @@ def test_the_extract_says_the_file_was_deleted(b):
     assert "删除" in gone["message"]
 
 
-def test_a_token_without_a_source_is_not_reported_as_deleted(b):
-    """老令牌没写来源段：公告和导出都查不到，分不清是哪一个，只能说「动作未知」
+def test_a_legacy_token_is_no_longer_accepted(b):
+    """旧令牌（OA-WM:…）没有实例码和签名，分不清真假，一律不认
 
-    分不清就报「已删除」是没依据的猜想（导出文件同样可能查不到）。
+    水印是事后追责用的：认不出顶多说「查不到」，认错了就是冤枉人 ——
+    所以宁可全部不认，也不做「没有签名也当真的」兼容。
     """
     token = f"OA-WM:{999}:{ADMIN}:{int(time.time())}"
     data = extract(b, add_invisible_watermark(_pdf(), token))
 
-    assert data["found"] is True
-    assert data["source_type"] is None
-    assert data["file_deleted"] is False
-    assert data["log_matched"] is False
+    # 新格式的前缀是 OAWM2，旧串连提取这一步都过不了
+    assert data["found"] is False
+    assert "未检测到水印" in data["message"]
 
 
 def test_a_living_file_still_wins_over_the_deleted_branch(b):

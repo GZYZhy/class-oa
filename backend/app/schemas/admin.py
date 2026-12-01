@@ -159,6 +159,10 @@ class WatermarkExtractResponse(BaseModel):
     # file_title 也是空的 —— 前端据此换个说法，别让管理员对着一份查无此物、
     # 只写着「文件#5」的结果发懵
     file_deleted: bool = False
+    # 签名验真的结论：空串 = 通过（确实是本实例签发、内容没被改过）；
+    # 非空就是原因（「不是本实例签发的」/「签名校验失败」），此时下面那些字段
+    # 一律不可信，前端要按「不能拿来溯源」显示
+    verify_error: str = ""
     message: Optional[str] = None
 
 

@@ -2797,9 +2797,13 @@ console.log('\n▶ 系统管理：材料类也写下发记录，核不上时措�
 {
   const src = readFileSync(`${ROOT}/src/views/Admin.vue`, 'utf8')
   check(src.includes('const MATERIAL_LOG_SOURCES = ['), '有一份「会写下发记录」的材料清单')
-  for (const code of ['certificate', 'leave_proof', 'evpass_license', 'collection', 'student_remark']) {
+  for (const code of ['certificate', 'leave_proof', 'evpass_license', 'student_remark']) {
     check(src.includes(`'${code}'`), `清单里有 ${code}`)
   }
+  // 收集答卷附件一批几十份，明确不记；核不上时同样用后端说明，不能说成「日志丢了」
+  check(/const NO_LOG_SOURCES = \['collection'\]/.test(src)
+    && /NO_LOG_SOURCES\.includes\(watermarkResult\.source_type\)/.test(src),
+  '收集答卷附件不记下发日志，核不上时说「按设计不记」')
   // 材料类核不上时显示后端的解释（过保 / 不是本实例签发），不套用「日志丢了」
   check(/MATERIAL_LOG_SOURCES\.includes\(watermarkResult\.source_type\)/.test(src) &&
     src.includes('{{ watermarkResult.message }}') &&

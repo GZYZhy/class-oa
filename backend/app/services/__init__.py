@@ -112,6 +112,7 @@ from .pdf_watermark_service import (
     extract_watermark,
     make_watermark_token,
     parse_watermark_token,
+    verify_watermark_token,
 )
 from .signer_service import copy_signature, signer_candidates, signer_options, signer_photo
 
@@ -218,6 +219,7 @@ __all__ = [
     "extract_watermark",
     "make_watermark_token",
     "parse_watermark_token",
+    "verify_watermark_token",
     "signer_photo",
     "signer_candidates",
     "signer_options",
