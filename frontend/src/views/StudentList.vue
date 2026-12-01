@@ -846,8 +846,9 @@
                           :loading="signEdit.uploading"
                           @click="pickSignImage"
                         >
-                          {{ signEdit.uploading && photoUploadProgress
-                            ? `上传中 ${photoUploadProgress}%` : '选择图片' }}
+                          {{ signEdit.uploading
+                            ? (photoUploadProgress ? `上传中 ${photoUploadProgress}%` : '处理中…')
+                            : '选择图片' }}
                         </el-button>
                         <el-button
                           v-if="signEdit.has"
@@ -2418,17 +2419,22 @@ async function handleSignPicked(e) {
   // 一定要清空：不清的话连着选同一个文件不会再触发 change
   e.target.value = ''
   if (!raw) return
-  // 先提亮（PNG/WebP 跳过，透明底转 JPEG 会变黑），再压缩：顺序反了细节就糊了
-  const source = shouldWhitenPhoto(raw) ? await whitenOrOriginal(raw) : raw
-  const file = await compressImage(source)
-  if (file.size > 10 * 1024 * 1024) {
-    ElMessage.warning('签字图片不能超过 10MB')
-    return
-  }
-
+  // 白化也要占着按钮的 loading：不然处理那几秒按钮还写着「选择图片」，
+  // 看着像没点着。photoUploadProgress 这一段报的是「送图上去」的进度
   signEdit.value = { ...signEdit.value, uploading: true }
   photoUploadProgress.value = 0
   try {
+    // 先提亮（PNG/WebP 跳过，透明底转 JPEG 会变黑），再压缩：顺序反了细节就糊了
+    const source = shouldWhitenPhoto(raw)
+      ? await whitenOrOriginal(raw, 'normal', (loaded, total) => {
+          photoUploadProgress.value = total ? Math.round((loaded / total) * 100) : 0
+        })
+      : raw
+    const file = await compressImage(source)
+    if (file.size > 10 * 1024 * 1024) {
+      ElMessage.warning('签字图片不能超过 10MB')
+      return
+    }
     await uploadSignImage(editForm.id, file, (loaded, total) => {
       photoUploadProgress.value = total ? Math.round((loaded / total) * 100) : 0
     })

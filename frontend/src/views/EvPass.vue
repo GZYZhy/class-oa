@@ -49,7 +49,9 @@
                   <div v-else class="el-upload__tip">
                     只支持图片或 PDF，大小不超过 50MB，必填；超过 1MB 的图片会自动压缩
                   </div>
-                  <div v-if="licenseWhitening" class="el-upload__tip">正在处理证件照片…</div>
+                  <div v-if="licenseWhitening" class="el-upload__tip">
+                    正在处理证件照片{{ licensePercent != null ? ` ${licensePercent}%` : '' }}…
+                  </div>
                   <div
                     v-else-if="licenseWhitened"
                     class="el-upload__tip"
@@ -294,13 +296,24 @@ const {
   reset: resetLicenseWhiten
 } = useWhitenFile()
 const licensePreviewVisible = ref(false)
+/** 送图去处理的上传进度；服务端算的时候没有进度，那时显示「正在处理…」 */
+const licensePercent = ref(null)
 
 // 选择文件
 async function handleFileChange(file) {
   if (!file.raw) return
   // 行驶证是彩色证件，必须用 preserve：normal 会把蓝色/绿色底纹当阴影压白，
-  // 证件识别就废了。提亮放在压缩之前，压完再提就只剩糊掉的细节
-  const source = await acceptLicense(file.raw, 'preserve')
+  // 证件识别就废了。enhanceFile 内部会先把图压到长边 2000 再送出去（原图整张
+  // 往返太慢），处理完的结果再由这里压一遍兜底
+  licensePercent.value = null
+  let source
+  try {
+    source = await acceptLicense(file.raw, 'preserve', (loaded, total) => {
+      licensePercent.value = total ? Math.min(100, Math.round((loaded / total) * 100)) : null
+    })
+  } finally {
+    licensePercent.value = null
+  }
   file.raw = await compressImage(source)
   // 再校验一遍大小和类型（和请假证明一致）
   const raw = file.raw

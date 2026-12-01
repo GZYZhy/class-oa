@@ -102,7 +102,9 @@
                     支持 PDF / 图片，最大 50MB。建议上传；暂时没有可以先提交，之后可由管理员补录。
                     超过 1MB 的图片会自动压缩
                   </div>
-                  <div v-if="proofWhitening" class="el-upload__tip">正在处理照片…</div>
+                  <div v-if="proofWhitening" class="el-upload__tip">
+                    正在处理照片{{ proofPercent != null ? ` ${proofPercent}%` : '' }}…
+                  </div>
                   <div
                     v-else-if="proofWhitened"
                     class="el-upload__tip"
@@ -388,12 +390,22 @@ const {
   reset: resetProofWhiten
 } = useWhitenFile()
 const proofPreviewVisible = ref(false)
+/** 送图去处理的上传进度；服务端算的时候没有进度，那时显示「正在处理…」 */
+const proofPercent = ref(null)
 
 async function handleFileChange(file) {
   if (!file.raw) return
-  // 先提亮再压缩。反过来的话，压完再提亮是在糊掉的图上做增强，纸上那点细节
-  // 已经没了。compressImage 对 PDF 原样放行（规则见 utils/imageCompress.js）
-  const source = await acceptProof(file.raw)
+  // enhanceFile 内部会先把图压到长边 2000 再送去处理：原图整张往返太慢，而最终
+  // 存下来的也是这个尺寸。compressImage 对 PDF 原样放行（见 utils/imageCompress.js）
+  proofPercent.value = null
+  let source
+  try {
+    source = await acceptProof(file.raw, 'normal', (loaded, total) => {
+      proofPercent.value = total ? Math.min(100, Math.round((loaded / total) * 100)) : null
+    })
+  } finally {
+    proofPercent.value = null
+  }
   file.raw = await compressImage(source)
   fileList.value = [file]
   if (proofWhitened.value) ElMessage.info('照片已按扫描件处理，不合适可切回原图')

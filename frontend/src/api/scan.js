@@ -1,4 +1,4 @@
-import request from '@/utils/request'
+import request, { progressHandler } from '@/utils/request'
 
 /**
  * 扫描件处理接口（后端 api/scan.py）
@@ -13,9 +13,11 @@ import request from '@/utils/request'
  *
  * @param {File|Blob} file 原始照片
  * @param {string} strength light / normal / strong / preserve
+ * @param {Function} [onProgress] 送图进度 (loaded, total)——服务端算的时候没有进度，
+ *   这一段只反映「这张图传上去没有」，但足够让用户知道没卡死
  * @returns {Promise<Blob>} JPEG
  */
-export function whitenImage(file, strength = 'normal') {
+export function whitenImage(file, strength = 'normal', onProgress) {
   const form = new FormData()
   form.append('file', file)
   return request({
@@ -24,7 +26,8 @@ export function whitenImage(file, strength = 'normal') {
     params: { strength },
     data: form,
     headers: { 'Content-Type': 'multipart/form-data' },
-    responseType: 'blob'
+    responseType: 'blob',
+    onUploadProgress: progressHandler(onProgress)
   })
 }
 
@@ -39,7 +42,7 @@ export function whitenImage(file, strength = 'normal') {
  * @param {boolean} crop 传 false 就和 whitenImage 一样只提亮
  * @returns {Promise<Blob>} JPEG
  */
-export function enhanceImage(file, strength = 'normal', crop = true) {
+export function enhanceImage(file, strength = 'normal', crop = true, onProgress) {
   const form = new FormData()
   form.append('file', file)
   return request({
@@ -48,7 +51,8 @@ export function enhanceImage(file, strength = 'normal', crop = true) {
     params: { strength, crop },
     data: form,
     headers: { 'Content-Type': 'multipart/form-data' },
-    responseType: 'blob'
+    responseType: 'blob',
+    onUploadProgress: progressHandler(onProgress)
   })
 }
 
