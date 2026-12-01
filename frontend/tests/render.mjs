@@ -2805,6 +2805,10 @@ console.log('\n▶ 系统管理：材料类也写下发记录，核不上时措�
     && /NO_LOG_SOURCES\.includes\(watermarkResult\.source_type\)/.test(src),
   '收集答卷附件不记下发日志，核不上时说「按设计不记」')
   // 材料类核不上时显示后端的解释（过保 / 不是本实例签发），不套用「日志丢了」
+  // 签名不过就不能往下报「谁于何时下载」—— 那可能是在冤枉人，单独一支先说不可信
+  check(/watermarkResult\.verify_error/.test(src)
+    && src.indexOf('watermarkResult.verify_error') < src.indexOf("source_type === 'export'"),
+  '签名不过时单独一支说「水印不可信」，排在所有来源分支之前')
   check(/MATERIAL_LOG_SOURCES\.includes\(watermarkResult\.source_type\)/.test(src) &&
     src.includes('{{ watermarkResult.message }}') &&
     src.includes('180 天保留期'),
