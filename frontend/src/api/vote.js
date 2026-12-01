@@ -193,6 +193,16 @@ export function getBallotReportSigners(id) {
   return request({ url: `/polls/${id}/ballot-report/signers`, method: 'get' })
 }
 
+/**
+ * 选举模式：计票报告能关联的签到 / 点名场次
+ *
+ * 只给已结算的（签到结算后才有考勤明细），并且带上「到」的人数，前端据此把
+ * 实到少于已收回选票的场次置灰。返回 { total_submissions, items }。
+ */
+export function getTallyAttendances(id) {
+  return request({ url: `/polls/${id}/tally-attendances`, method: 'get' })
+}
+
 /** 选举模式：下载已生成的计票报告（生成过才有） */
 export function downloadBallotReport(id) {
   return request({

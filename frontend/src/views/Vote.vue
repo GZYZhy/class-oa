@@ -460,15 +460,48 @@
         <el-form-item label="报告标题">
           <el-input v-model="reportDialog.title" maxlength="60" show-word-limit />
         </el-form-item>
+        <!-- 两个填充快捷按钮：只往下面的输入框里填数，填完照样能改 -->
+        <el-form-item label="快捷填写">
+          <div class="vt-quick">
+            <el-button size="small" @click="fillAllPresent">全员到会</el-button>
+            <el-button size="small" @click="toggleCheckinPicker">关联签到</el-button>
+          </div>
+        </el-form-item>
+        <el-form-item v-if="reportCheckinOpen" label="这场签到">
+          <el-select
+            v-model="reportDialog.checkinId"
+            :loading="reportCheckinLoading"
+            :no-data-text="'前后 3 天内没有已结算的签到或点名'"
+            filterable
+            placeholder="选一场已结算的签到或点名"
+            style="width: 100%"
+            @change="applyReportCheckin"
+          >
+            <el-option
+              v-for="row in reportCheckins"
+              :key="row.record_id"
+              :label="row.label"
+              :value="row.record_id"
+              :disabled="!row.usable"
+            />
+          </el-select>
+        </el-form-item>
         <el-form-item label="应到会人数">
           <el-input-number v-model="reportDialog.expected" :min="0" :max="9999" />
         </el-form-item>
         <el-form-item label="实到会人数">
-          <el-input-number v-model="reportDialog.present" :min="0" :max="9999" />
+          <el-input-number
+            v-model="reportDialog.present"
+            :min="0"
+            :max="reportDialog.expected"
+          />
           <span class="vt-sub">
             每人一张，所以也是「发出选票」数；不能少于已收回的
             {{ ballotResult?.total_submissions ?? 0 }} 张
           </span>
+        </el-form-item>
+        <el-form-item label="到会率">
+          <span class="vt-rate">{{ reportRate }}</span>
         </el-form-item>
         <el-form-item label="监票人">
           <el-select
@@ -570,6 +603,7 @@ import {
   getBallotReportSigners,
   getBallots,
   getPoll,
+  getTallyAttendances,
   getPolls,
   lockPoll,
   publishPollResults,
@@ -646,11 +680,23 @@ const reportDialog = ref({
   title: '计票报告',
   expected: 0,
   present: 0,
+  checkinId: '',
   supervisor: '',
   counter: ''
 })
 /** 能当监票人/计票人的域外账号（本场表决人从投票名单里取，这里只补域外那一半） */
 const reportSigners = ref([])
+/** 投票前后 3 天内已结算的签到/点名（后端按窗口过滤），label 是下拉里显示的那一行 */
+const reportCheckins = ref([])
+const reportCheckinLoading = ref(false)
+/** 「关联签到」按钮按下后展开下拉；选完一个就收起，弹窗保持干净 */
+const reportCheckinOpen = ref(false)
+/** 到会率：应到为 0 时算不出来，显示破折号，不显示 0% 那种会被误读的数字 */
+const reportRate = computed(() => {
+  const { expected, present } = reportDialog.value
+  if (!expected) return '—'
+  return `${((present / expected) * 100).toFixed(1)}%`
+})
 const ballotViewer = ref({ visible: false, row: null })
 const publishing = ref(false)
 const managerDialog = ref({ open: false, row: null })
@@ -1146,11 +1192,13 @@ async function handleDownloadBlankBallot() {
 async function openReportDialog() {
   // 应到/实到先按名单人数填上（最常见的是一人不少），实际人数由现场改
   const total = ballotResult.value?.target_count ?? 0
+  reportCheckinOpen.value = false
   reportDialog.value = {
     open: true,
     title: '计票报告',
     expected: total,
     present: total,
+    checkinId: '',
     supervisor: '',
     counter: ''
   }
@@ -1161,7 +1209,84 @@ async function openReportDialog() {
   } catch {
     reportSigners.value = []
   }
+  loadReportAttendances()
 }
+
+/**
+ * 拉投票前后 3 天内的签到 / 点名场次
+ *
+ * 后端只回已结算的：签到没结算就没有考勤明细，说不出实到人数。实到少于已收回
+ * 选票的场次也会回来，但带 usable=false，下拉里置灰 —— 报告上「实到会」同时
+ * 就是「发出选票」，收回的票比到的人多，纸面立刻自相矛盾。
+ */
+async function loadReportAttendances() {
+  reportCheckinLoading.value = true
+  try {
+    const data = await getTallyAttendances(resultPoll.value.id)
+    reportCheckins.value = (data?.items || []).map((row) => ({
+      ...row,
+      label: `${row.title}（${row.at}，到 ${row.present} / 应到 ${row.expected}）${row.usable ? '' : '· 不可选'}`
+    }))
+  } catch {
+    reportCheckins.value = []
+  } finally {
+    reportCheckinLoading.value = false
+  }
+}
+
+/** 全员到会：应到、实到都按有表决权的人数填上 */
+function fillAllPresent() {
+  const total = ballotResult.value?.target_count ?? 0
+  applyReportNumbers(total, total)
+}
+
+/** 关联签到：展开下拉，选一场已结算的签到/点名，把人数填进输入框 */
+function toggleCheckinPicker() {
+  reportCheckinOpen.value = !reportCheckinOpen.value
+  if (reportCheckinOpen.value) loadReportAttendances()
+}
+
+/** 选中一场签到/点名：应到取该场应签到人数，实到取其中「到」的人数 */
+function applyReportCheckin(recordId) {
+  const row = reportCheckins.value.find((item) => item.record_id === recordId)
+  if (!row) return
+  if (!row.usable) {
+    // 理论上选不到（下拉已置灰），挡住手改数据/接口放水的情况
+    ElMessage.warning(row.reason || '这场签到的到会人数少于已收回的选票')
+    return
+  }
+  applyReportNumbers(row.expected, row.present)
+  reportCheckinOpen.value = false
+}
+
+/**
+ * 落数并守住两条硬规则
+ *
+ * 1. 实到 ≤ 应到（到会率不可能超过 100%）
+ * 2. 实到 ≥ 已收回选票（一人一票，收回的票不可能比到场的人多）
+ *
+ * 应到本身比收回票还小时，跟着抬到收回票数 —— 否则两条规则没法同时成立。
+ */
+function applyReportNumbers(expected, present) {
+  const d = reportDialog.value
+  const received = ballotResult.value?.total_submissions ?? 0
+  const exp = Math.max(Number(expected) || 0, received)
+  const pre = Math.min(Math.max(Number(present) || 0, received), exp)
+  d.expected = exp
+  d.present = pre
+  if (pre > (Number(present) || 0)) {
+    ElMessage.warning(`这场「到」${present} 人，少于已收回的 ${received} 张选票，实到按 ${pre} 人计`)
+  }
+}
+
+// 应到被改小时实到跟着收：到会率封顶 100%
+watch(
+  () => reportDialog.value.expected,
+  (expected) => {
+    const d = reportDialog.value
+    if (d.present > expected) d.present = expected
+  }
+)
 
 /** 计票报告的文件名：首次生成和后续下载必须用同一套
  *
@@ -1404,6 +1529,18 @@ watch(
   font-size: 12px;
   color: var(--el-text-color-secondary);
   line-height: 1.6;
+}
+
+/* 到会率：和输入框同一行，跟着数字变 */
+.vt-rate {
+  font-variant-numeric: tabular-nums;
+  color: var(--el-text-color-regular);
+}
+
+/* 两个填充按钮挨着放，别各占一行 */
+.vt-quick {
+  display: flex;
+  gap: 8px;
 }
 
 .vt-warn {

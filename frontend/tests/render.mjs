@@ -3591,6 +3591,18 @@ console.log('\n▶ 投票能暂停：暂停不是结束')
     && /export function getBallotReportSigners[\s\S]{0,120}?\/ballot-report\/signers/.test(voteApi),
   '域外签字人名单走单独接口，不和投票名单混在一起')
 
+  // 计票报告的两个填充按钮：只往输入框填数，不落库、不锁定
+  check(/全员到会/.test(voteSrc) && /关联签到/.test(voteSrc)
+    && /function fillAllPresent\(\)[\s\S]{0,200}?target_count/.test(voteSrc),
+  '计票报告提供「全员到会 / 关联签到」两个填充按钮')
+  check(/getTallyAttendances/.test(voteSrc)
+    && /export function getTallyAttendances[\s\S]{0,160}?\/tally-attendances/.test(voteApi),
+  '关联签到的人数走 tally-attendances 接口，前端不算')
+  // 「到」的人少于已收回选票的场次置灰；实到输入框的上限跟着应到走
+  check(/:disabled="!row\.usable"/.test(voteSrc)
+    && /v-model="reportDialog\.present"[\s\S]{0,120}?:max="reportDialog\.expected"/.test(voteSrc),
+  '不可用的签到场次置灰，实到最后被应到封顶')
+
   check(/export function lockPoll[\s\S]{0,200}?\/lock`[\s\S]{0,60}?method: 'post'/.test(voteApi)
     && /export function unlockPoll[\s\S]{0,200}?\/unlock`[\s\S]{0,60}?method: 'post'/.test(voteApi),
     'lockPoll / unlockPoll 都是 POST')

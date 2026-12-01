@@ -1168,3 +1168,54 @@ def test_ballot_pdf_six_per_row_and_breaks_pages(b):
                 assert "续表" in lines, f"第{i + 1}页页眉没标续表"
             else:
                 assert "续表" not in lines, f"第{i + 1}页不该有续表"
+
+
+def test_tally_report_attendance_options(b):
+    """关联签到：只列已结算的考勤，且「到」的人少于已收回选票的场次不给选"""
+    poll = _create(b)
+    candidates = {c["name"]: c["id"] for c in poll["ballot"]["candidates"]}
+    voter = _client(b, PEOPLE[0][0])
+    assert _submit(voter, poll["id"], [
+        {"candidate_id": candidates["候选人甲"], "mark": "agree"},
+        {"candidate_id": candidates["候选人乙"], "mark": "agree"},
+        {"candidate_id": candidates["候选人丙"], "mark": "disagree"},
+    ]).status_code == 200
+    voter.close()
+    assert b.client.post(f"/api/polls/{poll['id']}/close").status_code == 200
+
+    other = PEOPLE[1][0]
+
+    def roll_call(remark, present_no):
+        rows = [
+            {"student_no": no, "name": name, "status": "present" if no in present_no else "absent"}
+            for no, name in ((ADMIN, "管理员"), (other, "乙"))
+        ]
+        r = b.client.post("/api/attendance", json={
+            "scope": "全班", "remark": remark, "records": rows,
+        })
+        assert r.status_code < 300, r.text
+        return r.json()["id"]
+
+    # 收回 1 张票：到 2 人的那场可选，一个都没到的不能选
+    good = roll_call("支部大会点名", [ADMIN, other])
+    bad = roll_call("全员未到", [])
+
+    r = b.client.get(f"/api/polls/{poll['id']}/tally-attendances")
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data["total_submissions"] == 1
+    rows = {row["record_id"]: row for row in data["items"]}
+
+    assert rows[good]["usable"] is True
+    assert (rows[good]["expected"], rows[good]["present"]) == (2, 2)
+    assert rows[good]["title"] == "支部大会点名"
+    assert rows[good]["kind"] == "rollcall"
+
+    assert rows[bad]["usable"] is False
+    assert rows[bad]["present"] == 0
+    assert "少于已收回的 1 张选票" in rows[bad]["reason"]
+
+    # 对这场投票没有管理权的人读不到候选场次（越权一律 404）
+    outsider = _client(b, other)
+    assert outsider.get(f"/api/polls/{poll['id']}/tally-attendances").status_code == 404
+    outsider.close()
