@@ -45,6 +45,7 @@ from ..services import (
     update_student,
     delete_student,
     log_operation,
+    log_user_file_access,
     make_watermark_token,
 )
 from ..services.student_service import SENSITIVE_SORT_FIELDS
@@ -681,6 +682,7 @@ def download_remark_attachment(
     index: int,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    ip: str = Depends(get_client_ip),
 ):
     """按学生 id 和附件下标下载备注附件
 
@@ -708,6 +710,11 @@ def download_remark_attachment(
     display_name = item.get("name", safe_name)
     # 备注附件里可能有 PDF（证明材料复印件之类），出系统时一律留痕：
     # 令牌记「谁取走的」，file_id 挂在学生身上（来源码 sra）
+    log_user_file_access(
+        db, user, source="student_remark", file_id=student.id,
+        file_title=f"{student.name}的备注附件：{display_name}", ip=ip,
+    )
+    db.commit()
     return watermarked_download_response(
         file_path,
         media_type=guess_media_type(display_name, safe_name),

@@ -1272,6 +1272,34 @@ def list_file_access_logs(
     return {"total": total, "items": items}
 
 
+def _match_file_access_log(db: Session, parsed: dict, log_source: str):
+    """拿令牌去文件访问日志里核对，返回 (action, ip, matched)
+
+    这是材料类水印的**验真**环节：水印是页面里的一行文本，谁都能照抄一份；
+    日志是服务端写的，抄不了。核不上就说明「这份水印没有对应的下发记录」，
+    可能是伪造的，也可能是别的实例签发的。
+
+    窗口 ±5 秒：水印和日志在同一个请求里生成，差得极小；再放宽会把同一个人
+    一分钟内下的另一份串进来（同一份材料连看两次是常事）。
+    """
+    accessed_at = datetime.fromtimestamp(parsed["timestamp"])
+    row = (
+        db.query(FileAccessLog)
+        .filter(
+            FileAccessLog.user_no == parsed["user_no"],
+            FileAccessLog.source == log_source,
+            FileAccessLog.file_id == parsed["file_id"],
+            FileAccessLog.created_at >= accessed_at - timedelta(seconds=5),
+            FileAccessLog.created_at <= accessed_at + timedelta(seconds=5),
+        )
+        .order_by(FileAccessLog.id.desc())
+        .first()
+    )
+    if not row:
+        return None, None, False
+    return row.action, row.ip, True
+
+
 @router.post(
     "/file-access-logs/extract",
     response_model=WatermarkExtractResponse,
@@ -1462,9 +1490,11 @@ async def extract_watermark_from_pdf(
         export_scope = None
         export_status = None
         export_reviewer = None
-        action = None
-        ip = None
-        log_matched = False
+        # 审批表（lea）由系统生成、不进文件访问日志；证明材料（lep）现在进，
+        # 核得上就说明这份 PDF 确实是本实例下发的那一份
+        action, ip, log_matched = (None, None, False)
+        if leave_is_proof:
+            action, ip, log_matched = _match_file_access_log(db, parsed, source_type)
 
     elif ev_pass_row:
         # 电动车那三份（申请表 / 承诺书 / 行驶证）同样不进文件访问日志，凭水印即可
@@ -1489,9 +1519,10 @@ async def extract_watermark_from_pdf(
         export_scope = None
         export_status = None
         export_reviewer = None
-        action = None
-        ip = None
-        log_matched = False
+        # 申请表/承诺书由系统生成、不进日志；行驶证（学生传的）进，可以核
+        action, ip, log_matched = (None, None, False)
+        if ev_is_license:
+            action, ip, log_matched = _match_file_access_log(db, parsed, source_type)
 
     elif cert_row:
         # 证明这条申请下有两类 PDF：管理员上传的成品、学生传的依据/范本，
@@ -1503,9 +1534,7 @@ async def extract_watermark_from_pdf(
         export_scope = None
         export_status = None
         export_reviewer = None
-        action = None
-        ip = None
-        log_matched = False
+        action, ip, log_matched = _match_file_access_log(db, parsed, source_type)
 
     elif collection_row:
         # 答卷附件：file_id 指向收集本身而不是某一份答卷 —— 匿名口径下也不该
@@ -1516,9 +1545,7 @@ async def extract_watermark_from_pdf(
         export_scope = None
         export_status = None
         export_reviewer = None
-        action = None
-        ip = None
-        log_matched = False
+        action, ip, log_matched = _match_file_access_log(db, parsed, source_type)
 
     elif remark_student:
         # 学生备注里的附件：file_id 是 students.id，能说清「谁的备注附件」
@@ -1528,9 +1555,7 @@ async def extract_watermark_from_pdf(
         export_scope = None
         export_status = None
         export_reviewer = None
-        action = None
-        ip = None
-        log_matched = False
+        action, ip, log_matched = _match_file_access_log(db, parsed, source_type)
 
     elif poll_row:
         # 选票和计票报告的 file_id 都是 polls.id，只能靠来源段分辨 ——
@@ -1583,19 +1608,24 @@ async def extract_watermark_from_pdf(
     # 是哪一种，那种情形不算「已删除」，照旧报「动作未知」
     file_deleted = file_row is None and source_code == TOKEN_SOURCE_ANNOUNCEMENT
 
-    # 「没写访问日志」是**按设计**来的，不是「日志丢了」，这行字就是给管理员看的说明
-    if source_type == "leave":
+    # 材料的日志核对结果要分两种情况说清楚：
+    # 核上了 = 这份水印确实是本实例下发的（日志是服务端写的，伪造不出来）；
+    # 核不上有两种可能 —— 过了 180 天保留期，或者根本不是本实例签发的（伪造）。
+    # 系统生成的表（审批表 / 申请表 / 承诺书）仍然按设计不写日志，照旧要说明白，
+    # 否则管理员会以为「核不到=有问题」。
+    MATERIAL_LOG_SOURCES = {
+        "certificate", "leave_proof", "evpass_license", "collection", "student_remark",
+    }
+    if source_type in MATERIAL_LOG_SOURCES:
+        message = (
+            "已核对到这次下发记录，动作与 IP 与系统一致"
+            if log_matched
+            else "没找到对应的下发记录：可能已过 180 天保留期，也可能不是本实例签发的文件"
+        )
+    elif source_type == "leave":
         message = "请假审批表按设计不写访问日志，凭水印即可确定下载人"
-    elif source_type == "leave_proof":
-        message = "请假证明材料按设计不写访问日志，凭水印即可确定下载人"
     elif source_type == "evpass":
         message = "电动车两份表按设计不写访问日志，凭水印即可确定下载人"
-    elif source_type == "evpass_license":
-        message = "行驶证按设计不写访问日志，凭水印即可确定下载人"
-    elif source_type in ("certificate", "collection"):
-        message = "这份材料按设计不写访问日志，凭水印即可确定下载人"
-    elif source_type == "student_remark":
-        message = "备注附件按设计不写访问日志，凭水印即可确定下载人"
     elif source_type in ("poll", "poll_tally"):
         what = "计票报告" if source_type == "poll_tally" else "选票"
         message = (

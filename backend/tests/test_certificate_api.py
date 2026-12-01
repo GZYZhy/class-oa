@@ -401,6 +401,51 @@ def test_a_second_result_is_appended_not_replaced(cp):
     assert (cp.result_dir / first).exists(), "追加不该删掉前一份"
 
 
+def test_downloading_a_result_leaves_a_trace_the_watermark_can_be_checked_against(cp):
+    """下载成品要留一条下发记录 —— 水印上的「谁、何时」靠它验真
+
+    水印是 PDF 里的一行文本，谁都能照抄；日志是服务端写的。核得上才说明这份水印
+    确实是本实例签发的那一份（伪造的、或者别实例出的，核不上）。
+    """
+    from app.services import extract_watermark, make_watermark_token, parse_watermark_token
+    from app.utils.pdf_download import watermark_pdf_bytes
+
+    rid = submit(cp)
+    approve(cp, rid)
+    assert upload_result(cp, rid, name="成品证明.pdf", data=PDF_REAL).status_code == 200
+
+    r = cp.applicant.get(f"/api/certificates/{rid}/result/0")
+    assert r.status_code == 200, r.text
+    rows = cp.b.rows(
+        "SELECT user_no, source, file_id FROM file_access_logs WHERE source = 'certificate' AND file_id = ?",
+        rid,
+    )
+    assert rows and rows[-1][0] == APPLICANT, rows
+
+    # 拿下载到的这一份去溯源：日志核得上，动作是下载
+    traced = cp.b.client.post(
+        "/api/admin/file-access-logs/extract",
+        files={"file": ("成品证明.pdf", r.content, "application/pdf")},
+    )
+    assert traced.status_code == 200, traced.text
+    data = traced.json()
+    assert data["log_matched"] is True, data
+    assert data["source_type"] == "certificate"
+    assert data["action"] == "download"
+
+    # 把水印抄到「没下载过这份」的人名下：核不上，界面据此提示可能不是本系统签发
+    fake = make_watermark_token(rid, CLASSMATE, source="crt")
+    forged = watermark_pdf_bytes(PDF_REAL, fake)
+    assert parse_watermark_token(extract_watermark(forged) or "")["user_no"] == CLASSMATE
+    traced_fake = cp.b.client.post(
+        "/api/admin/file-access-logs/extract",
+        files={"file": ("伪造.pdf", forged, "application/pdf")},
+    )
+    assert traced_fake.status_code == 200, traced_fake.text
+    assert traced_fake.json()["log_matched"] is False
+    assert "没找到对应的下发记录" in traced_fake.json()["message"]
+
+
 def test_results_can_be_multiple_and_zip_keeps_watermarks(cp):
     """成品可以多份；打包下载时包里的 PDF 逐份盖水印，不能靠打包绕过去"""
     from app.services import extract_watermark, parse_watermark_token

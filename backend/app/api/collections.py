@@ -78,6 +78,7 @@ from ..services import (
     TOKEN_SOURCE_COLLECTION,
     account_name,
     log_operation,
+    log_user_file_access,
     make_watermark_token,
     notify,
     recipients,
@@ -1317,6 +1318,7 @@ def get_response_file(
     index: int,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    ip: str = Depends(get_client_ip),
 ):
     """发起人/管理员可看；答题人也能看**自己**答卷里的图片（回显用）
 
@@ -1356,6 +1358,12 @@ def get_response_file(
                 raise HTTPException(status_code=404, detail="图片不存在")
             # 答卷里的附件可能是 PDF，一样要能溯源：是 PDF 就盖水印，
             # 图片照旧原样给（见 utils/pdf_download）
+            log_user_file_access(
+                db, user, source="collection", file_id=collection.id,
+                file_title=f"{collection.title or '收集'}的答卷附件：{meta.get('original') or meta['name']}",
+                action="view", ip=ip,
+            )
+            db.commit()
             return watermarked_download_response(
                 path,
                 media_type=guess_media_type(meta.get("original"), meta["name"]),

@@ -315,15 +315,15 @@
                 <template v-else>
                   「{{ watermarkResult.file_title || '文件#' + watermarkResult.file_id }}」
                   <span v-if="watermarkResult.ip" class="extract-ip">IP {{ watermarkResult.ip }}</span>
-                  <!-- 核不到就直说核不到，别让人以为是「查无此人」。
-                       但证明/请假证明/行驶证/收集附件/备注附件这几类按设计就不写日志，
-                       那句「记录只保留最近一个月」用在这里是误导 —— 直接说按设计不写 -->
+                  <!-- 核不到就直说核不到，别让人以为是「查无此人」。材料类现在也写
+                       下发记录了：核上了说明这份水印确是本实例签发；核不上要么过了
+                       180 天保留期，要么根本不是本系统出的（伪造 / 别的实例） -->
                   <div v-if="!watermarkResult.log_matched" class="extract-hint">
-                    <template v-if="NO_LOG_SOURCES.includes(watermarkResult.source_type)">
+                    <template v-if="MATERIAL_LOG_SOURCES.includes(watermarkResult.source_type)">
                       {{ watermarkResult.message }}
                     </template>
                     <template v-else>
-                      日志查找失败，可能已被清理
+                      日志查找失败，可能已过 180 天保留期
                     </template>
                   </div>
                 </template>
@@ -2043,9 +2043,9 @@ const fileAccessPageSize = ref(50)
 const fileAccessFilter = reactive({ user: '', file: '', action: '' })
 // 水印提取结果
 const watermarkResult = ref(null)
-// 这几类材料按设计就不写文件访问日志（令牌是下载那一刻现打的，时间是准的），
-// 所以「没核到日志」要说成「按设计不写」，不能说成「日志丢了」
-const NO_LOG_SOURCES = [
+// 这几类材料会写「下发行」日志（保留 180 天），水印的「谁、何时」能拿去核对：
+// 核上了说明这份水印是本实例签发的，核不上要么过保、要么是伪造/别的实例
+const MATERIAL_LOG_SOURCES = [
   'certificate', 'leave_proof', 'evpass_license', 'collection', 'student_remark'
 ]
 // 选票校验：输章里那串码查记录，和水印溯源互不相干，各存各的结果

@@ -36,6 +36,7 @@ from ..services import (
     TOKEN_SOURCE_CERTIFICATE,
     account_name,
     clip,
+    log_user_file_access,
     log_operation,
     make_watermark_token,
     notify,
@@ -382,6 +383,7 @@ def my_attachment(
     index: int = PathParam(..., ge=0, description="附件下标"),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    ip: str = Depends(get_client_ip),
 ):
     """学生查看自己提交的附件
 
@@ -404,6 +406,11 @@ def my_attachment(
         raise HTTPException(status_code=404, detail="附件文件不存在")
     # 依据/范本是学生自己传上来的，系统只是转手发出去 —— 一样盖水印，
     # 传出去了才知道是谁取走的那一份（是 PDF 才盖，图片照旧原样给）
+    log_user_file_access(
+        db, user, source="certificate", file_id=req.id,
+        file_title=f"{req.title or '证明'}的依据", ip=ip,
+    )
+    db.commit()
     return watermarked_download_response(
         file_path,
         media_type=guess_media_type(item["name"], item["file"]),
@@ -552,6 +559,7 @@ def download_result(
     index: int,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    ip: str = Depends(get_client_ip),
 ):
     """单份成品直接下
 
@@ -564,7 +572,12 @@ def download_result(
         raise HTTPException(status_code=404, detail="申请不存在")
     _ensure_result_visible(db, req, user)
     item = _result_item(req, index)
-    # 证明到手，这件对他就算办完了 —— 「已开好」那条自动算已读
+    # 谁取走了哪一份要留痕：这条记录就是这份 PDF 水印的验真凭据
+    log_user_file_access(
+        db, user, source="certificate", file_id=req.id,
+        file_title=f"{req.title or '证明'}的成品：{item['name']}", ip=ip,
+    )
+    # 证明到手，这件对他就算办完了 —— 「已开好」那条自动算已读（自带 commit）
     settle_topic(db, f"certificate:{req.id}", student_no=user.student_no)
     # 成品证明谁下走的必须留痕
     return watermarked_download_response(
@@ -582,6 +595,7 @@ def download_results_zip(
     req_id: int,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    ip: str = Depends(get_client_ip),
 ):
     """多份成品打成一个 zip
 
@@ -617,6 +631,10 @@ def download_results_zip(
     if not packed:
         raise HTTPException(status_code=404, detail="成品文件不存在")
 
+    log_user_file_access(
+        db, user, source="certificate", file_id=req.id,
+        file_title=f"{req.title or '证明'}的成品（打包 {packed} 份）", ip=ip,
+    )
     settle_topic(db, f"certificate:{req.id}", student_no=user.student_no)
     student = db.query(Student).filter(Student.id == req.student_id).first()
     who = student.name if student else f"id={req.student_id}"
@@ -690,6 +708,8 @@ def list_applications(
                 reject_reason=None,
                 correction_reason=None,
                 result_original_name=None,
+                # 成品名字同样是「这单办的是什么」的线索，班委那边一起遮掉
+                results=[],
             )
     return items
 
@@ -702,6 +722,7 @@ def admin_attachment(
     index: int = PathParam(..., ge=0, description="附件下标"),
     user: User = Depends(admin_required),
     db: Session = Depends(get_db),
+    ip: str = Depends(get_client_ip),
 ):
     """管理员查看某条申请的依据/范本
 
@@ -720,6 +741,11 @@ def admin_attachment(
         raise HTTPException(status_code=404, detail="附件文件不存在")
     # 依据/范本是学生自己传上来的，系统只是转手发出去 —— 一样盖水印，
     # 传出去了才知道是谁取走的那一份（是 PDF 才盖，图片照旧原样给）
+    log_user_file_access(
+        db, user, source="certificate", file_id=req.id,
+        file_title=f"{req.title or '证明'}的依据", action="view", ip=ip,
+    )
+    db.commit()
     return watermarked_download_response(
         file_path,
         media_type=guess_media_type(item["name"], item["file"]),
@@ -736,6 +762,7 @@ def download_attachments_zip(
     req_id: int,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    ip: str = Depends(get_client_ip),
 ):
     """把这条申请的依据/范本打成一个 zip 带走
 
@@ -775,6 +802,11 @@ def download_attachments_zip(
 
     student = db.query(Student).filter(Student.id == req.student_id).first()
     who = student.name if student else f"id={req.student_id}"
+    log_user_file_access(
+        db, user, source="certificate", file_id=req.id,
+        file_title=f"{req.title or '证明'}的依据（打包）", ip=ip,
+    )
+    db.commit()
     filename = f"{who}_证明依据_{req.id}.zip"
     return Response(
         content=buf.getvalue(),
