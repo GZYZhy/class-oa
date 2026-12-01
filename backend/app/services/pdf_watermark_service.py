@@ -1,37 +1,59 @@
 """PDF 不可见水印服务
 
-用 PyMuPDF (fitz) 实现基于「渲染模式 3」的不可见文本水印：
-- 把水印令牌以 render_mode=3（既不描边也不填充）写入 PDF 内容流
-- 肉眼完全不可见，但 page.get_text() 可以直接提取
-- 纯文本 PDF 有效，原文流转可靠（重存盘不丢）
+三道防线，一道比一道难拆：
 
-令牌格式：OA-WM:<source>:<file_id>:<user_no>:<timestamp_unix>
-- 纯 ASCII，避开中文字体嵌入/ToUnicode 乱码问题
-- 用固定前缀 OA-WM: 方便提取时正则匹配
-- source 说明 file_id 是哪张表的主键：ann=公告文件、exp=导出文件、lea=请假审批表、
-  evpa=电动车通行证申请表、evpc=电动车承诺书、pvb=选票、pvt=计票报告、
-  crt=证明（成品与依据）、lep=请假证明材料、evl=行驶证、col=收集答卷附件、
-  sra=学生备注附件。
-  几边的 id 各自从 1 开始编号、必然撞号，只凭 id 去查会溯源到别的文件上；
-  上线前写的令牌没有这一段，那时只有公告会打水印，按公告处理。
-  电动车的两份**必须分成两个短码**：它们的 file_id 都是 ev_pass_requests.id、一模一样，
-  只有 source 能分辨下载的是申请表还是承诺书。
+1. **多通道**：同一份令牌写进四个互不相干的地方 —— 内容流（每页 12 处）、
+   /Info 的 Keywords 与 Subject、XMP 元数据、文档目录的 PieceInfo 自定义键。
+   常见的「打开 PDF 删掉那段小字」只能清掉第一处，其余三处还在。
+2. **拆段**：令牌按字符交错拆成三段（第 0/3/6… 个字符、第 1/4/7…、第 2/5/8…），
+   每处写的是 `~1…` `~2…` `~3…` 三个碎片。任何单个碎片都不是可读的令牌，
+   按 `OAWM2` 关键词全局搜索并删除这条路直接失效 —— 得先知道交错规则。
+3. **签名**：令牌里带 8 位实例码和 10 位 HMAC 截断签名。签名密钥只在本实例的
+   data/.watermark.json 里，所以
+   · 伪造：改任何一段（账号 / 时间 / 文件号）都算不出对应签名；
+   · 认错：其他实例签发的文件，实例码不同，直接判「不是本实例」，不会拿它的
+     file_id 去查本库同号记录（那样会溯到无辜的人身上）。
 
-额外冗余层：同令牌也写入 PDF 元数据 /Info 的 Keywords 字段。
-（元数据容易被清除，只作为辅助，不作为唯一依据）
+令牌格式（纯 ASCII，点号分隔）：
+
+    OAWM2.<实例码8>.<来源>.<file_id>.<时间戳>.<签名10>.<账号>
+
+字段顺序是**定死的**：账号放在最后，因为域外登录名里可能有 `.`，放中间会让
+正则产生歧义（百分号编码不处理点号）。
+
+不兼容旧格式：旧令牌（OA-WM:…）没有实例码和签名，验不了真假，新版本一律不认。
+水印是「事后追责」用的，宁可认不出，也不能认错。
+
+代价：拆段后的碎片肉眼和 get_text() 里都是一串乱码，PDF 体积每页多一两百字节，
+可以忽略。
 """
 
+import hashlib
+import hmac
 import io
+import json
+import os
 import re
+import secrets
 import time
 from urllib.parse import quote, unquote
 
 import pymupdf as fitz  # PyMuPDF（新版本包名是 pymupdf，fitz 作为别名兼容旧代码）
 
-# 水印令牌前缀，提取时按此前缀捞
-TOKEN_PREFIX = "OA-WM:"
+from ..config import BASE_DIR
 
-# 令牌里的来源短码，一个字母都别多 —— 每页要重复写 12 次
+# 水印令牌前缀。和旧的 OA-WM: 不同：那个没有签名，认不出真假
+TOKEN_PREFIX = "OAWM2."
+
+# 令牌拆成几段（交错切分）。改这个数会让已经发出去的 PDF 认不出来，
+# 加通道可以，别动它
+SEG_TOTAL = 3
+
+# 实例码 + 签名密钥的存放位置。跟着 data 目录一起备份/迁移 ——
+# 换机器恢复数据后旧 PDF 还要能验签，这一点和会话密钥（换了就换了）不同
+WM_FILE = BASE_DIR / "data" / ".watermark.json"
+
+# 令牌里的来源短码，一个字母都别多 —— 每页要重复写十几处
 # （和 file_access_logs.source 用长名是两个概念：那边给人看，这边尽量短）
 TOKEN_SOURCE_ANNOUNCEMENT = "ann"
 TOKEN_SOURCE_EXPORT = "exp"
@@ -41,99 +63,242 @@ TOKEN_SOURCE_EV_APPLY = "evpa"
 TOKEN_SOURCE_EV_PROMISE = "evpc"
 # 选票 PDF：file_id 是 polls.id，和导出申请、请假等表各自编号会撞号
 TOKEN_SOURCE_POLL_BALLOT = "pvb"
-# 计票报告：file_id 同样是 polls.id（和选票同号），但溯源要分清是哪种 PDF ——
-# 共用 pvb 的话，管理员传上一份计票报告，溯源结果会写成「选票」
+# 计票报告：file_id 同样是 polls.id（和选票同号），但溯源要分清是哪种 PDF
 TOKEN_SOURCE_POLL_TALLY = "pvt"
 # 材料类：学生自己传上来的 PDF（依据、证明材料、行驶证、答卷附件），系统只是
-# 转手发出去 —— 一样要能溯源到「谁取走的」。四份的 file_id 是各自那张表的主键，
-# 和上面几支同样会撞号，所以一个都不能省
+# 转手发出去 —— 一样要能溯源到「谁取走的」
 TOKEN_SOURCE_CERTIFICATE = "crt"    # 证明（成品与依据/范本），file_id = certificate_requests.id
 TOKEN_SOURCE_LEAVE_PROOF = "lep"    # 请假证明材料，file_id = leave_requests.id
 TOKEN_SOURCE_EV_LICENSE = "evl"     # 电动车行驶证，file_id = ev_pass_requests.id
 TOKEN_SOURCE_COLLECTION = "col"     # 文件收集的答卷附件，file_id = collections.id
 TOKEN_SOURCE_STUDENT_REMARK = "sra"  # 学生备注附件，file_id = students.id
 
-# 令牌正则：OA-WM:[来源:]文件ID:账号:时间戳
-# 来源那几个值都是字母开头，不可能和后面的数字抢位，
-# 所以旧令牌（没有来源段）照样能被这一条正则吃下来，来源留空
-#
-# **这是个枚举式正则**：新加的来源短码不并进这一组，parse_watermark_token 会把它认成
-# 「没有来源段」的旧令牌、静默落进「先按公告查」那一支（溯源就指到同号的公告上去了）。
-#
-# 账号那段用 [^:]+ 而不是 \w+：域外账号的登录名只禁空格，「T-001」「zhang.san」
-# 都合法，而 \w 匹配不到 - 和 . —— 那样会把已经写进 PDF 的水印认成「没水印」，
-# 管理员在溯源页看到的还是「未检测到水印」。账号经百分号编码后不含 :，不会有歧义
-TOKEN_PATTERN = re.compile(
-    rf"{TOKEN_PREFIX}(?:({TOKEN_SOURCE_ANNOUNCEMENT}|{TOKEN_SOURCE_EXPORT}|{TOKEN_SOURCE_LEAVE}"
-    rf"|{TOKEN_SOURCE_EV_APPLY}|{TOKEN_SOURCE_EV_PROMISE}"
-    rf"|{TOKEN_SOURCE_POLL_BALLOT}|{TOKEN_SOURCE_POLL_TALLY}"
-    rf"|{TOKEN_SOURCE_CERTIFICATE}|{TOKEN_SOURCE_LEAVE_PROOF}"
-    rf"|{TOKEN_SOURCE_EV_LICENSE}|{TOKEN_SOURCE_COLLECTION}"
-    rf"|{TOKEN_SOURCE_STUDENT_REMARK}):)?"
-    rf"(\d+):([^:]+):(\d+)"
+TOKEN_SOURCES = (
+    TOKEN_SOURCE_ANNOUNCEMENT, TOKEN_SOURCE_EXPORT, TOKEN_SOURCE_LEAVE,
+    TOKEN_SOURCE_EV_APPLY, TOKEN_SOURCE_EV_PROMISE,
+    TOKEN_SOURCE_POLL_BALLOT, TOKEN_SOURCE_POLL_TALLY,
+    TOKEN_SOURCE_CERTIFICATE, TOKEN_SOURCE_LEAVE_PROOF,
+    TOKEN_SOURCE_EV_LICENSE, TOKEN_SOURCE_COLLECTION,
+    TOKEN_SOURCE_STUDENT_REMARK,
 )
+
+# 令牌正则：OAWM2.<实例码>.<来源>.<文件ID>.<时间戳>.<签名>.<账号>
+# 账号段放最后、字符集放宽到 [A-Za-z0-9._%~-]（% 是百分号编码，点号是未编码的
+# 域外登录名），前面的字段都是定长/纯数字，不会抢位
+TOKEN_PATTERN = re.compile(
+    rf"{re.escape(TOKEN_PREFIX)}([0-9a-f]{{8}})\.([a-z]{{2,4}})\.(\d+)\.(\d+)"
+    rf"\.([0-9a-f]{{10}})\.([A-Za-z0-9._%~-]+)"
+)
+
+# 段标记：~1 / ~2 / ~3 后面跟这一段交错切出来的字符
+SEG_PATTERN = re.compile(r"~([123])([A-Za-z0-9._%~-]+)")
+
+
+# ---------- 实例身份与签名 ----------
+
+_identity_cache: tuple[str, bytes] | None = None
+
+
+def watermark_identity() -> tuple[str, bytes]:
+    """本实例的 (实例码, 签名密钥)
+
+    首次调用时生成并落盘，之后一直复用。落盘失败（只读目录之类）也不影响使用：
+    退回一个进程内的临时身份，只是重启后旧文件验不了签，不会崩。
+    """
+    global _identity_cache
+    if _identity_cache is not None:
+        return _identity_cache
+
+    try:
+        raw = json.loads(WM_FILE.read_text(encoding="utf-8"))
+        instance_id = str(raw.get("instance_id") or "")
+        secret = bytes.fromhex(str(raw.get("secret") or ""))
+        if len(instance_id) == 8 and len(secret) >= 16:
+            _identity_cache = (instance_id, secret)
+            return _identity_cache
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+
+    instance_id = secrets.token_hex(4)
+    secret = secrets.token_bytes(32)
+    try:
+        WM_FILE.parent.mkdir(parents=True, exist_ok=True)
+        WM_FILE.write_text(
+            json.dumps({"instance_id": instance_id, "secret": secret.hex()}),
+            encoding="utf-8",
+        )
+        os.chmod(WM_FILE, 0o600)  # 仅属主可读写
+    except OSError:
+        pass
+    _identity_cache = (instance_id, secret)
+    return _identity_cache
+
+
+def _sign(instance_id: str, source: str, file_id: int, timestamp: int,
+          user_no: str, secret: bytes) -> str:
+    """截断签名：10 位十六进制，够防伪造（40 bit），又不至于让令牌太长"""
+    payload = f"{instance_id}.{source}.{file_id}.{timestamp}.{quote(user_no, safe='')}"
+    return hmac.new(secret, payload.encode("utf-8"), hashlib.sha256).hexdigest()[:10]
 
 
 def make_watermark_token(
     file_id: int, user_no: str, timestamp: int | None = None,
     source: str = TOKEN_SOURCE_ANNOUNCEMENT,
+    secret: bytes | None = None, instance_id: str | None = None,
 ) -> str:
     """构造水印令牌
 
-    账号（学号 / 域外账号登录名）做一次百分号编码，令牌保证是纯 ASCII：
-    水印是用内置 Helvetica 写进 PDF 的，非 ASCII 的登录名能不能写进去要看
-    PyMuPDF 的字体回退，拼运气不如直接编码。提取时再解回来（见 parse_watermark_token）。
+    账号做一次百分号编码，令牌保证是纯 ASCII：水印是用内置 Helvetica 写进
+    PDF 的，非 ASCII 的登录名能不能写进去要看字体回退，拼运气不如直接编码。
+
+    secret / instance_id 只是给测试注入用的，正常调用不传。
     """
     if timestamp is None:
         timestamp = int(time.time())
-    return f"{TOKEN_PREFIX}{source}:{file_id}:{quote(user_no, safe='')}:{timestamp}"
+    inst, key = watermark_identity()
+    inst = instance_id or inst
+    key = secret or key
+    signature = _sign(inst, source, file_id, timestamp, user_no, key)
+    return (
+        f"{TOKEN_PREFIX}{inst}.{source}.{file_id}.{timestamp}"
+        f".{signature}.{quote(user_no, safe='')}"
+    )
 
 
 def parse_watermark_token(token: str) -> dict | None:
-    """解析水印令牌，返回 {source, file_id, user_no, timestamp}，解析失败返回 None
+    """解析水印令牌
 
-    user_no 解回编码前的样子，调用方拿它去查账号，不用关心编码的事。
-    source 是令牌里的来源短码；旧令牌没有这一段，返回 None
-    （那时只有公告会打水印，但升级前生成的导出 PDF 也长这样，
-    调用方可以拿 None 当「先按公告查，查不到再按导出查」的信号）。
+    返回 {instance, source, file_id, user_no, timestamp, sig}；格式不对返回 None。
+    这里**不做验签**：格式能认出来不等于内容可信，调用方要接着调
+    verify_watermark_token 才知道真假。
     """
-    m = TOKEN_PATTERN.search(token)
+    m = TOKEN_PATTERN.search(token or "")
     if not m:
         return None
     return {
-        "source": m.group(1),
-        "file_id": int(m.group(2)),
-        "user_no": unquote(m.group(3)),
+        "instance": m.group(1),
+        "source": m.group(2),
+        "file_id": int(m.group(3)),
         "timestamp": int(m.group(4)),
+        "sig": m.group(5),
+        "user_no": unquote(m.group(6)),
     }
 
 
-def add_invisible_watermark(pdf_bytes: bytes, token: str) -> bytes:
-    """给 PDF 每页加不可见水印，返回打了水印的字节
+def verify_watermark_token(parsed: dict) -> str:
+    """验真，返回空串表示通过，否则是给管理员看的原因
 
-    实现：每页用 fontsize=1 + render_mode=3（不可见），把令牌循环铺若干行。
-    字号设成 1pt、间距拉大，既保证存在于内容流中，又不会影响正常文本的提取。
-
-    每列一次 insert_text 写多行，而不是逐行逐处地写：insert_text 每次调用都有
-    CPU 开销（实测约 11ms），按 24 处/页逐处写，7 页就是 1.9 秒 —— 而这发生在请求
-    里头、用户等着首字节的时候。改成「2 列 × 每列 6 行」后每页只调 2 次，
-    覆盖度不变：每页仍有 12 处令牌，裁掉一角也还留得住。
+    两种失败要分开说：
+    · 实例码不对 —— 这份文件不是我签的（别的班 / 别的部署，或者伪造的）；
+    · 签名不对 —— 实例码对得上但内容被改过（改账号、改时间、改文件号）。
     """
+    inst, key = watermark_identity()
+    if parsed.get("instance") != inst:
+        return "不是本实例签发的"
+    expect = _sign(
+        parsed["instance"], parsed["source"], parsed["file_id"],
+        parsed["timestamp"], parsed["user_no"], key,
+    )
+    if not hmac.compare_digest(expect, parsed.get("sig", "")):
+        return "签名校验失败，令牌被改过"
+    return ""
+
+
+# ---------- 拆段：交错切分 ----------
+
+def _split_token(token: str) -> list[str]:
+    """把令牌按字符交错拆成三段
+
+    段 1 = 第 0/3/6… 个字符，段 2 = 第 1/4/7…，段 3 = 第 2/5/8…。
+    交错而不是首尾切，是为了让**每一段都读不出前缀** —— 首尾切的话第一段仍是
+    「OAWM2.3f9a」，按关键词全局替换照样命中；交错之后任何一段都是乱码碎片。
+    """
+    return [f"~{i + 1}{token[i::SEG_TOTAL]}" for i in range(SEG_TOTAL)]
+
+
+def _join_segments(text: str) -> str | None:
+    """从文本里找回三段碎片并拼回令牌；缺段返回 None（说明这一处不完整）"""
+    parts: dict[int, str] = {}
+    for number, body in SEG_PATTERN.findall(text or ""):
+        parts.setdefault(int(number), body)
+    if len(parts) < SEG_TOTAL:
+        return None
+    segments = [parts[i + 1] for i in range(SEG_TOTAL)]
+    out: list[str] = []
+    for index in range(max(len(seg) for seg in segments)):
+        for seg in segments:
+            if index < len(seg):
+                out.append(seg[index])
+    return "".join(out)
+
+
+# ---------- 写入 ----------
+
+def _channel_payload(token: str) -> str:
+    """非内容流通道写的东西：三段碎片用空格隔开，拼起来就是完整令牌
+
+    每个通道都写**完整的三段**，不做「A 通道放第一段、B 通道放第二段」——
+    那样任意一处损坏就再也拼不出来，太脆。
+    """
+    return " ".join(_split_token(token))
+
+
+XMP_NS = "https://class-oa.local/ns/wm/1.0/"
+
+
+def _stamp_xmp(doc, payload: str) -> None:
+    """往 XMP 里加一段 Description，尽量不动原有内容
+
+    **不能直接 set_xml_metadata 一整个新包**：那样会把原文件的 XMP 覆盖掉
+    （作者、生成工具、某些合规标记都在里面）。有现成的 <rdf:RDF> 就往里加一条，
+    没有才新建一个最小包。
+
+    失败不影响其它通道，吞掉即可。
+    """
+    marker = f'<rdf:Description rdf:about="" xmlns:oa="{XMP_NS}" oa:wm="{payload}"/>'
+    try:
+        existing = doc.get_xml_metadata() or ""
+    except Exception:  # noqa: BLE001
+        existing = ""
+
+    if existing and "</rdf:RDF>" in existing:
+        doc.set_xml_metadata(existing.replace("</rdf:RDF>", f"{marker}</rdf:RDF>", 1))
+        return
+
+    doc.set_xml_metadata(
+        '<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>'
+        '<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+        '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+        f"{marker}"
+        "</rdf:RDF></x:xmpmeta><?xpacket end=\"w\"?>"
+    )
+
+
+def add_invisible_watermark(pdf_bytes: bytes, token: str) -> bytes:
+    """给 PDF 打不可见水印，返回打了水印的字节
+
+    内容流：每页用 fontsize=1 + render_mode=3（既不描边也不填充），按 2 列 ×
+    6 行写段碎片，12 行正好循环覆盖三段 4 遍 —— 每页能独立拼出 4 份完整令牌，
+    裁掉一角也留得住。
+
+    **每列一次 insert_text 写多行**，不是逐行逐处写：insert_text 每次约 11ms，
+    按 24 处/页逐处写，7 页要 1.9 秒，而这是用户等首字节的路径。
+    """
+    segments = _split_token(token)
+    payload = " ".join(segments)
+
     doc = fitz.open(stream=pdf_bytes, filetype="pdf")
 
     cols = 2
     rows = 6
-    # insert_text 的 lineheight 是「字号的倍数」而不是点数，所以行距能直接写成
-    # rect.height/rows 只因为 fontsize 恰好是 1.0。改字号时记得一起改这里
     fontsize = 1.0
-    # 用内置 Base-14 字体 helv（Helvetica），所有 PDF viewer 都认，不需要嵌入
-    lines = "\n".join([token] * rows)
+    # 行内容按 1/2/3 循环，一次 insert_text 写 6 行
+    lines = "\n".join(segments[i % SEG_TOTAL] for i in range(rows))
 
     for page in doc:
         rect = page.rect
         for c in range(cols):
             x = rect.x0 + (c + 0.5) * (rect.width / cols)
-            # render_mode=3: 既不描边也不填充，不可见但保留在内容流中
             page.insert_text(
                 (x, rect.y0 + rect.height / (2 * rows)),
                 lines,
@@ -144,47 +309,87 @@ def add_invisible_watermark(pdf_bytes: bytes, token: str) -> bytes:
                 lineheight=rect.height / rows,
             )
 
-    # 冗余层：把令牌写进元数据 Keywords
-    # 用 | 分隔，多个令牌时可以全部塞进去（理论上一个文件只加一次，留冗余是为了稳）
-    old_keywords = doc.metadata.get("keywords", "") or ""
-    if token not in old_keywords:
-        new_keywords = f"{old_keywords}|{token}" if old_keywords else token
-        doc.set_metadata({"keywords": new_keywords})
+    # 通道 2：/Info 的 Keywords 与 Subject（最常见的两处元数据）
+    doc.set_metadata({
+        "keywords": payload,
+        "subject": payload,
+    })
+
+    # 通道 3：XMP 元数据（Adobe 扩展块，和 /Info 是两套东西，只清 /Info 清不掉它）
+    _stamp_xmp(doc, payload)
+
+    # 通道 4：文档目录上的自定义键（PieceInfo 的用法）。PDF 阅读器不认识就会
+    # 原样跳过，不影响打开；但它是文件结构的一部分，删元数据的工具一般不管它
+    try:
+        doc.xref_set_key(doc.pdf_catalog(), "OAWM", f"({payload})")
+    except Exception:  # noqa: BLE001 —— 通道失败不影响其它通道，水印少一处而已
+        pass
 
     out = io.BytesIO()
-    # garbage=1 只清掉不再被引用的对象，够用了；别用 garbage=3，
-    # 它还要做全文件去重排序，在一份 1.7MB 的 PDF 上实测 1485ms，而这里是
-    # 每次在线查看/下载都要跑的路径；garbage=1 同样产物只要 133ms，大小一模一样
+    # garbage=1 只清掉不再被引用的对象，够用；别用 garbage=3（在 1.7MB 的 PDF 上
+    # 实测 1485ms，而这里是每次在线查看/下载都要跑的路径，garbage=1 只要 133ms）
     doc.save(out, deflate=True, garbage=1)
     doc.close()
     return out.getvalue()
 
 
-def extract_watermark(pdf_bytes: bytes) -> str | None:
-    """从 PDF 中提取水印令牌，找不到返回 None
+# ---------- 提取 ----------
 
-    优先级：内容流文本 > 元数据 Keywords。
-    只要找到一个符合格式的令牌就返回。
+def _token_from_text(text: str) -> str | None:
+    """从一段文本里找令牌：先当完整令牌找，再试着拼三段碎片"""
+    if not text:
+        return None
+    m = TOKEN_PATTERN.search(text)
+    if m:
+        return m.group(0)
+    joined = _join_segments(text)
+    if joined:
+        m = TOKEN_PATTERN.search(joined)
+        if m:
+            return m.group(0)
+    return None
+
+
+def extract_watermark(pdf_bytes: bytes) -> str | None:
+    """从 PDF 里提取水印令牌，找不到返回 None
+
+    依次扫四个通道，任何一个能拼出完整令牌就返回：
+    内容流 → /Info（Keywords + Subject）→ XMP → PieceInfo。
+    顺序按「最常见」排，不是按可信度 —— 四处的令牌本来就是一个字符串，
+    可信度靠签名判定（见 verify_watermark_token）。
     """
     try:
         doc = fitz.open(stream=pdf_bytes, filetype="pdf")
     except Exception:
         return None
 
-    # 1. 从内容流文本中找（render_mode=3 的文本也会被 get_text() 拿出来）
-    for page in doc:
-        text = page.get_text()
-        m = TOKEN_PATTERN.search(text)
-        if m:
-            doc.close()
-            return m.group(0)
+    try:
+        # 1. 内容流
+        for page in doc:
+            token = _token_from_text(page.get_text())
+            if token:
+                return token
 
-    # 2. 从元数据里找（冗余层）
-    keywords = doc.metadata.get("keywords", "") or ""
-    m = TOKEN_PATTERN.search(keywords)
-    if m:
+        # 2. /Info
+        meta = doc.metadata or {}
+        token = _token_from_text(f"{meta.get('keywords') or ''} {meta.get('subject') or ''}")
+        if token:
+            return token
+
+        # 3. XMP
+        try:
+            token = _token_from_text(doc.get_xml_metadata() or "")
+        except Exception:  # noqa: BLE001
+            token = None
+        if token:
+            return token
+
+        # 4. 目录自定义键
+        try:
+            _kind, value = doc.xref_get_key(doc.pdf_catalog(), "OAWM")
+            token = _token_from_text(value or "")
+        except Exception:  # noqa: BLE001
+            token = None
+        return token
+    finally:
         doc.close()
-        return m.group(0)
-
-    doc.close()
-    return None

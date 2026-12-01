@@ -88,3 +88,56 @@ def test_a_png_remark_attachment_is_untouched(b):
     )
     assert r.status_code == 200, r.text
     assert b.client.get(f"/api/students/{sid}/remark-attachments/0").content == png
+
+
+def test_watermark_token_is_signed_and_instance_bound():
+    """令牌带实例码 + HMAC 签名：伪造不出来，别的实例签的也认不出
+
+    水印是事后追责用的，**认错比认不出更糟** —— 所以签名不过就不往下查表，
+    绝不会拿别的实例的 file_id 去查本库同号记录。
+    """
+    from app.services import (
+        add_invisible_watermark,
+        extract_watermark,
+        make_watermark_token,
+        parse_watermark_token,
+        verify_watermark_token,
+    )
+    from app.services.pdf_watermark_service import _split_token
+
+    token = make_watermark_token(5, "2024000001", source="crt")
+    parsed = parse_watermark_token(token)
+    assert parsed["source"] == "crt" and parsed["file_id"] == 5
+    assert verify_watermark_token(parsed) == ""
+
+    # 改账号（想伪造别人的水印）：签名对不上
+    assert "签名" in verify_watermark_token({**parsed, "user_no": "2024000002"})
+    # 别的实例签的：实例码对不上，直接认出「不是本实例」
+    assert "本实例" in verify_watermark_token({**parsed, "instance": "deadbeef"})
+
+    # 拆段：每一段都读不出前缀，按「OAWM2」全局搜索删除这条路失效
+    for seg in _split_token(token):
+        assert "OAWM2" not in seg, seg
+
+    # 多通道往返
+    marked = add_invisible_watermark(PDF_REAL, token)
+    assert extract_watermark(marked) == token
+
+
+def test_watermark_survives_removing_the_page_text():
+    """把正文里的水印抹掉，元数据 / XMP / PieceInfo 那几处还能拼回令牌"""
+    import pymupdf as fitz
+
+    from app.services import add_invisible_watermark, extract_watermark, make_watermark_token
+
+    token = make_watermark_token(7, "2024000002", source="lea")
+    marked = add_invisible_watermark(PDF_REAL, token)
+
+    doc = fitz.open(stream=marked, filetype="pdf")
+    for page in doc:
+        page.add_redact_annot(page.rect)
+        page.apply_redactions()
+    stripped = doc.tobytes()
+    doc.close()
+
+    assert extract_watermark(stripped) == token, "只抹正文就抹掉了？多通道没生效"

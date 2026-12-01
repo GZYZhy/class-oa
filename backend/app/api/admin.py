@@ -94,6 +94,7 @@ from ..services import (
     log_operation,
     parse_watermark_token,
     reorder_category,
+    verify_watermark_token,
     revoke_share_link,
     scope_label,
     signer_name,
@@ -1342,6 +1343,22 @@ async def extract_watermark_from_pdf(
     if not parsed:
         return {"found": False, "message": f"水印格式无法解析：{token}"}
 
+    # 签名验真。不做这一步的话，任何人都能把别人的令牌抄一份塞进自己做的 PDF，
+    # 或者从别的班（另一个实例）拿一份过来，让系统指认一个无辜的人 —— 误指比
+    # 查不到更糟，所以验不过就直接停在这里，不再往下查表
+    verify_error = verify_watermark_token(parsed)
+    if verify_error:
+        return {
+            "found": True,
+            "token": token,
+            "verify_error": verify_error,
+            "message": (
+                "这份文件不是本系统签发的（可能来自另一个实例），不能作为本班的溯源依据"
+                if verify_error.startswith("不是本实例")
+                else "令牌签名校验失败：账号、时间或文件号被改过，不能作为溯源依据"
+            ),
+        }
+
     # 试着从数据库里把人和文件的详细信息捞出来，方便管理员直接看
     user_row = db.query(User).filter(User.student_no == parsed["user_no"]).first()
     user_name = account_name(db, user_row) if user_row else None
@@ -1545,7 +1562,11 @@ async def extract_watermark_from_pdf(
         export_scope = None
         export_status = None
         export_reviewer = None
-        action, ip, log_matched = _match_file_access_log(db, parsed, source_type)
+        # 答卷附件不记下发日志（一场收集几十份，一次批阅就把日志刷满），
+        # 只能凭令牌本身认人
+        action = None
+        ip = None
+        log_matched = False
 
     elif remark_student:
         # 学生备注里的附件：file_id 是 students.id，能说清「谁的备注附件」
@@ -1614,7 +1635,7 @@ async def extract_watermark_from_pdf(
     # 系统生成的表（审批表 / 申请表 / 承诺书）仍然按设计不写日志，照旧要说明白，
     # 否则管理员会以为「核不到=有问题」。
     MATERIAL_LOG_SOURCES = {
-        "certificate", "leave_proof", "evpass_license", "collection", "student_remark",
+        "certificate", "leave_proof", "evpass_license", "student_remark",
     }
     if source_type in MATERIAL_LOG_SOURCES:
         message = (
@@ -1626,6 +1647,8 @@ async def extract_watermark_from_pdf(
         message = "请假审批表按设计不写访问日志，凭水印即可确定下载人"
     elif source_type == "evpass":
         message = "电动车两份表按设计不写访问日志，凭水印即可确定下载人"
+    elif source_type == "collection":
+        message = "答卷不记录日志"
     elif source_type in ("poll", "poll_tally"):
         what = "计票报告" if source_type == "poll_tally" else "选票"
         message = (

@@ -221,9 +221,17 @@
           </span>
           <div v-if="watermarkResult" class="extract-result" :class="watermarkResult.found ? 'found' : 'not-found'">
             <template v-if="watermarkResult.found">
+              <!-- 签名没过就不往下看了：令牌可能是抄来的、改过号的，或者来自别的实例。
+                   这时候还显示「谁于何时下载」等于在冤枉人，所以这一支排在最前面 -->
+              <template v-if="watermarkResult.verify_error">
+                <el-icon style="color: var(--el-color-danger)"><Warning /></el-icon>
+                <strong>水印不可信：{{ watermarkResult.verify_error }}</strong>
+                <div class="extract-hint">{{ watermarkResult.message }}</div>
+              </template>
+
               <!-- 导出文件走另一套说法：它不是公告、没进文件访问日志，
                    水印里只有「这份文件是谁申请的、什么时候生成的」 -->
-              <template v-if="watermarkResult.source_type === 'export'">
+              <template v-else-if="watermarkResult.source_type === 'export'">
                 <el-icon><CircleCheck /></el-icon>
                 检测到水印：导出文件「{{ watermarkResult.file_title }}」
                 <el-tag size="small" type="primary">{{ exportTypeText(watermarkResult.export_type) }}</el-tag>
@@ -319,7 +327,10 @@
                        下发记录了：核上了说明这份水印确是本实例签发；核不上要么过了
                        180 天保留期，要么根本不是本系统出的（伪造 / 别的实例） -->
                   <div v-if="!watermarkResult.log_matched" class="extract-hint">
-                    <template v-if="MATERIAL_LOG_SOURCES.includes(watermarkResult.source_type)">
+                    <template
+                      v-if="MATERIAL_LOG_SOURCES.includes(watermarkResult.source_type)
+                        || NO_LOG_SOURCES.includes(watermarkResult.source_type)"
+                    >
                       {{ watermarkResult.message }}
                     </template>
                     <template v-else>
@@ -2046,8 +2057,11 @@ const watermarkResult = ref(null)
 // 这几类材料会写「下发行」日志（保留 180 天），水印的「谁、何时」能拿去核对：
 // 核上了说明这份水印是本实例签发的，核不上要么过保、要么是伪造/别的实例
 const MATERIAL_LOG_SOURCES = [
-  'certificate', 'leave_proof', 'evpass_license', 'collection', 'student_remark'
+  'certificate', 'leave_proof', 'evpass_license', 'student_remark'
 ]
+// 明确**不**记下发日志的一类：一场收集几十份附件，记下来日志里全是它。
+// 核不上属于「按设计没有」，不是「日志丢了」，所以同样用后端那句说明
+const NO_LOG_SOURCES = ['collection']
 // 选票校验：输章里那串码查记录，和水印溯源互不相干，各存各的结果
 const checkCode = ref('')
 const lookingUpCode = ref(false)
