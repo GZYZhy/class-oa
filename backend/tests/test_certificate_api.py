@@ -114,9 +114,15 @@ def approve(cp, rid):
     return r
 
 
+def upload_results(cp, rid, items=(("证明.pdf", PDF),)):
+    """一次传多份成品：字段名统一 files，后端按列表收"""
+    files = [("files", (name, data, "application/octet-stream")) for name, data in items]
+    return cp.b.client.post(f"/api/certificates/{rid}/results", files=files)
+
+
 def upload_result(cp, rid, name="证明.pdf", data=PDF):
-    return cp.b.client.post(f"/api/certificates/{rid}/result",
-                            files={"file": (name, data, "application/pdf")})
+    """单份的简写，老用例不用全改"""
+    return upload_results(cp, rid, [(name, data)])
 
 
 def status_of(cp, rid) -> str:
@@ -239,9 +245,16 @@ def test_multiple_attachments_come_down_as_one_zip(cp):
         assert bundle.read("三.pdf") == PDF
     assert ".zip" in unquote(r.headers["content-disposition"])
 
-    # 包里是申请材料：班委拿不到，学生本人也不走这个口子
+    # 包里是申请材料：班委拿不到（与列表脱敏同一口径），申请人本人可以打一份留底
     assert cp.cm.get(f"/api/certificates/{rid}/attachments/zip").status_code == 403
-    assert cp.applicant.get(f"/api/certificates/{rid}/attachments/zip").status_code == 403
+    mine = cp.applicant.get(f"/api/certificates/{rid}/attachments/zip")
+    assert mine.status_code == 200, mine.text
+    with ZipFile(io.BytesIO(mine.content)) as bundle:
+        assert bundle.namelist() == ["一.png", "二.png", "三.pdf"]
+    # 同班同学看别人的证明附件同样不行
+    other = as_student(cp.b, CLASSMATE)
+    assert other.get(f"/api/certificates/{rid}/attachments/zip").status_code == 403
+    other.close()
 
 
 def test_zip_keeps_same_named_files_apart(cp):
@@ -278,15 +291,15 @@ def test_the_whole_flow_from_submit_to_download(cp):
     r = upload_result(cp, rid)
     assert r.status_code == 200, r.text
 
-    r = cp.applicant.get(f"/api/certificates/{rid}/result")
+    r = cp.applicant.get(f"/api/certificates/{rid}/result/0")
     assert r.status_code == 200, r.text
     assert r.content == PDF, "下载到的就是上传的那份"
     # 文件名按 RFC 5987 编码（中文名要 percent-encode），解回来再比
     assert "证明.pdf" in unquote(r.headers["content-disposition"])
 
-    assert cp.b.client.get(f"/api/certificates/{rid}/result/admin").status_code == 200
-    assert cp.classmate.get(f"/api/certificates/{rid}/result").status_code == 403
-    assert cp.cm.get(f"/api/certificates/{rid}/result/admin").status_code == 403, "成品只有管理员能下"
+    assert cp.b.client.get(f"/api/certificates/{rid}/result/0").status_code == 200
+    assert cp.classmate.get(f"/api/certificates/{rid}/result/0").status_code == 403
+    assert cp.cm.get(f"/api/certificates/{rid}/result/0").status_code == 403, "班委既不是本人也不是管理员，成品不给下"
 
 
 def test_the_pdf_result_carries_a_watermark(cp):
@@ -297,7 +310,7 @@ def test_the_pdf_result_carries_a_watermark(cp):
     approve(cp, rid)
     assert upload_result(cp, rid, name="成品证明.pdf", data=PDF_REAL).status_code == 200
 
-    r = cp.applicant.get(f"/api/certificates/{rid}/result")
+    r = cp.applicant.get(f"/api/certificates/{rid}/result/0")
     assert r.status_code == 200, r.text
     parsed = parse_watermark_token(extract_watermark(r.content) or "")
     assert parsed is not None, "下载到的成品里没找到水印"
@@ -311,7 +324,7 @@ def test_the_pdf_result_carries_a_watermark(cp):
     assert "Sample Result" in doc[0].get_text()
 
     # 管理员从 /result/admin 下到的也是打了水印的一份，令牌记的是他
-    admin_r = cp.b.client.get(f"/api/certificates/{rid}/result/admin")
+    admin_r = cp.b.client.get(f"/api/certificates/{rid}/result/0")
     admin_parsed = parse_watermark_token(extract_watermark(admin_r.content) or "")
     assert admin_parsed["source"] == "crt" and admin_parsed["user_no"] == ADMIN
 
@@ -354,36 +367,74 @@ def test_the_result_can_only_be_uploaded_after_approval(cp):
     r = upload_result(cp, rid, name="证明.docx", data=b"PK\x03\x04")
     assert r.status_code == 400 and "PDF" in r.json()["detail"]
 
-    assert cp.b.client.get(f"/api/certificates/{rid}/result/admin").status_code == 404, "还没传"
-    assert cp.applicant.get(f"/api/certificates/{rid}/result").status_code == 404
+    assert cp.b.client.get(f"/api/certificates/{rid}/result/0").status_code == 404, "还没传"
+    assert cp.applicant.get(f"/api/certificates/{rid}/result/0").status_code == 404
 
 
-def test_the_result_can_be_an_image_or_an_archive(cp):
-    """盖完章拍张照、或整包扫描件压成 zip，都是成品；Word 还是不收（要发给对方的正式件）"""
+def test_the_result_must_be_pdf_or_an_archive(cp):
+    """成品只收 PDF 与压缩包：整包扫描件压成 zip 是常事，裸图片和 Word 都不收"""
     rid = submit(cp)
     approve(cp, rid)
 
-    assert upload_result(cp, rid, name="拍照.jpg", data=PNG).status_code == 200
-    assert cp.applicant.get(f"/api/certificates/{rid}/result").content == PNG
+    r = upload_result(cp, rid, name="拍照.jpg", data=PNG)
+    assert r.status_code == 400 and "PDF" in r.json()["detail"], r.text
 
     packed = b"PK\x03\x04stub"
     assert upload_result(cp, rid, name="成品.zip", data=packed).status_code == 200
-    assert cp.applicant.get(f"/api/certificates/{rid}/result").content == packed
+    got = cp.applicant.get(f"/api/certificates/{rid}/result/0")
+    assert got.content == packed, "压缩包按原字节下发"
 
     r = upload_result(cp, rid, name="成品.docx", data=b"PK\x03\x04")
     assert r.status_code == 400 and "PDF" in r.json()["detail"]
 
 
-def test_uploading_a_new_result_replaces_the_old_one(cp):
+def test_a_second_result_is_appended_not_replaced(cp):
+    """再传一份是追加：正本 + 副本各留一份，不是把上一份冲掉"""
     rid = submit(cp)
     approve(cp, rid)
     assert upload_result(cp, rid, name="旧.pdf").status_code == 200
-    old = cp.b.rows("SELECT result_file FROM certificate_requests WHERE id = ?", rid)[0][0]
+    first = cp.b.rows("SELECT result_file FROM certificate_requests WHERE id = ?", rid)[0][0]
 
     second = b"%PDF-1.4\nsecond\n%%EOF\n"
     assert upload_result(cp, rid, name="新.pdf", data=second).status_code == 200
-    assert cp.applicant.get(f"/api/certificates/{rid}/result").content == second
-    assert not (cp.result_dir / old).exists(), "换成品之后旧文件不该留在盘上"
+    assert cp.applicant.get(f"/api/certificates/{rid}/result/1").content == second
+    assert (cp.result_dir / first).exists(), "追加不该删掉前一份"
+
+
+def test_results_can_be_multiple_and_zip_keeps_watermarks(cp):
+    """成品可以多份；打包下载时包里的 PDF 逐份盖水印，不能靠打包绕过去"""
+    from app.services import extract_watermark, parse_watermark_token
+
+    rid = submit(cp)
+    approve(cp, rid)
+    r = upload_results(cp, rid, [("一本.pdf", PDF_REAL), ("二本.pdf", PDF_REAL)])
+    assert r.status_code == 200, r.text
+
+    row = [x for x in cp.b.client.get("/api/certificates").json() if x["id"] == rid][0]
+    assert [item["name"] for item in row["results"]] == ["一本.pdf", "二本.pdf"]
+
+    # 单份下载：裸 PDF 带水印
+    single = cp.applicant.get(f"/api/certificates/{rid}/result/1")
+    assert single.status_code == 200, single.text
+    assert parse_watermark_token(extract_watermark(single.content) or "")
+
+    # 打包：包里每一份 PDF 都带水印（同一个令牌）
+    bundle = cp.applicant.get(f"/api/certificates/{rid}/results/zip")
+    assert bundle.status_code == 200, bundle.text
+    with ZipFile(io.BytesIO(bundle.content)) as zf:
+        assert sorted(zf.namelist()) == ["一本.pdf", "二本.pdf"]
+        for name in zf.namelist():
+            parsed = parse_watermark_token(extract_watermark(zf.read(name)) or "")
+            assert parsed and parsed["file_id"] == rid, f"{name} 在包里没带水印"
+
+    # 最多 5 份：已有 2 份，再传 4 份就超了
+    over = upload_results(cp, rid, [(f"第{i}.pdf", PDF) for i in range(4)])
+    assert over.status_code == 400 and "最多 5 份" in over.json()["detail"]
+
+    # 删掉一份，剩下的照样能下
+    assert cp.b.client.delete(f"/api/certificates/{rid}/result/0").status_code == 200
+    row = [x for x in cp.b.client.get("/api/certificates").json() if x["id"] == rid][0]
+    assert [item["name"] for item in row["results"]] == ["二本.pdf"]
 
 
 def test_an_empty_attachment_application_can_still_be_accepted(cp):

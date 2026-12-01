@@ -64,7 +64,11 @@ from .deps import (
     is_committee,
 )
 from ..utils.media_type import guess_media_type
-from ..utils.pdf_download import watermarked_download_response
+from ..utils.pdf_download import (
+    is_pdf,
+    watermark_pdf_bytes,
+    watermarked_download_response,
+)
 
 router = APIRouter(prefix="/api/certificates", tags=["证明开具"])
 
@@ -90,14 +94,13 @@ ALLOWED_ATTACH_EXTENSIONS = {
 MAX_ATTACH_SIZE = MAX_ATTACHMENT_BYTES  # 50MB
 MAX_ATTACHMENTS = 5
 
-# 成品允许的后缀：PDF / 图片 / 压缩包。
-# 章盖好之后拍两张照片交过来、或者整包扫描件压成一个 zip，都是实际会发生的事，
-# 没道理逼人先转成 PDF（Word 还是不收 —— 成品是要发给对方的正式件）
-ALLOWED_RESULT_EXTENSIONS = {
-    ".pdf", ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp",
-    ".zip", ".rar", ".7z",
-}
+# 成品允许的后缀：**只收 PDF 或压缩包**。
+# 成品是要发给对方的正式件，裸图片交不了差；整包扫描件压成一个 zip 是常事，
+# 所以压缩包放行。Word 仍然不收（排版会跑，不像是正式件）
+ALLOWED_RESULT_EXTENSIONS = {".pdf", ".zip", ".rar", ".7z"}
 MAX_RESULT_SIZE = MAX_ATTACHMENT_BYTES
+# 一份证明可能有多份成品：正本、副本、不同单位要的版本各一份
+MAX_RESULTS = 5
 
 
 def _safe_attach_name(original: str) -> str:
@@ -117,7 +120,7 @@ def _safe_result_name(original: str) -> str:
     if ext not in ALLOWED_RESULT_EXTENSIONS:
         raise HTTPException(
             status_code=400,
-            detail=f"成品文件只能是 PDF / 图片 / 压缩包，当前类型：{ext or '（无后缀）'}",
+            detail=f"成品文件只能是 PDF / 压缩包，当前类型：{ext or '（无后缀）'}",
         )
     return f"{uuid.uuid4().hex}{ext}"
 
@@ -172,6 +175,48 @@ def _load_attachments(req: CertificateRequest) -> list[dict]:
         return []
 
 
+def _load_results(req: CertificateRequest) -> list[dict]:
+    """成品列表（TEXT 列里的 JSON）
+
+    老记录只有单份（result_file / result_original_name）。这里在读取时补成一条，
+    而不是靠迁移回填：迁移只管结构，数据口径只留这一处，老库打开就能对上。
+    """
+    try:
+        items = json.loads(req.results or "[]")
+        items = items if isinstance(items, list) else []
+    except (json.JSONDecodeError, TypeError):
+        items = []
+    if items:
+        return [item for item in items if isinstance(item, dict) and item.get("file")]
+    if req.result_file:
+        return [{
+            "file": req.result_file,
+            "name": req.result_original_name or req.result_file,
+            "size": None,
+        }]
+    return []
+
+
+def _save_results(req: CertificateRequest, items: list[dict]) -> None:
+    """写回成品列表，同时把旧的两个单份字段跟着第一份走
+
+    旧字段还有别处在读（撤销时清理、老前端），不跟着写会出现「列表里有、
+    旧字段是空的」这种同一份数据两种说法。
+    """
+    req.results = json.dumps(items, ensure_ascii=False)
+    first = items[0] if items else None
+    req.result_file = first["file"] if first else None
+    req.result_original_name = first["name"] if first else None
+
+
+def _drop_results(items: list[dict]) -> None:
+    """删掉一批成品的磁盘文件（删单份、撤销时用）"""
+    for item in items:
+        name = item.get("file") if isinstance(item, dict) else None
+        if name:
+            (RESULT_DIR / Path(name).name).unlink(missing_ok=True)
+
+
 def _unique_arcname(name: str, used: set[str]) -> str:
     """压缩包内重名时加序号 —— 两个都叫「扫描件.jpg」的话，解压时后一个会盖掉前一个"""
     base = Path(name).name or "附件"
@@ -208,8 +253,10 @@ def student_files(db: Session, student_id: int) -> list[Path]:
             if name:
                 # 取 basename：存盘名本是 uuid，但手工放进来的文件名不该能跑到目录外
                 paths.append(ATTACH_DIR / Path(name).name)
-        if req.result_file:
-            paths.append(RESULT_DIR / Path(req.result_file).name)
+        for item in _load_results(req):
+            name = item.get("file")
+            if name:
+                paths.append(RESULT_DIR / Path(name).name)
     return paths
 
 
@@ -245,7 +292,16 @@ def _to_response(db: Session, req: CertificateRequest) -> dict:
         "reviewed_at": req.reviewed_at,
         "reject_reason": req.reject_reason,
         "correction_reason": req.correction_reason,
+        # 旧字段：第一份成品的名字。前端已改成看 results，留着是为了不打断旧调用
         "result_original_name": req.result_original_name,
+        "results": [
+            {
+                "index": index,
+                "name": item.get("name") or item.get("file"),
+                "size": item.get("size"),
+            }
+            for index, item in enumerate(_load_results(req))
+        ],
     }
 
 
@@ -463,43 +519,115 @@ def delete_application(
     return {"ok": True}
 
 
-@router.get("/{req_id}/result", summary="下载成品证明 PDF（本人）")
-def download_result(
-    req_id: int,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    """学生下载自己申请的成品（仅已通过状态）
+def _result_item(req: CertificateRequest, index: int) -> dict:
+    """取第 index 份成品（越界按 404 说清楚，别把 500 甩给用户）"""
+    items = _load_results(req)
+    if not items:
+        raise HTTPException(status_code=404, detail="成品文件尚未上传")
+    if index < 0 or index >= len(items):
+        raise HTTPException(status_code=404, detail=f"没有第 {index + 1} 份成品")
+    item = items[index]
+    path = RESULT_DIR / Path(item.get("file") or "").name
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="成品文件不存在")
+    return {**item, "path": path, "name": item.get("name") or path.name}
 
-    成品多半是 PDF：下发时盖隐写水印（来源码 crt，file_id 指向 certificate_requests.id），
-    令牌记「谁、何时、下载了哪一单」，外流后把文件传回溯源接口就能查出来。
-    PNG / zip 之类的成品按原字节发。
-    """
-    req = db.query(CertificateRequest).filter(CertificateRequest.id == req_id).first()
-    if not req:
-        raise HTTPException(status_code=404, detail="申请不存在")
-    student = db.query(Student).filter(Student.student_no == user.student_no).first()
-    if not student or req.student_id != student.id:
-        raise HTTPException(status_code=403, detail="无权下载")
+
+def _ensure_result_visible(db: Session, req: CertificateRequest, user: User) -> None:
+    """成品的可见口径：管理员随便下，学生只能下自己的；撤销/未通过都不给"""
     if req.status == STATUS_REVOKED:
         raise HTTPException(status_code=400, detail="该申请已撤销，不再提供成品证明")
     if req.status != "approved":
         raise HTTPException(status_code=400, detail="申请未通过，暂不能下载")
-    if not req.result_file:
-        raise HTTPException(status_code=404, detail="成品文件尚未上传")
-    file_path = RESULT_DIR / req.result_file
-    if not file_path.exists():
-        raise HTTPException(status_code=404, detail="成品文件不存在")
+    if is_admin(user):
+        return
+    student = db.query(Student).filter(Student.student_no == user.student_no).first()
+    if not student or req.student_id != student.id:
+        raise HTTPException(status_code=403, detail="无权下载")
+
+
+@router.get("/{req_id}/result/{index}", summary="下载一份成品证明（本人或管理员）")
+def download_result(
+    req_id: int,
+    index: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """单份成品直接下
+
+    **裸 PDF 一律盖隐写水印**（来源码 crt，file_id 指向 certificate_requests.id），
+    令牌记「谁、何时、下载了哪一单」，外流后把文件传回溯源接口就能查出来。
+    成品只收 PDF 与压缩包，压缩包按原字节发；包里的 PDF 在打包下载那条路上逐份盖。
+    """
+    req = db.query(CertificateRequest).filter(CertificateRequest.id == req_id).first()
+    if not req:
+        raise HTTPException(status_code=404, detail="申请不存在")
+    _ensure_result_visible(db, req, user)
+    item = _result_item(req, index)
     # 证明到手，这件对他就算办完了 —— 「已开好」那条自动算已读
     settle_topic(db, f"certificate:{req.id}", student_no=user.student_no)
-    # 成品证明是这份系统里最「像公文」的 PDF，谁下走的必须留痕
+    # 成品证明谁下走的必须留痕
     return watermarked_download_response(
-        file_path,
-        media_type=guess_media_type(req.result_original_name, req.result_file),
-        filename=req.result_original_name or req.result_file,
+        item["path"],
+        media_type=guess_media_type(item["name"], item["file"]),
+        filename=item["name"],
         token=make_watermark_token(
             req.id, user.student_no, source=TOKEN_SOURCE_CERTIFICATE,
         ),
+    )
+
+
+@router.get("/{req_id}/results/zip", summary="打包下载成品证明（本人或管理员）")
+def download_results_zip(
+    req_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """多份成品打成一个 zip
+
+    包里的 PDF **逐份盖水印**（同一个令牌）：不然打个包就把「裸 PDF 必带水印」
+    这条口径绕过去了。成品本身是压缩包的，原样放进包里，不再套第二层。
+    """
+    req = db.query(CertificateRequest).filter(CertificateRequest.id == req_id).first()
+    if not req:
+        raise HTTPException(status_code=404, detail="申请不存在")
+    _ensure_result_visible(db, req, user)
+    items = _load_results(req)
+    if not items:
+        raise HTTPException(status_code=404, detail="成品文件尚未上传")
+
+    token = make_watermark_token(
+        req.id, user.student_no, source=TOKEN_SOURCE_CERTIFICATE,
+    )
+    buf = io.BytesIO()
+    used: set[str] = set()
+    packed = 0
+    with ZipFile(buf, "w", ZIP_DEFLATED) as bundle:
+        for item in items:
+            path = RESULT_DIR / Path(item.get("file") or "").name
+            if not path.exists():
+                continue
+            name = item.get("name") or path.name
+            arcname = _unique_arcname(name, used)
+            if is_pdf(name):
+                bundle.writestr(arcname, watermark_pdf_bytes(path.read_bytes(), token))
+            else:
+                bundle.write(path, arcname=arcname)
+            packed += 1
+    if not packed:
+        raise HTTPException(status_code=404, detail="成品文件不存在")
+
+    settle_topic(db, f"certificate:{req.id}", student_no=user.student_no)
+    student = db.query(Student).filter(Student.id == req.student_id).first()
+    who = student.name if student else f"id={req.student_id}"
+    filename = f"{who}_证明成品_{req.id}.zip"
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": "attachment; filename*=utf-8''" + quote(filename),
+            "Cache-Control": "no-store",
+        },
     )
 
 
@@ -603,21 +731,29 @@ def admin_attachment(
     )
 
 
-@router.get("/{req_id}/attachments/zip", summary="打包下载依据/范本（管理员）")
+@router.get("/{req_id}/attachments/zip", summary="打包下载依据/范本（申请人本人或管理员）")
 def download_attachments_zip(
     req_id: int,
-    user: User = Depends(admin_required),
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """把这条申请的依据/范本打成一个 zip 带走
 
     学生一次交五个附件是常事，审核的人一个个点开、再一个个另存太费事；
-    多附件时前端直接给这个口子。压缩包里保留原始文件名，重名的自动加序号
-    （同名文件存一起，解压时后一个会把前一个盖掉）。
+    多附件时前端直接给这个口子。**申请人本人也能打**：交上去的东西自己留个底、
+    或者转给别人对一下都用得上。班委仍然不行 —— 附件内容对他们一律不可见，
+    与列表脱敏是同一口径。
+
+    压缩包里保留原始文件名，重名的自动加序号（同名文件存一起，解压时后一个
+    会把前一个盖掉）。
     """
     req = db.query(CertificateRequest).filter(CertificateRequest.id == req_id).first()
     if not req:
         raise HTTPException(status_code=404, detail="申请不存在")
+    if not is_admin(user):
+        student = db.query(Student).filter(Student.student_no == user.student_no).first()
+        if not student or req.student_id != student.id:
+            raise HTTPException(status_code=403, detail="无权下载")
     items = _load_attachments(req)
     if not items:
         raise HTTPException(status_code=404, detail="这条申请没有附件")
@@ -939,60 +1075,68 @@ def revoke_application(
     return {"message": "已撤销"}
 
 
-@router.post("/{req_id}/result", summary="上传成品证明 PDF（管理员）")
-async def upload_result(
+@router.post("/{req_id}/results", summary="上传成品证明（管理员，最多 5 份）")
+async def upload_results(
     req_id: int,
     background: BackgroundTasks,
-    file: UploadFile = File(..., description="成品 PDF"),
+    files: list[UploadFile] = File(..., description="成品 PDF / 压缩包"),
     user: User = Depends(admin_required),
     db: Session = Depends(get_db),
     ip: str = Depends(get_client_ip),
 ):
-    """管理员上传成品证明 PDF。申请须已通过，覆盖已有的成品文件。"""
+    """管理员上传成品证明，**追加**到已有的成品里，最多 5 份
+
+    一份证明可能是正本 + 副本，也可能是整包扫描件压成一个 zip，所以按列表存。
+    只有从「一份都没有」变成「有」的时候才通知申请人 —— 一次补传三份不该发三条。
+    """
     req = db.query(CertificateRequest).filter(CertificateRequest.id == req_id).first()
     if not req:
         raise HTTPException(status_code=404, detail="申请不存在")
     if req.status != "approved":
         raise HTTPException(status_code=400, detail="申请未通过，不能上传成品")
-    if not file.filename:
-        raise HTTPException(status_code=400, detail="请上传成品 PDF 文件")
 
-    safe_name = _safe_result_name(file.filename)
-    data = await file.read()
-    if len(data) > MAX_RESULT_SIZE:
+    incoming = [f for f in files if f.filename]
+    if not incoming:
+        raise HTTPException(status_code=400, detail="请选择成品文件")
+    items = _load_results(req)
+    if len(items) + len(incoming) > MAX_RESULTS:
         raise HTTPException(
             status_code=400,
-            detail=f"成品文件超过 {MAX_RESULT_SIZE // 1024 // 1024}MB",
+            detail=f"成品最多 {MAX_RESULTS} 份，已有 {len(items)} 份，还能传 {max(MAX_RESULTS - len(items), 0)} 份",
         )
 
-    # 先写新文件
-    save_path = RESULT_DIR / safe_name
-    with open(save_path, "wb") as fp:
-        fp.write(data)
+    saved: list[dict] = []
+    try:
+        for f in incoming:
+            safe_name = _safe_result_name(f.filename)
+            data = await f.read()
+            if len(data) > MAX_RESULT_SIZE:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"成品「{f.filename}」超过 {MAX_RESULT_SIZE // 1024 // 1024}MB",
+                )
+            with open(RESULT_DIR / safe_name, "wb") as fp:
+                fp.write(data)
+            saved.append({"file": safe_name, "name": f.filename, "size": len(data)})
+    except HTTPException:
+        # 中途失败先把这一趟落盘的文件删掉，别留孤儿
+        _drop_results(saved)
+        raise
 
-    # 旧文件名（删旧文件用）
-    old_file = req.result_file
-
-    req.result_file = safe_name
-    req.result_original_name = file.filename
+    had_result = bool(items)
+    _save_results(req, items + saved)
 
     student = db.query(Student).filter(Student.id == req.student_id).first()
     log_operation(
         db, user, "上传证明成品",
         target=student.name if student else f"id={req.student_id}",
-        detail=f"标题：{req.title}，文件名：{file.filename}",
+        detail=f"标题：{req.title}，文件名：{'、'.join(f.filename for f in incoming)}",
         ip=ip,
     )
     targets = recipients(db, only_no=student.student_no) if student else None
     db.commit()
 
-    # 删旧成品
-    if old_file and old_file != safe_name:
-        old_path = RESULT_DIR / old_file
-        if old_path.exists():
-            old_path.unlink()
-
-    if targets:
+    if targets and not had_result:
         # 成品一上传，之前那句「请在成品上传后下载」就过时了，先清再发
         settle_topic(db, f"certificate:{req.id}")
         notify(
@@ -1001,38 +1145,50 @@ async def upload_result(
             level="timeSensitive", page="/certificate?tab=record",
             topic=f"certificate:{req.id}",
         )
-    return {"message": "上传成功", "result_original_name": file.filename}
+    return {
+        "message": "上传成功",
+        "results": [
+            {"index": i, "name": item.get("name"), "size": item.get("size")}
+            for i, item in enumerate(_load_results(req))
+        ],
+    }
 
 
-@router.get("/{req_id}/result/admin", summary="下载成品证明 PDF（管理员）")
-def admin_download_result(
+@router.delete("/{req_id}/result/{index}", summary="删除一份成品证明（管理员）")
+def delete_result(
     req_id: int,
+    index: int,
     user: User = Depends(admin_required),
     db: Session = Depends(get_db),
+    ip: str = Depends(get_client_ip),
 ):
-    """管理员下载成品 PDF。班委不可下（用 admin_required 锁住）。
+    """传错了、传重了要能撤掉一份
 
-    是 PDF 就盖隐写水印（来源码 crt，file_id 指向 certificate_requests.id），
-    令牌记的是下这份文件的管理员。
+    删完一份不剩的话，申请人那边的按钮会自动退回「成品上传中」。
     """
     req = db.query(CertificateRequest).filter(CertificateRequest.id == req_id).first()
     if not req:
         raise HTTPException(status_code=404, detail="申请不存在")
-    if req.status == STATUS_REVOKED:
-        raise HTTPException(status_code=400, detail="该申请已撤销，不再提供成品证明")
-    if not req.result_file:
-        raise HTTPException(status_code=404, detail="成品文件尚未上传")
-    file_path = RESULT_DIR / req.result_file
-    if not file_path.exists():
-        raise HTTPException(status_code=404, detail="成品文件不存在")
-    # 同学生的下载口径：只清下载者自己的（管理员代下不代表学生看过）
-    settle_topic(db, f"certificate:{req.id}", student_no=user.student_no)
-    # 成品证明是这份系统里最「像公文」的 PDF，谁下走的必须留痕
-    return watermarked_download_response(
-        file_path,
-        media_type=guess_media_type(req.result_original_name, req.result_file),
-        filename=req.result_original_name or req.result_file,
-        token=make_watermark_token(
-            req.id, user.student_no, source=TOKEN_SOURCE_CERTIFICATE,
-        ),
+    items = _load_results(req)
+    if index < 0 or index >= len(items):
+        raise HTTPException(status_code=404, detail=f"没有第 {index + 1} 份成品")
+
+    removed = items[index]
+    _save_results(req, items[:index] + items[index + 1:])
+
+    student = db.query(Student).filter(Student.id == req.student_id).first()
+    log_operation(
+        db, user, "删除证明成品",
+        target=student.name if student else f"id={req.student_id}",
+        detail=f"标题：{req.title}，文件名：{removed.get('name') or removed.get('file')}",
+        ip=ip,
     )
+    db.commit()
+    _drop_results([removed])
+    return {
+        "message": "已删除",
+        "results": [
+            {"index": i, "name": item.get("name"), "size": item.get("size")}
+            for i, item in enumerate(_load_results(req))
+        ],
+    }
