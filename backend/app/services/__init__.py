@@ -42,7 +42,9 @@ from .log_service import (
     account_operations,
     delete_file_access_logs,
     display_name,
+    log_file_access,
     log_operation,
+    log_user_file_access,
     purge_file_access_logs,
 )
 from .export_service import scope_label

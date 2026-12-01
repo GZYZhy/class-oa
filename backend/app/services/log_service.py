@@ -32,9 +32,13 @@ ACCOUNT_EVENT_LIMIT = 200
 
 # 文件访问记录的保留期（天）。与上面那个「展示窗口」是两码事：
 # ACCOUNT_EVENT_DAYS 是只过滤不删（account_events 只增不删），
-# 而这里**超过就真删** —— 这条链路记的是「谁看了哪个公开文件」，
-# 用于水印溯源和排查，留一个月足够；再往前的既没人翻，也没必要一直存着。
-FILE_ACCESS_KEEP_DAYS = 30
+# 而这里**超过就真删**。
+#
+# 180 天：这条链路不只是「谁看了公告」，还是**水印的验真凭据** —— 材料类
+# （证明成品与依据、请假证明、行驶证、收集附件、备注附件）按设计不留别的痕迹，
+# 水印上的「谁、何时」要靠这张表来对。留一个月的话，30 天前外流的文件就只剩
+# 水印这一句孤证，核不了真假。一个学期 180 天，正好覆盖「期末才发现外流」的窗口。
+FILE_ACCESS_KEEP_DAYS = 180
 
 
 def display_name(db: Session, user: User) -> str:
@@ -141,6 +145,52 @@ def log_operation(
             ip=ip,
             target_student_nos=nos_json,
         )
+    )
+
+
+def log_file_access(
+    db: Session, *,
+    source: str, file_id: int, user_no: str, user_name: str = "",
+    file_title: str = "", action: str = "download", ip: str | None = None,
+) -> None:
+    """记一条材料类的下发行（水印的验真凭据）
+
+    只 add，**不 commit**：这些下载接口往往还要 settle_topic、改计数，由调用方
+    在自己的 commit 里一起提交，别在这里替它决定事务边界。
+
+    `source` 用溯源页那套长名（certificate / leave_proof / evpass_license /
+    collection / student_remark），要和水印令牌里的短码（crt / lep / evl / col /
+    sra）分开：前者给人看和查询，后者每页要写 12 次，只能短。
+
+    顺手清一次过期记录：这张表没有定时任务，靠「每写一条就清一次」维持。
+    """
+    db.add(FileAccessLog(
+        user_no=user_no,
+        user_name=user_name,
+        source=source,
+        file_id=file_id,
+        file_title=(file_title or "")[:200],
+        action=action,
+        ip=ip,
+    ))
+    purge_file_access_logs(db)
+
+
+def log_user_file_access(
+    db: Session, user: User, *,
+    source: str, file_id: int, file_title: str = "",
+    action: str = "download", ip: str | None = None,
+) -> None:
+    """同一个动作，取件人是登录账号时的简写（省得每个接口都算一次展示名）"""
+    log_file_access(
+        db,
+        source=source,
+        file_id=file_id,
+        user_no=user.student_no,
+        user_name=account_name(db, user),
+        file_title=file_title,
+        action=action,
+        ip=ip,
     )
 
 

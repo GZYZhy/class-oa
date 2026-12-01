@@ -37,6 +37,7 @@ from ..services import (
     add_invisible_watermark,
     clip,
     log_operation,
+    log_user_file_access,
     make_watermark_token,
     notify,
     recipients,
@@ -252,6 +253,7 @@ def my_license(
     req_id: int,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    ip: str = Depends(get_client_ip),
 ):
     """学生查看自己的行驶证
 
@@ -272,6 +274,12 @@ def my_license(
     # 交给 FileResponse 处理文件名：它会按 RFC 5987 编码，中文名才不会炸
     # （别手拼 Content-Disposition，HTTP 头只装得下 latin-1）
     # 行驶证是学生传上来的 PDF，一样要能溯源：是 PDF 就盖水印，照片原样给
+    log_user_file_access(
+        db, user, source="evpass_license", file_id=req.id,
+        file_title=f"{req.brand or ''}{req.plate_number or ''} 行驶证".strip() or "行驶证",
+        action="view", ip=ip,
+    )
+    db.commit()
     return watermarked_download_response(
         file_path,
         # 显式给类型：猜不出来时 Starlette 兜底成 text/plain（见 utils/media_type.py）
@@ -849,6 +857,7 @@ def admin_license(
     req_id: int,
     user: User = Depends(committee_required),
     db: Session = Depends(get_db),
+    ip: str = Depends(get_client_ip),
 ):
     """班委及以上查看行驶证
 
@@ -864,6 +873,11 @@ def admin_license(
     if not file_path.exists():
         raise HTTPException(status_code=404, detail="行驶证文件不存在")
     # 行驶证是学生传上来的 PDF，一样要能溯源：是 PDF 就盖水印，照片原样给
+    log_user_file_access(
+        db, user, source="evpass_license", file_id=req.id,
+        file_title="行驶证", action="view", ip=ip,
+    )
+    db.commit()
     return watermarked_download_response(
         file_path,
         # 显式给类型：猜不出来时 Starlette 兜底成 text/plain（见 utils/media_type.py）

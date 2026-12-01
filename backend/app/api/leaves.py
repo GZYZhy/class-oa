@@ -41,6 +41,8 @@ from ..services import (
     clip,
     display_name,
     log_operation,
+    log_file_access,
+    log_user_file_access,
     make_watermark_token,
     notify,
     recipients,
@@ -391,6 +393,7 @@ def my_proof(
     leave_id: int,
     student: Student = Depends(get_current_student),
     db: Session = Depends(get_db),
+    ip: str = Depends(get_client_ip),
 ):
     """学生只能看自己的证明文件
 
@@ -407,6 +410,12 @@ def my_proof(
         raise HTTPException(status_code=404, detail="证明文件不存在")
     # 证明材料是学生传上来的 PDF，一样要能溯源：是 PDF 就盖水印，
     # 照片/Word 照旧原样给（见 utils/pdf_download）
+    log_file_access(
+        db, source="leave_proof", file_id=leave.id,
+        user_no=student.student_no, user_name=student.name or "",
+        file_title=f"{leave.student_name or student.name or '学生'}的请假证明", ip=ip,
+    )
+    db.commit()
     return watermarked_download_response(
         file_path,
         # 显式给类型：猜不出来时 Starlette 兜底成 text/plain，
@@ -575,6 +584,7 @@ def admin_proof(
     leave_id: int,
     user: User = Depends(committee_required),
     db: Session = Depends(get_db),
+    ip: str = Depends(get_client_ip),
 ):
     """班委/管理员看证明文件
 
@@ -590,6 +600,11 @@ def admin_proof(
     if not file_path.exists():
         raise HTTPException(status_code=404, detail="证明文件不存在")
     # 和申请人下到的是同一份文件，谁取走的靠水印认（班委、管理员都可能是取件人）
+    log_user_file_access(
+        db, user, source="leave_proof", file_id=leave.id,
+        file_title=f"{leave.student_name or '学生'}的请假证明", ip=ip,
+    )
+    db.commit()
     return watermarked_download_response(
         file_path,
         # 显式给类型：猜不出来时 Starlette 兜底成 text/plain，
