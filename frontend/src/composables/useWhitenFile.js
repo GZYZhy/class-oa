@@ -36,16 +36,19 @@ export function useWhitenFile() {
    * @param {File} file 原始文件
    * @param {string} strength 档位：黑白单据用 normal，彩色证件（行驶证、带红章的
    *   证明材料）必须用 preserve，否则底色和印章会被当阴影一起压白
+   * @param {Function} [onProgress] 送图进度 (loaded, total)，给页面上那行「正在处理」用
    * @returns {Promise<File>} 当下该用哪一份（提亮成功就是提亮版，否则原图）
    */
-  async function accept(file, strength = 'normal') {
+  async function accept(file, strength = 'normal', onProgress) {
     reset()
     origin.value = file
-    // PNG/WebP/GIF 可能是透明底电子签名，送进服务端会变成黑底，这里直接放过
+    // PNG/WebP/GIF 可能是透明底电子签名，送进服务端会变成黑底，这里直接放过。
+    // 注意判断的是**原始文件**的类型：enhanceFile 内部会先压成 JPEG，压过之后
+    // 就分不出是不是透明底了
     if (!shouldWhitenPhoto(file)) return file
     whitening.value = true
     try {
-      const result = await enhanceFile(file, strength)
+      const result = await enhanceFile(file, strength, onProgress)
       if (result) {
         whitened.value = result
         useWhiten.value = true

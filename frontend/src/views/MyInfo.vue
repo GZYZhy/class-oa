@@ -154,7 +154,7 @@
                   <div class="sign-actions">
                     <el-button type="primary" :loading="mySign.uploading" @click="pickSign">
                       {{ mySign.uploading
-                        ? `上传中 ${mySign.progress}%`
+                        ? (mySign.progress ? `上传中 ${mySign.progress}%` : '处理中…')
                         : (mySign.uploaded ? '重新上传' : '上传签字图') }}
                     </el-button>
                     <el-button :disabled="mySign.uploading" @click="signPadVisible = true">
@@ -1150,7 +1150,11 @@ async function handleSignPicked(e) {
   try {
     // 拍/扫来的签名，阴影和发黄会把「白底」变成灰底，打印出来一片脏。
     // 这里不给开关：PNG/WebP 多半是透明底电子签名，shouldWhitenPhoto 会放过它们
-    const toUpload = shouldWhitenPhoto(file) ? await whitenOrOriginal(file) : file
+    const toUpload = shouldWhitenPhoto(file)
+      ? await whitenOrOriginal(file, 'normal', (loaded, total) => {
+          mySign.progress = total ? Math.round((loaded / total) * 100) : 0
+        })
+      : file
     await uploadSignImage(me.value.id, toUpload, (loaded, total) => {
       mySign.progress = total ? Math.round((loaded / total) * 100) : 0
     })

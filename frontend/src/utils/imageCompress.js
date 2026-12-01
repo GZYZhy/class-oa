@@ -94,10 +94,14 @@ export async function compressImage(file, options = {}) {
     // 压完没变小就不折腾了
     if (!blob || blob.size >= file.size) return file
 
-    return new File([blob], jpegName(file.name), {
+    const out = new File([blob], jpegName(file.name), {
       type: 'image/jpeg',
       lastModified: Date.now()
     })
+    // 打个标记：已经压过一遍的图别再压第二次（收集表是「先压再送去处理」，
+    // 处理结果还要传一遍，两处都调 compressImage，没标记就会重复解码+重编码）
+    out.__compressed = true
+    return out
   } catch (e) {
     return file
   }

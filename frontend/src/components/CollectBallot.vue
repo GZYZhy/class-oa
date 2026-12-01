@@ -115,9 +115,13 @@
                 按扫描件处理
               </span>
             </div>
-            <div v-if="entry.whitening" class="cb-sub">正在处理…</div>
+            <!-- 处理阶段也走这条进度条：这一段的百分比是「图传上去没有」，服务端
+                 算的时候没有进度，退成不确定态 —— 总比只甩一行「正在处理…」强 -->
+            <div v-if="entry.whitening" class="cb-sub">
+              处理中{{ entry.percent != null ? ` ${entry.percent}%` : '' }}…
+            </div>
             <el-progress
-              v-else-if="entry.uploading"
+              v-if="entry.uploading || entry.whitening"
               :percentage="entry.percent ?? 0"
               :indeterminate="entry.percent === null"
               :stroke-width="5"
@@ -359,6 +363,7 @@ async function onFilesPicked(question, picked) {
     ElMessage.warning(`这题最多 ${maxFiles} ${unit}，已选择前 ${slots} 个`)
   }
 
+  const created = []
   for (const file of files) {
     if (isImage) {
       if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
@@ -378,8 +383,8 @@ async function onFilesPicked(question, picked) {
     }
     const entry = reactive({
       key: `up-${entrySeq++}`,
-      // 原图单独留一份：prompt 模式下用户随时可能切回来，切回来要的是没被提亮
-      // 也没被压缩的那一张
+      // 原始照片单独留一份：处理失败时退回它，重新处理也从它开始
+      // （真正上传的是压过的那一份，见 sourceFile）
       originalFile: file,
       file,
       previewUrl: isImage ? URL.createObjectURL(file) : '',
@@ -393,26 +398,49 @@ async function onFilesPicked(question, picked) {
       // 白化为 null 表示这张没提亮：策略是 off，或者服务端没处理成功
       whitening: false,
       whitenCandidate: null,
+      // 处理前压过的那一份：切回「原图」时传它，别把 5MB 的原始照片再传一遍
+      sourceFile: null,
       useWhiten: false
     })
     draft[question.id].push(entry)
-    if (isImage && whitenModeOf(question) !== 'off') {
-      await applyWhiten(entry)
-    }
-    await uploadEntry(question, entry)
+    created.push(entry)
   }
+
+  // 处理好一张传一张，但两两并行：处理是服务端的 CPU 活儿，十几张一起塞进去
+  // 只会互相拖慢；完全串行又要排队等，手机上一次选三张就能明显感觉到
+  const queue = created.slice()
+  await Promise.all(
+    Array.from({ length: Math.min(2, queue.length) }, async () => {
+      for (let entry = queue.shift(); entry; entry = queue.shift()) {
+        if (isImage && whitenModeOf(question) !== 'off') await applyWhiten(entry)
+        await uploadEntry(question, entry)
+      }
+    })
+  )
 }
 
 /**
  * 提亮这张图
+ *
+ * **先在本机压小再送去处理**：手机原图 5~8MB，整张往返两趟要十几秒；压到 1MB
+ * 上下再传，服务端的解码和算法也快得多。压过的图带 __compressed 标记，上传那步
+ * 不会重复解码。
  *
  * 失败就什么都不做（whitenCandidate 保持 null），继续传原图 —— 美化不能挡路。
  * force 模式下也不额外提示：提交人没有别的选择，报个错只是徒增焦虑。
  */
 async function applyWhiten(entry) {
   entry.whitening = true
+  entry.percent = null
   try {
-    const whitened = await whitenFile(entry.originalFile)
+    const source = await compressImage(entry.originalFile)
+    entry.sourceFile = source
+    entry.file = source
+    // 处理阶段也报进度：送图这一段是实打实的传输，服务端算的时候没有进度可报
+    entry.percent = 0
+    const whitened = await whitenFile(source, 'normal', (loaded, total) => {
+      entry.percent = total ? Math.min(100, Math.round((loaded / total) * 100)) : null
+    })
     if (!whitened) return
     entry.whitenCandidate = whitened
     entry.useWhiten = true
@@ -421,12 +449,15 @@ async function applyWhiten(entry) {
     entry.previewUrl = URL.createObjectURL(whitened)
   } finally {
     entry.whitening = false
+    // 交给上传那一段重新从 0 数
+    entry.percent = null
   }
 }
 
 /** 切「提亮 / 原图」：换了文件就必须重传，token 绑的是已经落到服务端那一份 */
 async function onWhitenChange(question, entry, use) {
-  const next = use ? entry.whitenCandidate : entry.originalFile
+  // 切回「原图」用的是压过的那一份：原始 5MB 的原图再传一遍纯属浪费
+  const next = use ? entry.whitenCandidate : (entry.sourceFile || entry.originalFile)
   if (!next) return
   entry.file = next
   if (entry.previewUrl) URL.revokeObjectURL(entry.previewUrl)
@@ -443,8 +474,9 @@ async function uploadEntry(question, entry) {
   try {
     let file = entry.file
     if (isImage) {
-      // 压缩是优化：失败会退回原文件（见 imageCompress.js）
-      file = await compressImage(entry.file)
+      // 压缩是优化：失败会退回原文件（见 imageCompress.js）。已经压过的（处理前
+      // 压的那一份）跳过，别为同一张图再解一次码、再糊一遍
+      file = file.__compressed ? file : await compressImage(entry.file)
       if (file.size > IMAGE_MAX_MB * 1024 * 1024) {
         entry.error = `图片超过 ${IMAGE_MAX_MB}MB，请换一张`
         return

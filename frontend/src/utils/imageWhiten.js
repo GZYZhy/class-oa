@@ -1,4 +1,5 @@
 import { enhanceImage, whitenImage } from '@/api/scan'
+import { compressImage } from './imageCompress'
 
 /**
  * 上传前的图片提亮
@@ -15,15 +16,30 @@ function jpegName(file) {
 }
 
 /**
+ * 送去服务端之前先在本机压到长边 2000
+ *
+ * 手机原图 5~8MB，整张往返一趟要十几秒；服务端解码和算法也按像素数走，4000px
+ * 的原图算完再被压回 2000px，等于白算一遍。压过之后最终库存的尺寸不变，看着
+ * 也不会更糊。
+ *
+ * 已经压过的（compressImage 打的 __compressed 标记）原样返回，不重复解码。
+ */
+async function shrink(file) {
+  if (!file || !(file.type || '').startsWith('image/')) return file
+  return compressImage(file)
+}
+
+/**
  * 把一张图送去白化
  *
  * @param {File|Blob} file 原始图片
  * @param {string} strength light / normal / strong / preserve
+ * @param {Function} [onProgress] 送图进度 (loaded, total)
  * @returns {Promise<File|null>} 白化后的 JPEG 文件；失败返回 null
  */
-export async function whitenFile(file, strength = 'normal') {
+export async function whitenFile(file, strength = 'normal', onProgress) {
   try {
-    const blob = await whitenImage(file, strength)
+    const blob = await whitenImage(await shrink(file), strength, onProgress)
     if (!blob || !blob.size) return null
     return new File([blob], jpegName(file), { type: 'image/jpeg' })
   } catch (error) {
@@ -40,11 +56,12 @@ export async function whitenFile(file, strength = 'normal') {
  *
  * @param {File|Blob} file 原始图片
  * @param {string} strength light / normal / strong / preserve
+ * @param {Function} [onProgress] 送图进度 (loaded, total)
  * @returns {Promise<File|null>} 处理后的 JPEG 文件；失败返回 null
  */
-export async function enhanceFile(file, strength = 'normal') {
+export async function enhanceFile(file, strength = 'normal', onProgress) {
   try {
-    const blob = await enhanceImage(file, strength)
+    const blob = await enhanceImage(await shrink(file), strength, true, onProgress)
     if (!blob || !blob.size) return null
     return new File([blob], jpegName(file), { type: 'image/jpeg' })
   } catch (error) {
@@ -87,7 +104,7 @@ export function shouldWhitenPhoto(file) {
  * 与 whitenFile 的唯一区别：它保证**一定**返回一个 File，失败时就是原文件本身。
  * 这样调用点不用写 `whitened || file`，少一处忘记兜底的机会。
  */
-export async function whitenOrOriginal(file, strength = 'normal') {
+export async function whitenOrOriginal(file, strength = 'normal', onProgress) {
   if (!isImageFile(file)) return file
-  return (await whitenFile(file, strength)) || file
+  return (await whitenFile(file, strength, onProgress)) || file
 }
