@@ -1353,9 +1353,9 @@ async def extract_watermark_from_pdf(
             "token": token,
             "verify_error": verify_error,
             "message": (
-                "这份文件不是本系统签发的（可能来自另一个实例），不能作为本班的溯源依据"
+                "此文件不是来自本系统"
                 if verify_error.startswith("不是本实例")
-                else "令牌签名校验失败：账号、时间或文件号被改过，不能作为溯源依据"
+                else "签名校验失败：令牌被修改"
             ),
         }
 

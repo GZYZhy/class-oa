@@ -311,6 +311,11 @@ async function handleFileChange(file) {
     source = await acceptLicense(file.raw, 'preserve', (loaded, total) => {
       licensePercent.value = total ? Math.min(100, Math.round((loaded / total) * 100)) : null
     })
+  } catch (e) {
+    // 处理是"锦上添花"，真出异常也不该让选图卡死：提示一句、清空，让用户重选
+    ElMessage.error(e?.response?.data?.detail || e?.message || '证件照片处理失败，请重新选择')
+    form.license = null
+    return
   } finally {
     licensePercent.value = null
   }
