@@ -1741,7 +1741,7 @@ def _resolve_check_code(
     if parsed is None:
         raise HTTPException(
             status_code=400,
-            detail="校验码不对：位数或字符没对上，请对着材料上的码再抄一遍",
+            detail="校验码无效",
         )
     kind, poll_id, record_id, _given = parsed
     poll = db.query(Poll).filter(Poll.id == poll_id).first()
@@ -1753,15 +1753,13 @@ def _resolve_check_code(
 
     if kind == "tally":
         if poll is None:
-            # 这一场被删掉了：报告存档也跟着删了，没有可核的原件
-            raise HTTPException(
-                status_code=404,
-                detail="这一场选举已被删除（库里查不到码里的场次号），没有可核的计票报告",
-            )
+            # 这一场被删掉了：报告存档也跟着删了，没有可核的原件。
+            # 这一种单独说清楚 —— 它不是「抄错了」，而是纸的出处已经没了
+            raise HTTPException(status_code=404, detail="本场选举已被删除")
         if poll.mode != "ballot":
-            raise HTTPException(status_code=404, detail="这个号对应的不是选票模式的投票")
+            raise HTTPException(status_code=404, detail="校验码无效")
         if poll.tally_report_at is None:
-            raise HTTPException(status_code=404, detail="这一场还没有生成计票报告，没有可核的纸")
+            raise HTTPException(status_code=404, detail="校验码无效")
         return kind, poll, None, None, 0
 
     submission = (
@@ -1774,14 +1772,10 @@ def _resolve_check_code(
     )
     if submission is None:
         if poll is None:
-            raise HTTPException(
-                status_code=404,
-                detail="这张选票所属的选举已被删除（库里查不到码里的场次号），调不出应有的票面",
-            )
-        raise HTTPException(
-            status_code=404,
-            detail="这场选举里没有这个号的选票：可能码抄错了，也可能这张票已被删掉",
-        )
+            raise HTTPException(status_code=404, detail="本场选举已被删除")
+        # 场次还在、票没了：可能号抄错了，也可能这张票被删了，不细分 ——
+        # 结论都是这串码不作数
+        raise HTTPException(status_code=404, detail="校验码无效")
     # 第几张/共几张要按导出时同一套顺序重算，否则章上的数字对不上纸
     ordered = sorted(
         db.query(PollBallotSubmission)
