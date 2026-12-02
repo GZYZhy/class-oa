@@ -1741,7 +1741,7 @@ def _resolve_check_code(
     if parsed is None:
         raise HTTPException(
             status_code=400,
-            detail="校验码不对：位数或字符没对上，请对着票面再抄一遍",
+            detail="校验码不对：位数或字符没对上，请对着材料上的码再抄一遍",
         )
     kind, poll_id, record_id, _given = parsed
     poll = db.query(Poll).filter(Poll.id == poll_id).first()
@@ -1797,25 +1797,32 @@ def _resolve_check_code(
 
 @router.get(
     "/code-lookup",
-    summary="按校验码调出选票/计票报告应有的样子（仅管理员）",
+    summary="按校验码调出材料应有的样子（仅管理员）",
 )
 def lookup_by_check_code(
     code: str = Query(..., description="票面章里／报告落款处的校验码"),
     db: Session = Depends(get_db),
     _: User = Depends(admin_required),
 ):
-    """输码查记录：这串码指向的那张票／那份报告，本来应该长什么样
+    """输码查记录：这串码指向的那份材料，本来应该长什么样
 
     纸质件没法重算摘要，只能反过来查库 —— 拿着手里的纸对着屏幕上的记录逐项
-    核：票名、投票人、勾选、章上四数、日期都对得上，就说明纸上的字没人动过。
+    核：名称、当事人、勾选、章上几个数、日期都对得上，就说明纸上的字没人动过。
 
     只给元信息，「应有的样子」另外走 `/code-lookup/pdf`。
+
+    **返回里的 label / pdf_label 是给界面直接显示的名字**（「选票」「计票报告」，
+    「票面」「报告」）。前端不按 kind 写死文案：以后新增一种印了校验码的材料，
+    在这里给上这两个词就行，页面不用改。
     """
     kind, poll, submission, index, total = _resolve_check_code(db, code)
 
     if kind == "tally":
         return {
             "kind": "tally",
+            # 界面直接显示的名字，别让前端按 kind 写死
+            "label": "计票报告",
+            "pdf_label": "报告",
             "code": code.strip().upper(),
             "poll_id": poll.id,
             "title": poll.title,
@@ -1833,6 +1840,8 @@ def lookup_by_check_code(
     )
     return {
         "kind": "ballot",
+        "label": "选票",
+        "pdf_label": "票面",
         "code": code.strip().upper(),
         "poll_id": poll.id,
         "title": poll.title,
@@ -1859,7 +1868,7 @@ def lookup_by_check_code(
 
 @router.get(
     "/code-lookup/pdf",
-    summary="按校验码取「应有票面／报告」（仅管理员）",
+    summary="按校验码取「应有材料」（仅管理员）",
 )
 def lookup_by_check_code_pdf(
     code: str = Query(..., description="票面章里／报告落款处的校验码"),

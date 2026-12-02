@@ -5962,11 +5962,11 @@ App 里显示的 6 位码对得上，才把密钥搬到账号上并生成恢复�
 - `200` `WatermarkExtractResponse` — 成功
   - 字段：`found`、`token`、`file_id`、`user_no`、`user_name`、`file_title`、`accessed_at`、`source_type`、`export_type`、`export_scope`、`export_status`、`export_reviewer`、`action`、`ip`、`log_matched`、`file_deleted`、`verify_error`、`candidates`、`message`
 
-### 按校验码调出选票/计票报告应有的样子（仅管理员）
+### 按校验码调出材料应有的样子（仅管理员）
 
 `GET /api/admin/code-lookup`
 
-输码查记录：这串码指向的那张票／那份报告，本来应该长什么样 纸质件没法重算摘要，只能反过来查库 —— 拿着手里的纸对着屏幕上的记录逐项 核：票名、投票人、勾选、章上四数、日期都对得上，就说明纸上的字没人动过。 只给元信息，「应有的样子」另外走 `/code-lookup/pdf`。
+输码查记录：这串码指向的那份材料，本来应该长什么样 纸质件没法重算摘要，只能反过来查库 —— 拿着手里的纸对着屏幕上的记录逐项 核：名称、当事人、勾选、章上几个数、日期都对得上，就说明纸上的字没人动过。 只给元信息，「应有的样子」另外走 `/code-lookup/pdf`。 **返回里的 label / pdf_label 是给界面直接显示的名字**（「选票」「计票报告」， 「票面」「报告」）。前端不按 kind 写死文案：以后新增一种印了校验码的材料， 在这里给上这两个词就行，页面不用改。
 
 **参数**
 
@@ -5978,7 +5978,7 @@ App 里显示的 6 位码对得上，才把密钥搬到账号上并生成恢复�
 
 - `200` — 成功
 
-### 按校验码取「应有票面／报告」（仅管理员）
+### 按校验码取「应有材料」（仅管理员）
 
 `GET /api/admin/code-lookup/pdf`
 
