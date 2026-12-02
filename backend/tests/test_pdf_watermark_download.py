@@ -78,6 +78,32 @@ def test_the_pdf_remark_attachment_carries_a_watermark(b):
     assert parsed["user_no"] == ADMIN_NO
 
 
+def test_remark_attachment_preview_and_download_are_logged_apart(b):
+    """预览记「查看」、点下载再记一条「下载」—— 前端默认走预览，别一打开就当成下载"""
+    sid = _sid(b)
+    assert b.client.put(
+        f"/api/students/{sid}",
+        files={"remark_new_attachments": ("备注.pdf", PDF_REAL, "application/pdf")},
+    ).status_code < 300
+
+    rows = lambda: b.rows(
+        "SELECT action FROM file_access_logs WHERE source = 'student_remark' ORDER BY id"
+    )
+    assert [a for (a,) in rows()] == []
+
+    # 预览：inline
+    preview = b.client.get(f"/api/students/{sid}/remark-attachments/0")
+    assert preview.status_code == 200
+    assert preview.headers["content-disposition"].startswith("inline")
+    assert [a for (a,) in rows()] == ["view"]
+
+    # 下载：attachment，并且再记一笔 download
+    saved = b.client.get(f"/api/students/{sid}/remark-attachments/0?download=true")
+    assert saved.status_code == 200
+    assert saved.headers["content-disposition"].startswith("attachment")
+    assert [a for (a,) in rows()] == ["view", "download"]
+
+
 def test_a_png_remark_attachment_is_untouched(b):
     """水印只盖 PDF：图片一个字节都不该动（改了就成不了图）"""
     png = png_bytes()

@@ -88,7 +88,7 @@ from ..services import (
     TOKEN_SOURCE_POLL_BALLOT,
     TOKEN_SOURCE_POLL_TALLY,
     TOKEN_SOURCE_STUDENT_REMARK,
-    extract_watermark,
+    extract_watermarks,
     list_all_resources,
     list_share_links,
     log_operation,
@@ -1335,29 +1335,69 @@ async def extract_watermark_from_pdf(
     if len(content) > 50 * 1024 * 1024:
         return {"found": False, "message": "文件过大（上限 50MB）"}
 
-    token = extract_watermark(content)
-    if not token:
+    tokens = extract_watermarks(content)
+    if not tokens:
         return {"found": False, "message": "未检测到水印"}
 
-    parsed = parse_watermark_token(token)
-    if not parsed:
-        return {"found": False, "message": f"水印格式无法解析：{token}"}
+    # 逐组验签：一份文件里可能有多组令牌（被拼接过、被两个实例各打过一次、
+    # 或者只删掉了其中一处）。通过的才可能是「本实例签发过」的那一组，
+    # 没通过的单独留一份，最后作为冲突提示报出来
+    passed: list[tuple[str, dict]] = []
+    rejected: list[tuple[str, dict, str]] = []
+    for candidate in tokens:
+        item = parse_watermark_token(candidate)
+        if not item:
+            continue
+        error = verify_watermark_token(item)
+        if error:
+            rejected.append((candidate, item, error))
+        else:
+            passed.append((candidate, item))
 
-    # 签名验真。不做这一步的话，任何人都能把别人的令牌抄一份塞进自己做的 PDF，
-    # 或者从别的班（另一个实例）拿一份过来，让系统指认一个无辜的人 —— 误指比
-    # 查不到更糟，所以验不过就直接停在这里，不再往下查表
-    verify_error = verify_watermark_token(parsed)
-    if verify_error:
+    def _candidates() -> list[dict]:
+        rows = [
+            {
+                "token": candidate, "verify_error": "",
+                "user_no": item["user_no"], "timestamp": item["timestamp"],
+                "source": item["source"], "file_id": item["file_id"],
+            }
+            for candidate, item in passed
+        ]
+        rows += [
+            {
+                "token": candidate, "verify_error": error,
+                "user_no": item["user_no"], "timestamp": item["timestamp"],
+                "source": item["source"], "file_id": item["file_id"],
+            }
+            for candidate, item, error in rejected
+        ]
+        return rows
+
+    if not passed:
+        # 一组都没验过：报第一组的原因，**不再往下查表** —— 拿不可信的编号去
+        # 查本库，只会把无辜的人指出来
+        token, parsed, verify_error = rejected[0]
         return {
             "found": True,
             "token": token,
             "verify_error": verify_error,
+            "candidates": _candidates(),
             "message": (
                 "此文件不是来自本系统"
                 if verify_error.startswith("不是本实例")
                 else "签名校验失败：令牌被修改"
             ),
         }
+
+    token, parsed = passed[0]
+    verify_error = ""
+    # 多组都验过但内容不同 = 拼接过或重复导出；有效与无效混杂 = 有人动过手
+    conflict = ""
+    if len(passed) > 1:
+        conflict = f"文件里有 {len(passed)} 组水印且互相矛盾，可能被拼接过或重复导出"
+    if rejected:
+        conflict = f"{conflict}；同时存在验证失败的水印条目" if conflict else \
+            "同时存在验证失败的水印条目"
 
     # 试着从数据库里把人和文件的详细信息捞出来，方便管理员直接看
     user_row = db.query(User).filter(User.student_no == parsed["user_no"]).first()
@@ -1661,6 +1701,10 @@ async def extract_watermark_from_pdf(
     else:
         message = "水印提取成功"
 
+    if conflict:
+        # 冲突不该被「主结论」盖住：一份被拼过的文件，光说「某人某时下载」是不完整的
+        message = f"{message}；{conflict}"
+
     return {
         "found": True,
         "token": token,
@@ -1678,6 +1722,7 @@ async def extract_watermark_from_pdf(
         "ip": ip,
         "log_matched": log_matched,
         "file_deleted": file_deleted,
+        "candidates": _candidates(),
         "message": message,
     }
 

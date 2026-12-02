@@ -680,6 +680,7 @@ async def update_student_api(
 def download_remark_attachment(
     student_id: int,
     index: int,
+    download: bool = False,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
     ip: str = Depends(get_client_ip),
@@ -710,9 +711,11 @@ def download_remark_attachment(
     display_name = item.get("name", safe_name)
     # 备注附件里可能有 PDF（证明材料复印件之类），出系统时一律留痕：
     # 令牌记「谁取走的」，file_id 挂在学生身上（来源码 sra）
+    # 预览与下载分开记：前端默认走预览（inline），点「下载」才带 download=true
     log_user_file_access(
         db, user, source="student_remark", file_id=student.id,
-        file_title=f"{student.name}的备注附件：{display_name}", ip=ip,
+        file_title=f"{student.name}的备注附件：{display_name}",
+        action="download" if download else "view", ip=ip,
     )
     db.commit()
     return watermarked_download_response(
@@ -722,6 +725,7 @@ def download_remark_attachment(
         token=make_watermark_token(
             student.id, user.student_no, source=TOKEN_SOURCE_STUDENT_REMARK,
         ),
+        disposition="attachment" if download else "inline",
     )
 
 
