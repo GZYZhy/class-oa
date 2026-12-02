@@ -2,12 +2,17 @@
 
 三道防线，一道比一道难拆：
 
-1. **多通道**：同一份令牌写进四个互不相干的地方 —— 内容流（每页 12 处）、
-   /Info 的 Keywords 与 Subject、XMP 元数据、文档目录的 PieceInfo 自定义键。
-   常见的「打开 PDF 删掉那段小字」只能清掉第一处，其余三处还在。
+1. **多通道**：令牌写进三个互不相干的地方 —— 正文（1pt 不可见文本，每页 12 处）、
+   XMP 元数据、文档目录的 PieceInfo 自定义键。常见的「打开 PDF 删掉那段小字」
+   只能清掉第一处。
+
+   **故意不写 /Info 的 Keywords 与 Subject**：那两处会直接显示在阅读器的
+   「文档属性」面板里，等于告诉去水印的人「这里有三段乱码，删掉它」——
+   通道再多也不该把入口指给对手。
 2. **拆段**：令牌按字符交错拆成三段（第 0/3/6… 个字符、第 1/4/7…、第 2/5/8…），
-   每处写的是 `~1…` `~2…` `~3…` 三个碎片。任何单个碎片都不是可读的令牌，
-   按 `OAWM2` 关键词全局搜索并删除这条路直接失效 —— 得先知道交错规则。
+   **且不带任何段标记**（不写 `~1` `~2`）。序号靠「这一行在页面的第几行、
+   哪一列」还原：不知道切分规则的人，看到的只是一串乱码，既搜不到 `OAWM2`，
+   也没有可照抄的标记去正则全局替换。
 3. **签名**：令牌里带 8 位实例码和 10 位 HMAC 截断签名。签名密钥只在本实例的
    data/.watermark.json 里，所以
    · 伪造：改任何一段（账号 / 时间 / 文件号）都算不出对应签名；
@@ -24,8 +29,8 @@
 不兼容旧格式：旧令牌（OA-WM:…）没有实例码和签名，验不了真假，新版本一律不认。
 水印是「事后追责」用的，宁可认不出，也不能认错。
 
-代价：拆段后的碎片肉眼和 get_text() 里都是一串乱码，PDF 体积每页多一两百字节，
-可以忽略。
+代价：拆段后的碎片在 get_text() 里是一串乱码（1pt 文本不显示，所以看着不影响阅读），
+PDF 体积每页多一两百字节，可以忽略。
 """
 
 import hashlib
@@ -89,10 +94,6 @@ TOKEN_PATTERN = re.compile(
     rf"{re.escape(TOKEN_PREFIX)}([0-9a-f]{{8}})\.([a-z]{{2,4}})\.(\d+)\.(\d+)"
     rf"\.([0-9a-f]{{10}})\.([A-Za-z0-9._%~-]+)"
 )
-
-# 段标记：~1 / ~2 / ~3 后面跟这一段交错切出来的字符
-SEG_PATTERN = re.compile(r"~([123])([A-Za-z0-9._%~-]+)")
-
 
 # ---------- 实例身份与签名 ----------
 
@@ -204,26 +205,24 @@ def verify_watermark_token(parsed: dict) -> str:
     return ""
 
 
-# ---------- 拆段：交错切分 ----------
+# ---------- 拆段：交错切分，且不写任何标记 ----------
 
 def _split_token(token: str) -> list[str]:
-    """把令牌按字符交错拆成三段
+    """把令牌按字符交错拆成三段（**不带标记**）
 
     段 1 = 第 0/3/6… 个字符，段 2 = 第 1/4/7…，段 3 = 第 2/5/8…。
-    交错而不是首尾切，是为了让**每一段都读不出前缀** —— 首尾切的话第一段仍是
-    「OAWM2.3f9a」，按关键词全局替换照样命中；交错之后任何一段都是乱码碎片。
+
+    两个刻意的地方：
+    · 交错而不是首尾切 —— 首尾切的话第一段仍是「OAWM2.3f9a」，按关键词全局替换照样命中；
+    · **不加 `~1` 这类段标记** —— 加了就等于在页面上明写「这里是水印、共三段」，
+      看一眼属性面板或提取文本就能照着替换。现在这三段是不带任何标记的乱码，
+      序号靠「写在哪一行」还原，不知道切分规则就拼不回去。
     """
-    return [f"~{i + 1}{token[i::SEG_TOTAL]}" for i in range(SEG_TOTAL)]
+    return [token[i::SEG_TOTAL] for i in range(SEG_TOTAL)]
 
 
-def _join_segments(text: str) -> str | None:
-    """从文本里找回三段碎片并拼回令牌；缺段返回 None（说明这一处不完整）"""
-    parts: dict[int, str] = {}
-    for number, body in SEG_PATTERN.findall(text or ""):
-        parts.setdefault(int(number), body)
-    if len(parts) < SEG_TOTAL:
-        return None
-    segments = [parts[i + 1] for i in range(SEG_TOTAL)]
+def _interleave(segments: list[str]) -> str:
+    """三段交错字符合并回令牌（_split_token 的逆运算）"""
     out: list[str] = []
     for index in range(max(len(seg) for seg in segments)):
         for seg in segments:
@@ -233,14 +232,6 @@ def _join_segments(text: str) -> str | None:
 
 
 # ---------- 写入 ----------
-
-def _channel_payload(token: str) -> str:
-    """非内容流通道写的东西：三段碎片用空格隔开，拼起来就是完整令牌
-
-    每个通道都写**完整的三段**，不做「A 通道放第一段、B 通道放第二段」——
-    那样任意一处损坏就再也拼不出来，太脆。
-    """
-    return " ".join(_split_token(token))
 
 
 XMP_NS = "https://class-oa.local/ns/wm/1.0/"
@@ -285,7 +276,6 @@ def add_invisible_watermark(pdf_bytes: bytes, token: str) -> bytes:
     按 24 处/页逐处写，7 页要 1.9 秒，而这是用户等首字节的路径。
     """
     segments = _split_token(token)
-    payload = " ".join(segments)
 
     doc = fitz.open(stream=pdf_bytes, filetype="pdf")
 
@@ -309,19 +299,15 @@ def add_invisible_watermark(pdf_bytes: bytes, token: str) -> bytes:
                 lineheight=rect.height / rows,
             )
 
-    # 通道 2：/Info 的 Keywords 与 Subject（最常见的两处元数据）
-    doc.set_metadata({
-        "keywords": payload,
-        "subject": payload,
-    })
+    # 通道 2：XMP 元数据（Adobe 扩展块）。**不写 /Info 的 Keywords / Subject**：
+    # 那两处会直接显示在阅读器的「文档属性」里（关键帧就是一张截图：关键词一栏
+    # 明晃晃一串 ~1…），等于告诉去水印的人「这里有东西，而且是三段」
+    _stamp_xmp(doc, token)
 
-    # 通道 3：XMP 元数据（Adobe 扩展块，和 /Info 是两套东西，只清 /Info 清不掉它）
-    _stamp_xmp(doc, payload)
-
-    # 通道 4：文档目录上的自定义键（PieceInfo 的用法）。PDF 阅读器不认识就会
-    # 原样跳过，不影响打开；但它是文件结构的一部分，删元数据的工具一般不管它
+    # 通道 3：文档目录上的自定义键（PieceInfo 的用法）。阅读器不认识就原样跳过，
+    # 不影响打开；但它是文件结构的一部分，属性面板看不到，删元数据的工具一般不管
     try:
-        doc.xref_set_key(doc.pdf_catalog(), "OAWM", f"({payload})")
+        doc.xref_set_key(doc.pdf_catalog(), "OAWM", f"({token})")
     except Exception:  # noqa: BLE001 —— 通道失败不影响其它通道，水印少一处而已
         pass
 
@@ -335,16 +321,42 @@ def add_invisible_watermark(pdf_bytes: bytes, token: str) -> bytes:
 
 # ---------- 提取 ----------
 
-def _token_from_text(text: str) -> str | None:
-    """从一段文本里找令牌：先当完整令牌找，再试着拼三段碎片"""
-    if not text:
-        return None
-    m = TOKEN_PATTERN.search(text)
-    if m:
-        return m.group(0)
-    joined = _join_segments(text)
-    if joined:
-        m = TOKEN_PATTERN.search(joined)
+def _page_fragments(page) -> list[str]:
+    """取出页面上 1pt 的字（就是水印碎片），按列分开、每列从上到下
+
+    碎片没有标记，靠「字号 1pt + 写在哪一列」定位：
+    · 正文字号不可能这么小，按字号筛不会误伤正文；
+    · 两列各写 6 行，行序就是段序（1,2,3,1,2,3），按位置还原比看标记更可靠。
+    """
+    spans: list[tuple[float, float, str]] = []
+    try:
+        data = page.get_text("dict")
+    except Exception:  # noqa: BLE001
+        return []
+    for block in data.get("blocks", []):
+        for line in block.get("lines", []):
+            for span in line.get("spans", []):
+                text = (span.get("text") or "").strip()
+                if text and span.get("size", 99) <= 1.2:
+                    spans.append((span["bbox"][0], span["bbox"][1], text))
+    if not spans:
+        return []
+
+    mid = page.rect.width / 2
+    columns: list[list[str]] = [[], []]
+    for x0, _y0, text in sorted(spans, key=lambda it: it[1]):
+        columns[0 if x0 < mid else 1].append(text)
+    return [text for column in columns for text in column]
+
+
+def _token_from_fragments(fragments: list[str]) -> str | None:
+    """把碎片按「每三段一组」拼回去；拼出来的东西还要过一遍令牌正则
+
+    跨列组合会拼出乱码，正则直接不认 —— 不需要额外判断列边界。
+    """
+    for start in range(0, max(len(fragments) - SEG_TOTAL + 1, 0), SEG_TOTAL):
+        token = _interleave(fragments[start:start + SEG_TOTAL])
+        m = TOKEN_PATTERN.search(token)
         if m:
             return m.group(0)
     return None
@@ -353,10 +365,10 @@ def _token_from_text(text: str) -> str | None:
 def extract_watermark(pdf_bytes: bytes) -> str | None:
     """从 PDF 里提取水印令牌，找不到返回 None
 
-    依次扫四个通道，任何一个能拼出完整令牌就返回：
-    内容流 → /Info（Keywords + Subject）→ XMP → PieceInfo。
-    顺序按「最常见」排，不是按可信度 —— 四处的令牌本来就是一个字符串，
-    可信度靠签名判定（见 verify_watermark_token）。
+    三个通道依次试，谁先拼出完整令牌就返回：
+    正文碎片（1pt 不可见文本）→ XMP → 文档目录自定义键。
+    **/Info 的 Keywords / Subject 里没有水印**：那两处会显示在「文档属性」面板上，
+    等于直接告诉别人去哪儿删。
     """
     try:
         doc = fitz.open(stream=pdf_bytes, filetype="pdf")
@@ -364,32 +376,26 @@ def extract_watermark(pdf_bytes: bytes) -> str | None:
         return None
 
     try:
-        # 1. 内容流
+        # 1. 正文碎片
         for page in doc:
-            token = _token_from_text(page.get_text())
+            token = _token_from_fragments(_page_fragments(page))
             if token:
                 return token
 
-        # 2. /Info
-        meta = doc.metadata or {}
-        token = _token_from_text(f"{meta.get('keywords') or ''} {meta.get('subject') or ''}")
-        if token:
-            return token
-
-        # 3. XMP
+        # 2. XMP（完整令牌）
         try:
-            token = _token_from_text(doc.get_xml_metadata() or "")
+            m = TOKEN_PATTERN.search(doc.get_xml_metadata() or "")
         except Exception:  # noqa: BLE001
-            token = None
-        if token:
-            return token
+            m = None
+        if m:
+            return m.group(0)
 
-        # 4. 目录自定义键
+        # 3. 目录自定义键（完整令牌）
         try:
             _kind, value = doc.xref_get_key(doc.pdf_catalog(), "OAWM")
-            token = _token_from_text(value or "")
         except Exception:  # noqa: BLE001
-            token = None
-        return token
+            value = ""
+        m = TOKEN_PATTERN.search(value or "")
+        return m.group(0) if m else None
     finally:
         doc.close()
