@@ -1302,7 +1302,8 @@ watch(
  * 同一份报告从两个入口存下来会像两份。文件名统一按后者，报告标题只印在纸面上。
  */
 function reportFileName() {
-  return `计票报告_${resultPoll.value.title || '投票'}.pdf`
+  // 和选票包一个命名格式：「{标题}_{类型}」，同一场选举的几个文件挨着排
+  return `${resultPoll.value.title || '投票'}_计票报告.pdf`
 }
 
 async function handleGenerateReport() {

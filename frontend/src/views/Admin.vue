@@ -340,6 +340,26 @@
                 </template>
               </template>
 
+              <!-- 一组以上就全列出来：只报第一条等于把「这文件被拼过」这件事藏了 -->
+              <div
+                v-if="watermarkResult.candidates && watermarkResult.candidates.length > 1"
+                class="extract-hint"
+              >
+                文件里检出 {{ watermarkResult.candidates.length }} 组水印：
+                <div
+                  v-for="(item, index) in watermarkResult.candidates"
+                  :key="index"
+                  :style="{ marginTop: '2px' }"
+                >
+                  {{ index + 1 }}. {{ item.user_no || '未知账号' }}
+                  <el-tag
+                    v-if="item.verify_error"
+                    type="danger"
+                    size="small"
+                  >{{ item.verify_error }}</el-tag>
+                  <el-tag v-else type="success" size="small">验签通过</el-tag>
+                </div>
+              </div>
             </template>
             <template v-else>
               <el-icon><Warning /></el-icon>

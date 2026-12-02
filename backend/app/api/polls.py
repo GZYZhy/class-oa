@@ -66,6 +66,7 @@ from ..services import (
     account_name,
     display_name,
     log_operation,
+    add_invisible_watermark,
     make_watermark_token,
     notify,
     purge_file_access_logs,
@@ -1502,7 +1503,10 @@ def create_tally_report(
         counter_name=counter_name,
         counter_sign=counter_sign,
         exported_at=exported_at,
-        watermark_token=token,
+        # 落盘的那份**不打水印**：计票报告是「生成一次、之后反复下载」的，
+        # 固化文件里带谁的令牌都会留下一条过期的线索（升级前那批还是没签名的
+        # 旧格式）。水印统一在每次下发时现打 —— 谁拿走文件，谁的名字就在上面
+        watermark_token=None,
     )
 
     signs = []
@@ -1555,14 +1559,16 @@ def create_tally_report(
     )
     db.commit()
 
-    filename = f"{data.title or '计票报告'}_{poll.title or '投票'}.pdf"
+    filename = f"{poll.title or '投票'}_计票报告.pdf"
     _log_poll_download(db, user, poll, "poll_tally", filename, request)
+    # 这次下发也得带水印（生成人拿走的这一份）
+    marked = add_invisible_watermark(content, token)
     return Response(
-        content=content,
+        content=marked,
         media_type="application/pdf",
         headers={
             "Content-Disposition": f"attachment; filename*=utf-8''{quote(filename, safe='')}",
-            "Content-Length": str(len(content)),
+            "Content-Length": str(len(marked)),
             "Cache-Control": "no-store",
         },
     )
@@ -1606,14 +1612,24 @@ def download_tally_report(
     )
     db.commit()
 
-    filename = f"计票报告_{poll.title or '投票'}.pdf"
+    filename = f"{poll.title or '投票'}_计票报告.pdf"
     _log_poll_download(db, user, poll, "poll_tally", filename, request)
+    # 每次下载现打水印：固化文件里那份是「生成时」的令牌（升级前生成的还是
+    # 没有签名、写在 Keywords 里、属性面板能直接看到的旧格式）。这里清掉旧痕迹，
+    # 换成**当前下载人**的令牌 —— 文件流出去之后要找的是把它拿出去的人
+    content = add_invisible_watermark(
+        path.read_bytes(),
+        make_watermark_token(
+            poll.id, user.student_no, source=TOKEN_SOURCE_POLL_TALLY,
+        ),
+        reset_info=True,
+    )
     return Response(
-        content=path.read_bytes(),
+        content=content,
         media_type="application/pdf",
         headers={
             "Content-Disposition": f"attachment; filename*=utf-8''{quote(filename, safe='')}",
-            "Content-Length": str(path.stat().st_size),
+            "Content-Length": str(len(content)),
             "Cache-Control": "no-store",
         },
     )

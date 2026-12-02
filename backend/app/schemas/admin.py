@@ -163,6 +163,10 @@ class WatermarkExtractResponse(BaseModel):
     # 非空就是原因（「不是本实例签发的」/「签名校验失败」），此时下面那些字段
     # 一律不可信，前端要按「不能拿来溯源」显示
     verify_error: str = ""
+    # 文件里检出的**全部**水印（各自带验签结论）。正常情况下只有一条；
+    # 出现多条说明文件被拼接、被重复导出，或者只删掉了一部分水印 ——
+    # 前端据此把每一条都列出来，别只报第一条就把矛盾藏了
+    candidates: list[dict] = Field(default_factory=list)
     message: Optional[str] = None
 
 

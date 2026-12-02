@@ -167,6 +167,9 @@ const props = defineProps({
   modelValue: { type: Boolean, default: false },
   /** 文件后端路径，如 /api/leaves/1/proof */
   fileUrl: { type: String, default: '' },
+  /** 下载用的地址，不传则用 fileUrl。预览要记「查看」、下载要记「下载」时，
+   *  后端只能靠不同的 URL 区分（disposition / action 都绑在请求上） */
+  downloadUrl: { type: String, default: '' },
   /** 文件名（用于标题和下载保存名） */
   fileName: { type: String, default: '' },
   /** 弹框标题，不传则用 fileName */
@@ -516,7 +519,7 @@ async function handleDownload() {
   downloading.value = true
   progress.value = null
   try {
-    await downloadFile(props.fileUrl, saveName, (loaded, total) => {
+    await downloadFile(props.downloadUrl || props.fileUrl, saveName, (loaded, total) => {
       progress.value = { loaded, total }
     })
   } catch (e) {

@@ -265,8 +265,14 @@ def _stamp_xmp(doc, payload: str) -> None:
     )
 
 
-def add_invisible_watermark(pdf_bytes: bytes, token: str) -> bytes:
+def add_invisible_watermark(
+    pdf_bytes: bytes, token: str, reset_info: bool = False,
+) -> bytes:
     """给 PDF 打不可见水印，返回打了水印的字节
+
+    `reset_info=True` 时顺手清掉 /Info 里可能残留的旧令牌。给**已经存过**的文件
+    重打水印时才需要（计票报告这类生成一次、之后反复下载的）：升级前那批把令牌
+    写在 Keywords 里，属性面板一眼就能看到，不清掉等于留下一条旧线索。
 
     内容流：每页用 fontsize=1 + render_mode=3（既不描边也不填充），按 2 列 ×
     6 行写段碎片，12 行正好循环覆盖三段 4 遍 —— 每页能独立拼出 4 份完整令牌，
@@ -278,6 +284,14 @@ def add_invisible_watermark(pdf_bytes: bytes, token: str) -> bytes:
     segments = _split_token(token)
 
     doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+
+    if reset_info:
+        try:
+            keywords = (doc.metadata or {}).get("keywords") or ""
+            if TOKEN_PREFIX in keywords or "OA-WM:" in keywords:
+                doc.set_metadata({"keywords": "", "subject": ""})
+        except Exception:  # noqa: BLE001 —— 清不掉就带着旧值继续，不影响新水印
+            pass
 
     cols = 2
     rows = 6
@@ -349,53 +363,74 @@ def _page_fragments(page) -> list[str]:
     return [text for column in columns for text in column]
 
 
-def _token_from_fragments(fragments: list[str]) -> str | None:
-    """把碎片按「每三段一组」拼回去；拼出来的东西还要过一遍令牌正则
+def _tokens_from_fragments(fragments: list[str]) -> list[str]:
+    """把碎片按「每三段一组」拼回去，返回**所有**拼得出的令牌
 
     跨列组合会拼出乱码，正则直接不认 —— 不需要额外判断列边界。
+    返回复数而不是第一个：一份文件里可能有多组（被拼接、被重复导出），
+    仲裁交给调用方，这里不做取舍。
     """
+    out: list[str] = []
     for start in range(0, max(len(fragments) - SEG_TOTAL + 1, 0), SEG_TOTAL):
         token = _interleave(fragments[start:start + SEG_TOTAL])
         m = TOKEN_PATTERN.search(token)
-        if m:
-            return m.group(0)
-    return None
+        if m and m.group(0) not in out:
+            out.append(m.group(0))
+    return out
 
 
-def extract_watermark(pdf_bytes: bytes) -> str | None:
-    """从 PDF 里提取水印令牌，找不到返回 None
+def extract_watermarks(pdf_bytes: bytes) -> list[str]:
+    """从 PDF 里提取**全部**水印令牌（去重、按发现顺序）
 
-    三个通道依次试，谁先拼出完整令牌就返回：
-    正文碎片（1pt 不可见文本）→ XMP → 文档目录自定义键。
+    三个通道都扫：正文碎片（1pt 不可见文本）→ XMP → 文档目录自定义键。
     **/Info 的 Keywords / Subject 里没有水印**：那两处会显示在「文档属性」面板上，
     等于直接告诉别人去哪儿删。
+
+    为什么要复数：一份文件被拼接、被两个实例各打过一次、或者只删掉了其中一处，
+    都会留下多组令牌。只报第一组等于「谁先冒出来就信谁」，反而把拼接过这件事
+    藏了起来 —— 仲裁（验签、比对、报冲突）交给调用方。
     """
     try:
         doc = fitz.open(stream=pdf_bytes, filetype="pdf")
     except Exception:
-        return None
+        return []
+
+    found: list[str] = []
+
+    def add(token: str | None) -> None:
+        if token and token not in found:
+            found.append(token)
 
     try:
         # 1. 正文碎片
         for page in doc:
-            token = _token_from_fragments(_page_fragments(page))
-            if token:
-                return token
+            for token in _tokens_from_fragments(_page_fragments(page)):
+                add(token)
 
-        # 2. XMP（完整令牌）
+        # 2. XMP（完整令牌，可能有多条）
         try:
-            m = TOKEN_PATTERN.search(doc.get_xml_metadata() or "")
+            xmp = doc.get_xml_metadata() or ""
         except Exception:  # noqa: BLE001
-            m = None
-        if m:
-            return m.group(0)
+            xmp = ""
+        for m in TOKEN_PATTERN.finditer(xmp):
+            add(m.group(0))
 
         # 3. 目录自定义键（完整令牌）
         try:
             _kind, value = doc.xref_get_key(doc.pdf_catalog(), "OAWM")
+            for m in TOKEN_PATTERN.finditer(value or ""):
+                add(m.group(0))
         except Exception:  # noqa: BLE001
-            value = ""
-        m = TOKEN_PATTERN.search(value or "")
-        return m.group(0) if m else None
+            pass
+        return found
     finally:
         doc.close()
+
+
+def extract_watermark(pdf_bytes: bytes) -> str | None:
+    """只有一个水位时的简写：取第一组，找不到返回 None
+
+    仲裁相关的场景（可能有多组）请用 extract_watermarks。
+    """
+    tokens = extract_watermarks(pdf_bytes)
+    return tokens[0] if tokens else None

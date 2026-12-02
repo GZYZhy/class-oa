@@ -283,7 +283,12 @@ def test_tally_report_pdf(b, tmp_path):
     assert r.headers["content-type"] == "application/pdf"
     assert r.content[:4] == b"%PDF"
     generated = r.content
-    assert (report_path / f"{poll['id']}.pdf").read_bytes() == generated
+    # 落盘的是**没打水印的母本**，下发的那份是现打的：母本里不能再有令牌，
+    # 否则每次下载再叠一条，文件里就会出现两组水印（自己跟自己冲突）
+    saved = (report_path / f"{poll['id']}.pdf").read_bytes()
+    assert saved[:4] == b"%PDF"
+    from app.services import extract_watermark
+    assert extract_watermark(saved) is None, "母本不该带水印"
 
     # 报告只有标题用思源宋体 SemiBold，正文仍是朱雀仿宋（标题纯中文，换字体不挪位置；
     # 正文含 ASCII，思源宋体的 ASCII 比朱雀仿宋宽三成，换过去会重新折行 ——
@@ -334,11 +339,21 @@ def test_tally_report_pdf(b, tmp_path):
     r = b.client.post(url, json={**body, "title": "重新生成试试"})
     assert r.status_code == 400 and "只能生成一次" in r.json()["detail"]
 
-    # 下载拿到的就是当初生成的那一份（不是重新排版出来的）
+    # 下载拿到的还是当初生成的那一份（不是重新排版出来的），但水印是**下载时**
+    # 现打的：字节必然和生成那一刻不同，内容和页面结构必须一致
     r = b.client.get(url)
     assert r.status_code == 200
     assert r.headers["content-type"] == "application/pdf"
-    assert r.content == generated
+    assert r.content[:5] == b"%PDF-"
+    import pymupdf
+    doc_dl = pymupdf.open(stream=r.content, filetype="pdf")
+    text_dl = "".join(page.get_text() for page in doc_dl)
+    assert "计票报告" in text_dl and "监票人" in text_dl
+    assert f"校验码：{code}" in text_dl
+    # 下载这一份上的水印是下载人（还是这个管理员）的、且来源仍是 pvt
+    dl_parsed = parse_watermark_token(extract_watermark(r.content) or "")
+    assert dl_parsed and dl_parsed["source"] == TOKEN_SOURCE_POLL_TALLY
+    assert dl_parsed["file_id"] == poll["id"]
 
     # 结果接口带上生成记录，前端靠它把按钮切成「下载」
     stats = b.client.get(f"/api/polls/{poll['id']}/ballot-result").json()
@@ -389,7 +404,13 @@ def test_tally_report_paginates():
     for i, page in enumerate(doc):
         text = page.get_text()
         lines = [line.strip() for line in text.splitlines() if line.strip()]
-        assert "pvt.testtoken" in text, f"第{i + 1}页没有水印"
+        # 水印是交错拆段的碎片，完整令牌不会出现在页面文本里；按 1pt 文本判断
+        tiny = [
+            span["text"] for block in page.get_text("dict")["blocks"]
+            for line in block.get("lines", []) for span in line.get("spans", [])
+            if span.get("size", 99) <= 1.2 and span["text"].strip()
+        ]
+        assert len(tiny) >= 3, f"第{i + 1}页没有水印碎片"
         assert any("导出时间" in line for line in lines), f"第{i + 1}页没有页脚"
         assert f"第{i + 1}页，共{doc.page_count}页" in text, f"第{i + 1}页页码不对"
         data = [line for line in lines if line.startswith("候选人") and line != "候选人"]
@@ -533,7 +554,7 @@ def test_tally_report_external_signer(b, tmp_path):
         **body, "supervisor_no": ext, "counter_no": ext2,
     })
     assert r.status_code == 200, r.text
-    assert (report_path / f"{poll['id']}.pdf").read_bytes() == r.content
+    assert (report_path / f"{poll['id']}.pdf").read_bytes()[:4] == b"%PDF"
 
     page = pymupdf.open(stream=r.content, filetype="pdf")[0]
     text = "".join(page.get_text().split())

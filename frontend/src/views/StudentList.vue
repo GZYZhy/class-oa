@@ -511,12 +511,19 @@
                 v-for="(att, idx) in currentStudent.remark_attachments"
                 :key="idx"
                 class="attach-item"
-                @click="downloadRemarkAttachment(currentStudent.id, idx, att.name)"
+                @click="openRemarkViewer(att, idx)"
               >
                 <el-icon><Document /></el-icon>
                 <span class="attach-name">{{ att.name }}</span>
                 <span class="attach-size">{{ formatFileSize(att.size) }}</span>
-                <el-icon class="attach-download"><Download /></el-icon>
+                <!-- 点整行是预览（记「查看」），这个图标才真下载（记「下载」） -->
+                <el-icon
+                  class="attach-download"
+                  title="下载"
+                  @click.stop="downloadRemarkAttachment(currentStudent.id, idx, att.name)"
+                >
+                  <Download />
+                </el-icon>
               </div>
             </div>
           </div>
@@ -1209,6 +1216,16 @@
       :file-name="signViewer.fileName"
       :title="`${signViewer.studentName} 的签字`"
       :download-name="signViewer.fileName"
+    />
+
+    <!-- 备注附件预览：默认走预览（后端记「查看」），弹窗里的下载按钮带
+         download=true 再请求一次，另记一笔「下载」 -->
+    <FileViewer
+      v-model="remarkViewer.visible"
+      :file-url="remarkViewer.url"
+      :download-url="remarkViewer.downloadUrl"
+      :file-name="remarkViewer.fileName"
+      title="备注附件"
     />
 
     <!-- 导入 Excel 弹框（与初始化浮层共用同一个组件） -->
@@ -2527,10 +2544,27 @@ async function handleRemarkAttachChange(file) {
   remarkNewAttachments.value.push(raw)
 }
 
-// 下载备注附件
+// 备注附件：预览走 inline（后端记「查看」），下载带 download=true（另记一笔「下载」）
+const remarkViewer = reactive({
+  visible: false,
+  url: '',
+  downloadUrl: '',
+  fileName: ''
+})
+
+function openRemarkViewer(att, index) {
+  const base = `/api/students/${currentStudent.value?.id}/remark-attachments/${index}`
+  remarkViewer.url = base
+  remarkViewer.downloadUrl = `${base}?download=true`
+  remarkViewer.fileName = att.name
+  remarkViewer.visible = true
+}
+
 async function downloadRemarkAttachment(studentId, index, name) {
   try {
-    await downloadFile(`/api/students/${studentId}/remark-attachments/${index}`, name)
+    await downloadFile(
+      `/api/students/${studentId}/remark-attachments/${index}?download=true`, name
+    )
   } catch (e) {
     ElMessage.error('下载失败')
   }

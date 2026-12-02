@@ -902,6 +902,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 | --- | --- | --- | --- | --- |
 | `student_id` | path | 是 | integer |  |
 | `index` | path | 是 | integer |  |
+| `download` | query | 否 | boolean | 默认 `False` |
 
 **响应**
 
@@ -5959,7 +5960,7 @@ App 里显示的 6 位码对得上，才把密钥搬到账号上并生成恢复�
 **响应**
 
 - `200` `WatermarkExtractResponse` — 成功
-  - 字段：`found`、`token`、`file_id`、`user_no`、`user_name`、`file_title`、`accessed_at`、`source_type`、`export_type`、`export_scope`、`export_status`、`export_reviewer`、`action`、`ip`、`log_matched`、`file_deleted`、`verify_error`、`message`
+  - 字段：`found`、`token`、`file_id`、`user_no`、`user_name`、`file_title`、`accessed_at`、`source_type`、`export_type`、`export_scope`、`export_status`、`export_reviewer`、`action`、`ip`、`log_matched`、`file_deleted`、`verify_error`、`candidates`、`message`
 
 ### 按校验码调出选票/计票报告应有的样子（仅管理员）
 

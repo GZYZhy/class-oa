@@ -226,6 +226,25 @@ def test_the_extract_says_the_file_was_deleted(b):
     assert "删除" in gone["message"]
 
 
+def test_two_tokens_in_one_file_are_reported_as_a_conflict(b):
+    """拼接过 / 重复导出过的文件里会有多组水印：要报冲突，不能挑一个就当结论
+
+    「谁先冒出来就信谁」比报冲突更糟：拼接这件事会被悄悄藏起来。
+    """
+    from app.services import add_invisible_watermark, make_watermark_token
+
+    first = make_watermark_token(5, ADMIN, source="ann")
+    second = make_watermark_token(6, ADMIN, source="ann")
+    # 同一份 PDF 打两次水印 = 页面上同时存在两组令牌（等价于两份文件被拼起来）
+    marked = add_invisible_watermark(_pdf(), first)
+    marked = add_invisible_watermark(marked, second)
+
+    data = extract(b, marked)
+    assert len(data["candidates"]) == 2, data["candidates"]
+    assert "互相矛盾" in data["message"]
+    assert data["verify_error"] == "", "两组都是我签的，签名本身没问题"
+
+
 def test_a_legacy_token_is_no_longer_accepted(b):
     """旧令牌（OA-WM:…）没有实例码和签名，分不清真假，一律不认
 
