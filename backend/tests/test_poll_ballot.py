@@ -891,7 +891,9 @@ def test_check_code_rejects_recycled_ids(b):
     voter.close()
     assert b.rows("select count(*) from poll_ballot_submissions")[0][0] == 1
 
-    # 号指得到东西、形状也合法，但校验位对不上 —— 不给票面，也不解释是哪一种错
+    # 号指得到东西、形状也合法，但校验位对不上 —— 不给票面，也不解释是哪一种错。
+    # 注意这里**不是**「本场选举已被删除」：那句话说在「号在库里根本查不到」时，
+    # 而这里号还在（被新场次用掉了），只是码不对
     r = b.client.get("/api/admin/code-lookup", params={"code": old_code})
     assert r.status_code == 404, r.json()
     assert r.json()["detail"] == "校验码无效", r.json()["detail"]
@@ -973,7 +975,8 @@ def test_code_lookup_endpoint(b, tmp_path):
     body = b.client.get("/api/admin/code-lookup", params={"code": anon_code}).json()
     assert body["anonymous"] is True and body["owner"] is None
 
-    # 选举被删掉：票、报告存档一起硬删，码只回一句「已被删除」，不猜、不留档
+    # 选举被删掉：票、报告存档一起硬删，码只回「本场选举已被删除」——
+    # 这一种要说清楚，它不是「抄错了」，而是纸的出处已经没了
     doomed = _create(b, anonymous=False)
     dc = {c["name"]: c["id"] for c in doomed["ballot"]["candidates"]}
     voter = _client(b, PEOPLE[0][0])
@@ -995,16 +998,16 @@ def test_code_lookup_endpoint(b, tmp_path):
 
     r = b.client.get("/api/admin/code-lookup", params={"code": doomed_code})
     assert r.status_code == 404, "场次没了就不该给出任何票面"
-    assert "已被删除" in r.json()["detail"], r.json()["detail"]
+    assert r.json()["detail"] == "本场选举已被删除", r.json()["detail"]
     assert b.client.get(
         "/api/admin/code-lookup/pdf", params={"code": doomed_code},
     ).status_code == 404
-    # 报告码同一个场次：同样是「已被删除」
+    # 报告码同一个场次：同样是「本场选举已被删除」
     r = b.client.get(
         "/api/admin/code-lookup",
         params={"code": poll_check_code("tally", 9001, 0, None)},
     )
-    assert r.status_code == 404 and "已被删除" in r.json()["detail"]
+    assert r.status_code == 404 and r.json()["detail"] == "本场选举已被删除"
 
     # 普通学生没有这个口子
     voter = _client(b, PEOPLE[0][0])
@@ -1243,3 +1246,28 @@ def test_tally_report_attendance_options(b):
     outsider = _client(b, other)
     assert outsider.get(f"/api/polls/{poll['id']}/tally-attendances").status_code == 404
     outsider.close()
+
+
+def test_check_code_is_bound_to_this_instance(monkeypatch):
+    """校验位里掺了实例码：另一台机器算出来的码，在本实例必然对不上
+
+    不掺的话校验位只有 2 个字符 = 10 bit，跨实例有 1/1024 的概率「恰好」通过，
+    然后指到本机同号记录上 —— 认错人比查不到更糟。
+    """
+    from datetime import datetime
+
+    from app.services import ballot_pdf_service as svc
+
+    created = datetime(2026, 11, 25, 9, 0)
+    mine = svc.poll_check_code("ballot", 6, 1, created)
+    assert svc.check_code_matches(svc.parse_check_code(mine), created)
+
+    real = svc.watermark_identity
+    monkeypatch.setattr(svc, "watermark_identity", lambda: ("deadbeef", real()[1]))
+    other = svc.poll_check_code("ballot", 6, 1, created)
+    monkeypatch.undo()
+
+    # 前九位是明文坐标（种类+场次+记录），两台本来就一样；区别只在最后两位
+    assert other[:9] == mine[:9]
+    assert other[-2:] != mine[-2:], "校验位没带实例码"
+    assert svc.check_code_matches(svc.parse_check_code(other), created) is False

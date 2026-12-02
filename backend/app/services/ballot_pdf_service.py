@@ -35,7 +35,7 @@ from reportlab.platypus import (
 from ..models import Poll, PollBallotCandidate, PollBallotConfig, PollBallotSubmission
 from ..config import BASE_DIR, settings
 from ..utils.pdf_kit import _font, _mix, _title_font
-from .pdf_watermark_service import add_invisible_watermark
+from .pdf_watermark_service import add_invisible_watermark, watermark_identity
 
 
 class _MixedParagraph(Paragraph):
@@ -265,10 +265,20 @@ def _check_key() -> bytes:
 
 
 def _check_digits(kind: str, poll_id: int, record_id: int, stamp: int) -> str:
-    """两位校验位：带密钥算的，随便编个号撞不出能过校验的码"""
+    """两位校验位：带密钥算的，随便编个号撞不出能过校验的码
+
+    payload 里掺了**本实例的实例码**（data/.watermark.json 里那份）。不掺的话
+    校验位只有 2 个字符 = 10 bit，一台机器上印的码拿到另一台上会有 1/1024 的
+    概率「恰好」通过，然后指到那台机器同号记录上 —— 认错人比查不到更糟。
+    掺进去之后跨实例**必然**对不上（两台各自生成实例码，撞上的概率是零）。
+    """
+    try:
+        instance = watermark_identity()[0]
+    except Exception:  # noqa: BLE001 —— 取不到身份也不该让出报告失败
+        instance = ""
     digest = hmac.new(
         _check_key(),
-        f"{kind}|{poll_id}|{record_id}|{stamp}".encode("utf-8"),
+        f"{instance}|{kind}|{poll_id}|{record_id}|{stamp}".encode("utf-8"),
         hashlib.sha256,
     ).digest()
     return "".join(_CHECK_ALPHABET[byte % 32] for byte in digest[:_CODE_CHECK_LEN])
