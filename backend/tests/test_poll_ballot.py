@@ -925,6 +925,9 @@ def test_code_lookup_endpoint(b, tmp_path):
 
     body = b.client.get("/api/admin/code-lookup", params={"code": code}).json()
     assert body["kind"] == "ballot"
+    # 界面上的名字由后端给：前端不按 kind 写死，以后加新材料只改这里
+    assert body["label"] == "选票"
+    assert body["pdf_label"] == "票面"
     assert body["title"] == poll["title"]
     assert body["index"] == 1 and body["total"] == 1
     assert body["owner"]["name"].startswith("学生"), "记名票要显示是谁投的"

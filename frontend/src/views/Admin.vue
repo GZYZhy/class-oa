@@ -368,14 +368,18 @@
           </div>
         </div>
 
-        <!-- 选票校验：章里那串码就是这张票/这份报告在库里的位置。纸是死的、
-             没有 PDF 原件可重算，只能反过来查 —— 输码把这条记录应有的样子
-             调出来，拿手里的纸逐项对。和水印溯源是两件事，各占一块 -->
+        <!-- 材料校验：纸上那串码就是这份材料在库里的位置。纸是死的、没有 PDF
+             原件可重算，只能反过来查 —— 输码把这条记录应有的样子调出来，拿手里的
+             纸逐项对。和水印溯源是两件事，各占一块。
+
+             名字叫「材料」而不是「选票」：现在只有选票和计票报告印码，以后凡是
+             印了校验码的纸都走这一块。所以这里的名称、按钮文案一律读后端给的
+             label，别在前端按 kind 写死 —— 加一种新材料时前端不用改分支 -->
         <div class="watermark-extract-box">
-          <span class="extract-label">选票校验：</span>
+          <span class="extract-label">材料校验：</span>
           <el-input
             v-model="checkCode"
-            placeholder="输章里/落款处的校验码，如 ABCD-EFGH-JKMN"
+            placeholder="输材料上的校验码，如 ABCD-EFGH-JKMN"
             clearable
             style="width: 300px; margin-right: 12px;"
             @keyup.enter="handleCodeLookup"
@@ -389,7 +393,7 @@
           >
             <template v-if="checkLookupResult.found">
               <el-icon><CircleCheck /></el-icon>
-              {{ checkLookupResult.data.kind === 'tally' ? '计票报告' : '选票' }}：
+              {{ checkLookupResult.data.label || '材料' }}：
               「{{ checkLookupResult.data.title }}」
               <div v-if="checkLookupResult.data.kind === 'ballot'" class="extract-hint">
                 第 <strong>{{ checkLookupResult.data.index }}</strong> 张，共
@@ -412,7 +416,7 @@
               </div>
               <div class="extract-hint">
                 <el-button size="small" type="primary" plain @click="handleCodeLookupPdf">
-                  查看应有{{ checkLookupResult.data.kind === 'tally' ? '报告' : '票面' }}
+                  查看应有{{ checkLookupResult.data.pdf_label || '原件' }}
                 </el-button>
               </div>
             </template>
@@ -2082,7 +2086,7 @@ const MATERIAL_LOG_SOURCES = [
 // 明确**不**记下发日志的一类：一场收集几十份附件，记下来日志里全是它。
 // 核不上属于「按设计没有」，不是「日志丢了」，所以同样用后端那句说明
 const NO_LOG_SOURCES = ['collection']
-// 选票校验：输章里那串码查记录，和水印溯源互不相干，各存各的结果
+// 材料校验：输纸上那串码查记录，和水印溯源互不相干，各存各的结果
 const checkCode = ref('')
 const lookingUpCode = ref(false)
 // 「应有票面/报告」交给内嵌查看器打开（和文件公开同一个组件、同一套水印）
@@ -2158,7 +2162,7 @@ async function handleWatermarkExtract(e) {
   }
 }
 
-/** 按校验码查记录：拿手里的纸对屏幕，看这条码指向的票/报告本该长什么样 */
+/** 按校验码查记录：拿手里的纸对屏幕，看这串码指向的材料本该长什么样 */
 async function handleCodeLookup() {
   const code = checkCode.value.trim()
   if (!code) {

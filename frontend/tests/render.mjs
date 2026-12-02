@@ -2727,14 +2727,19 @@ console.log('\n▶ 系统管理：计票报告与选票的水印溯源按访问�
     '核不到时用后端那句「从 3.0.12 起才写入文件访问日志」解释，不在前端重写')
 }
 
-console.log('\n▶ 系统管理：选票校验按校验码查记录')
+console.log('\n▶ 系统管理：材料校验按校验码查记录')
 {
   // 纸质件没有 PDF 原件可重算摘要，只能反过来查库：输码 → 调出这条记录
   // 应有的样子 → 拿手里的纸逐项对。这块独立在溯源框下面，不掺水印
   const src = readFileSync(`${ROOT}/src/views/Admin.vue`, 'utf8')
   const api = readFileSync(`${ROOT}/src/api/admin.js`, 'utf8')
 
-  check(src.includes('选票校验：'), '文件访问日志 tab 里有「选票校验」入口')
+  check(src.includes('材料校验：'), '文件访问日志 tab 里有「材料校验」入口')
+  // 名字叫「材料」而不是「选票」：以后还会有别的纸印码，前端别按 kind 写死文案
+  check(src.includes('checkLookupResult.data.label')
+    && src.includes('checkLookupResult.data.pdf_label')
+    && !/data\.kind === 'tally' \?/.test(src),
+  '材料的名称与「应有票面/报告」都读后端给的 label，不写死类型')
   check(!src.includes('watermarkResult.check'),
     '校验码不再挂在水印结果里（水印说「谁取的」，校验码说「该长什么样」）')
   check(api.includes("url: '/admin/code-lookup'"),
