@@ -323,7 +323,7 @@ def test_the_pdf_result_carries_a_watermark(cp):
     doc = pymupdf.open(stream=r.content, filetype="pdf")
     assert "Sample Result" in doc[0].get_text()
 
-    # 管理员从 /result/admin 下到的也是打了水印的一份，令牌记的是他
+    # 管理员走同一个 /result/{index}，下到的也是打了水印的一份，令牌记的是他
     admin_r = cp.b.client.get(f"/api/certificates/{rid}/result/0")
     admin_parsed = parse_watermark_token(extract_watermark(admin_r.content) or "")
     assert admin_parsed["source"] == "crt" and admin_parsed["user_no"] == ADMIN

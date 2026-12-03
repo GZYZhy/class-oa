@@ -202,14 +202,14 @@ def test_revoked_cannot_be_approved_signed_or_downloaded(rv):
     for suffix in ("pass-pdf", "promise-pdf"):
         r = rv.applicant.get(f"/api/ev-passes/{eid}/{suffix}")
         assert r.status_code == 400 and "已撤销" in r.json()["detail"]
-    r = rv.applicant.get(f"/api/certificates/{cid}/result")
+    r = rv.applicant.get(f"/api/certificates/{cid}/result/0")
     assert r.status_code == 400 and "已撤销" in r.json()["detail"]
-    r = rv.b.client.get(f"/api/certificates/{cid}/result/admin")
+    r = rv.b.client.get(f"/api/certificates/{cid}/result/0")
     assert r.status_code == 400 and "已撤销" in r.json()["detail"]
 
     # 成品也不能再传（上传要求已通过）
-    r = rv.b.client.post(f"/api/certificates/{cid}/result",
-                         files={"file": ("result.pdf", PDF, "application/pdf")})
+    r = rv.b.client.post(f"/api/certificates/{cid}/results",
+                         files={"files": ("result.pdf", PDF, "application/pdf")})
     assert r.status_code == 400
 
 
