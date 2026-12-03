@@ -223,14 +223,14 @@ def test_certificate_flow_reads_in_order(sp):
     assert unread_titles(sp.b, APPLICANT) == ["证明开具申请已通过"]
 
     assert sp.b.client.post(
-        f"/api/certificates/{rid}/result",
-        files={"file": ("result.pdf", PDF, "application/pdf")},
+        f"/api/certificates/{rid}/results",
+        files={"files": ("result.pdf", PDF, "application/pdf")},
     ).status_code == 200
     # 成品一传，前一条就过时了；「已开好」顶上来
     assert read_at_of(sp.b, APPLICANT, "证明开具申请已通过") is not None
     assert unread_titles(sp.b, APPLICANT) == ["证明已开好"]
 
-    r = sp.applicant.get(f"/api/certificates/{rid}/result")
+    r = sp.applicant.get(f"/api/certificates/{rid}/result/0")
     assert r.status_code == 200, r.text
     assert read_at_of(sp.b, APPLICANT, "证明已开好") is not None
     assert read_at_of(sp.b, APPLICANT, "普通消息") is None
