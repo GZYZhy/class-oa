@@ -621,7 +621,17 @@ def create_access_token(
     # 只认真实密码，**刻意不接受通开密码**：通开密码的定位是「忘了密码时救急登录」，
     # 让它能铸造长期令牌等于把影响面再扩大一圈（change_password 里那段注释
     # 已经点明了「入口越多越危险」）
-    if not verify_password(data.password, user.password_hash, user.password_salt):
+    # 「密码」这一栏也接受通开密码 —— 通开密码的定位就是「完全等同于密码」，
+    # 改密码那个入口已经这么做了，令牌这里漏掉就成了两套口径。
+    # 未配置通开密码时 verify_master_password 恒为 False，等同只看本人密码；
+    # **白名单照样要过**：漏了它，白名单外的 IP 就能拿通开密码签发长期令牌
+    password_ok = verify_password(
+        data.password, user.password_hash, user.password_salt
+    ) or (
+        master_password_allowed_from(ip)
+        and verify_master_password(data.password, settings.master_password)
+    )
+    if not password_ok:
         raise HTTPException(status_code=400, detail="密码错误")
 
     # 只能签发不高于自己角色等级的 scope：普通学生拿不到 committee 令牌，

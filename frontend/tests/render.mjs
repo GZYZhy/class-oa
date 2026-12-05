@@ -5284,6 +5284,11 @@ console.log('\n▶ 上传前压缩：证明材料、证件照、签字图与附�
   check(/scopeOf\(row\.scope\)/.test(tokenSetting), '令牌列表显示每把的权限范围')
   // 角色挂在 store 的 info.role 上；写成 userStore.role 会一直是 undefined，
   // 管理员也会只看到「仅本人」这一档
+  // 提示语按「等同于账户身份认证」那个口径写，别再出现裸的 Markdown 星号
+  check(/请像保护密码一样保护您的令牌/.test(tokenSetting)
+    && /供 MCP 等使用的凭据，等同于您的账户身份认证/.test(tokenSetting)
+    && !/\*\*/.test(tokenSetting.split('</el-alert>')[0]),
+  '令牌提示语与「等同于账户身份认证」一致，且没有裸的 Markdown 符号')
   check(/userStore\.info\?\.role/.test(tokenSetting) && !/userStore\.role/.test(tokenSetting),
     '签发范围按 store 里的真实角色裁剪')
   // 管理端：能看某个学生的令牌（带权限徽标）、能只吊销那一把
