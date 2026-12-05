@@ -132,7 +132,7 @@ def _user_from_pat(request: Request, db: Session) -> Optional[User]:
     # 限流。放在所有校验之后：只限**成功**的调用，坏令牌本来就 401，不用占额度。
     # 429 也要置 pat_rejected —— 否则脚本打公开接口时会被 get_optional_user
     # 吞成「游客 200」，它根本不知道自己被限流了
-    wait = token_guard.hit(row.id)
+    wait = token_guard.hit(row.id, get_client_ip(request))
     if wait is not None:
         request.state.pat_rejected = True
         raise HTTPException(
