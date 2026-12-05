@@ -382,3 +382,13 @@ export function getRateLimits(config = {}) {
 export function resetRateLimits() {
   return request({ url: '/admin/rate-limits/reset', method: 'post' })
 }
+
+/** 某个学生的访问令牌清单（仅管理员；只给元信息，不含明文与 hash） */
+export function getUserTokens(studentNo) {
+  return request({ url: `/admin/users/${studentNo}/tokens`, method: 'get' })
+}
+
+/** 吊销某个学生的一把令牌（仅管理员）：不用把人家所有脚本一起打死 */
+export function revokeUserToken(studentNo, tokenId) {
+  return request({ url: `/admin/users/${studentNo}/tokens/${tokenId}`, method: 'delete' })
+}

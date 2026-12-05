@@ -536,6 +536,79 @@ def clear_user_two_factor(
     return {"message": "已清除二次验证", "was_enabled": bool(had_method)}
 
 
+def _token_item(row: AccessToken) -> dict:
+    """令牌行给管理端看的字段。**不带明文、不带 hash**（明文签完就取不回来了）"""
+    return {
+        "id": row.id,
+        "name": row.name,
+        "prefix": row.prefix,
+        # 权限范围：管理员据此看出「这个学生给自己签了班委权限的令牌」
+        "scope": row.scope or "student",
+        "created_at": row.created_at,
+        "expires_at": row.expires_at,
+        "last_used_at": row.last_used_at,
+        "revoked_at": row.revoked_at,
+        "active": row.revoked_at is None
+        and (row.expires_at is None or row.expires_at > datetime.now()),
+    }
+
+
+@router.get("/users/{student_no}/tokens", summary="看某个学生的访问令牌（仅管理员）")
+def list_user_tokens(
+    student_no: str,
+    _: User = Depends(admin_required),
+    db: Session = Depends(get_db),
+):
+    """管理员视角的令牌清单：谁有几把、哪把还在用、权限多大
+
+    学生自己那页只能看自己的，出了问题管理员需要一个能查的地方 —— 但这里
+    **只给元信息**：明文签名完就取不回来，hash 更不该出网。
+    """
+    target = _get_user(db, student_no)
+    rows = (
+        db.query(AccessToken)
+        .filter(AccessToken.user_id == target.id)
+        .order_by(AccessToken.created_at.desc())
+        .all()
+    )
+    return {"items": [_token_item(row) for row in rows]}
+
+
+@router.delete("/users/{student_no}/tokens/{token_id}", summary="吊销某个学生的一把令牌（仅管理员）")
+def revoke_user_token(
+    student_no: str,
+    token_id: int,
+    request: Request,
+    user: User = Depends(admin_required),
+    db: Session = Depends(get_db),
+):
+    """只吊销这一把。学生自己的正常脚本不该跟着陪葬
+
+    「吊销所有会话」那种一刀切留给泄密应急；这里针对的是「就这一把不太对」。
+    属于别的账号的 id 一律 404，不告诉试探的人「这把存在，只是不归你管」。
+    """
+    target = _get_user(db, student_no)
+    row = (
+        db.query(AccessToken)
+        .filter(AccessToken.id == token_id, AccessToken.user_id == target.id)
+        .first()
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="令牌不存在")
+    if row.revoked_at is not None:
+        raise HTTPException(status_code=400, detail="这把令牌已经吊销了")
+
+    row.revoked_at = datetime.now()
+    log_operation(
+        db, user, "吊销访问令牌",
+        target=f"{student_no} {account_name(db, target)}",
+        detail=f"备注：{row.name or '（未命名）'}，前缀 {row.prefix}，权限 {row.scope or 'student'}",
+        ip=get_client_ip(request),
+    )
+    db.commit()
+    return {"message": "已吊销"}
+
+
 @router.post("/users/{student_no}/revoke-sessions", summary="吊销该账号的所有会话")
 def revoke_sessions(
     student_no: str,

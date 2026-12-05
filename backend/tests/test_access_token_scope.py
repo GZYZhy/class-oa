@@ -147,3 +147,47 @@ def test_rate_limit_snapshot_needs_admin(b):
     assert b.rows(
         "select action from operation_logs where action = '清零令牌限流'"
     )
+
+
+def test_admin_lists_and_revokes_one_token(b):
+    """管理员能看某个学生的令牌、能只吊销那一把
+
+    「吊销所有会话」是一刀切，会把学生自己正常的脚本一起打死；这里针对的是
+    「就这一把不太对」。别人的 id 走这个学生的路径要 404，不告诉试探的人
+    「这把存在，只是不归你管」。
+    """
+    s = as_user(b, STUDENT)
+    sid = s.post("/api/auth/tokens", json={
+        "name": "我的脚本", "days": 30, "password": STUDENT[2],
+    }).json()["id"]
+    s.close()
+
+    c = as_user(b, COMMITTEE)
+    cid = c.post("/api/auth/tokens", json={
+        "name": "班委的脚本", "days": 30, "password": COMMITTEE[2], "scope": "committee",
+    }).json()["id"]
+    assert c.get(f"/api/admin/users/{STUDENT[0]}/tokens").status_code == 403
+    c.close()
+
+    items = b.client.get(f"/api/admin/users/{STUDENT[0]}/tokens").json()["items"]
+    assert [item["id"] for item in items] == [sid]
+    assert items[0]["scope"] == "student"
+    assert items[0]["active"] is True
+    assert "token" not in items[0] and "key_hash" not in items[0], "明文/摘要不能出网"
+
+    # 别人的 id 挂在这个学生名下：404
+    assert b.client.delete(
+        f"/api/admin/users/{STUDENT[0]}/tokens/{cid}"
+    ).status_code == 404
+
+    assert b.client.delete(
+        f"/api/admin/users/{STUDENT[0]}/tokens/{sid}"
+    ).status_code == 200
+    items = b.client.get(f"/api/admin/users/{STUDENT[0]}/tokens").json()["items"]
+    assert items[0]["active"] is False
+    # 再吊销一次要说清楚，不能静默成功
+    assert b.client.delete(
+        f"/api/admin/users/{STUDENT[0]}/tokens/{sid}"
+    ).status_code == 400
+
+    assert b.rows("select detail from operation_logs where action = '吊销访问令牌'")
