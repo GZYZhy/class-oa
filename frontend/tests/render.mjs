@@ -5333,6 +5333,11 @@ console.log('\n▶ 上传前压缩：证明材料、证件照、签字图与附�
   check(!/value-format="YYYY-MM-DD HH:mm:ss"/.test(reviewSrc)
     && (reviewSrc.match(/value-format="YYYY-MM-DD HH:00"/g) || []).length === 2,
   '代理请假的时间选择器只到「时」')
+  // 窄屏把 .toolbar-left 拆开（display: contents），按钮才和状态筛选器挨在一行；
+  // 留着这一层的话按钮会独占一行，中间空一大截
+  check(/@media \(max-width: 768px\)[\s\S]{0,600}\.toolbar-left \{ display: contents; \}/.test(reviewSrc)
+    && /justify-content: flex-start/.test(reviewSrc),
+  '窄屏把代理请假按钮和状态筛选器并到一行')
   check(/getLeaveBatches/.test(reviewSrc) && /toLeaveRow/.test(reviewSrc),
     '审核页改读批次接口，一批折成一行')
   check(/handleAcceptBatch/.test(reviewSrc) && /handleApproveBatch/.test(reviewSrc)
