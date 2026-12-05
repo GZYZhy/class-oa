@@ -372,3 +372,26 @@ export function saveOpsConfig(values) {
 export function checkUpdate() {
   return request({ url: '/admin/update-check', method: 'get' })
 }
+
+// ---------- 接口密钥（运维） ----------
+// 只对「水印溯源」「材料校验」两组接口有效，和账号会话互不影响
+
+/** 密钥列表 + 当前每分钟上限 */
+export function getApiKeys() {
+  return request({ url: '/admin/api-keys', method: 'get' })
+}
+
+/** 签发一把；返回的 raw 只出现这一次，丢了只能停用重发 */
+export function createApiKey(name) {
+  return request({ url: '/admin/api-keys', method: 'post', data: { name } })
+}
+
+/** 停用（不删除：留着「发给谁、用到什么时候」的记录） */
+export function revokeApiKey(id) {
+  return request({ url: `/admin/api-keys/${id}`, method: 'delete' })
+}
+
+/** 改每把密钥每分钟的调用上限；0 表示不限 */
+export function updateApiKeyRate(rpmLimit) {
+  return request({ url: '/admin/api-keys/rate', method: 'put', data: { rpm_limit: rpmLimit } })
+}

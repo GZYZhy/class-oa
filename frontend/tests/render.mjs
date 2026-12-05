@@ -5275,6 +5275,22 @@ console.log('\n▶ 上传前压缩：证明材料、证件照、签字图与附�
     && /:download-url="resultViewer\.downloadUrl"/.test(certificate),
   '成品先预览，下载走弹窗里的按钮，日志分开记')
 
+  // 运维 tab 里的接口密钥：签发、停用、每分钟上限
+  const adminSrc = readFileSync(`${ROOT}/src/views/Admin.vue`, 'utf8')
+  const adminApi = readFileSync(`${ROOT}/src/api/admin.js`, 'utf8')
+  check(/接口密钥/.test(adminSrc)
+    && /handleCreateKey/.test(adminSrc)
+    && /handleRevokeKey/.test(adminSrc)
+    && /row\.prefix/.test(adminSrc),
+  '运维里有接口密钥：签发、列表、停用')
+  check(/每分钟上限/.test(adminSrc) && /handleSaveRpm/.test(adminSrc),
+    '密钥的每分钟上限可在运维里改')
+  check(/url: '\/admin\/api-keys'/.test(adminApi)
+    && /url: '\/admin\/api-keys\/rate'/.test(adminApi),
+    '密钥与上限各有一个接口')
+  // 明文只出现一次：签发后弹窗提示「只显示这一次」
+  check(/密钥只显示这一次/.test(adminSrc), '签发后只展示一次明文')
+
   // 统计页的办件与考勤：数据来自后端聚合，前端只画
   const statsPage = readFileSync(`${ROOT}/src/views/Statistics.vue`, 'utf8')
   const statsApi = readFileSync(`${ROOT}/src/api/statistics.js`, 'utf8')

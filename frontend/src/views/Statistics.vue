@@ -103,6 +103,35 @@
       </el-col>
     </el-row>
 
+    <!-- 团内比例：只看团员，三项与上面的全班卡同口径 -->
+    <el-row :gutter="20" class="row">
+      <el-col :xs="24" :md="8">
+        <div class="page-card">
+          <h3 class="page-title">
+            团内性别
+            <span class="wl-total">团员 {{ stats?.league?.total || 0 }} 人</span>
+          </h3>
+          <div class="stat-chart" data-chart="leagueGender"></div>
+        </div>
+      </el-col>
+      <el-col :xs="24" :md="8">
+        <div class="page-card">
+          <h3 class="page-title">团内民族</h3>
+          <div class="stat-chart" data-chart="leagueEthnicity"></div>
+        </div>
+      </el-col>
+      <el-col :xs="24" :md="userStore.isAdmin ? 8 : 8">
+        <div class="page-card">
+          <h3 class="page-title">
+            团内年龄
+            <span v-if="!userStore.isAdmin" class="wl-total">仅管理员可见</span>
+          </h3>
+          <div v-if="userStore.isAdmin" class="stat-chart" data-chart="leagueAge"></div>
+          <div v-else class="wl-empty">年龄属于敏感信息</div>
+        </div>
+      </el-col>
+    </el-row>
+
     <!-- 第二行：两组有长尾的分布 -->
     <el-row :gutter="20" class="row">
       <el-col :xs="24" :md="userStore.isAdmin ? 12 : 24">
@@ -292,7 +321,18 @@ function buildCharts(s) {
     province: (dom) => renderBar(dom, provinceTop.value, { horizontal: true, color: CHART_PALETTE[0] }),
     age: (dom) => renderBar(dom, toOrdered(s.ages).map((d) => ({ ...d, name: `${d.name}岁` })), { color: CHART_PALETTE[5] }),
     score: (dom) => renderBar(dom, toOrdered(s.score_ranges), { color: CHART_PALETTE[2] }),
-    birthMonth: (dom) => renderBar(dom, toOrdered(s.birth_months), { color: CHART_PALETTE[4] })
+    birthMonth: (dom) => renderBar(dom, toOrdered(s.birth_months), { color: CHART_PALETTE[4] }),
+
+    // 团内三项：数据在 s.league 里，年龄只有管理员那份才有
+    leagueGender: (dom) => renderDonut(dom, toOrdered(s.league?.gender)),
+    leagueEthnicity: (dom) => renderBar(dom, toRanked(s.league?.ethnicity), {
+      horizontal: true, color: CHART_PALETTE[0]
+    }),
+    leagueAge: (dom) => renderBar(
+      dom,
+      toOrdered(s.league?.ages).map((d) => ({ ...d, name: `${d.name}岁` })),
+      { color: CHART_PALETTE[5] }
+    )
   }
 }
 

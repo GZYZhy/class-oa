@@ -337,3 +337,15 @@ class BirthdaySettingsUpdate(BaseModel):
     def clean_nos(cls, v: list[str]) -> list[str]:
         # 去重保序 + 丢掉空串，别把空学号写进 JSON 数组
         return list(dict.fromkeys(n.strip() for n in v if n and n.strip()))
+
+
+class ApiKeyCreate(BaseModel):
+    """签发一把接口密钥"""
+
+    name: str = Field("", max_length=50, description="备注名，比如「班委 A 的脚本」")
+
+
+class ApiKeyRateUpdate(BaseModel):
+    """改每把密钥每分钟的调用上限；0 表示不限"""
+
+    rpm_limit: int = Field(..., ge=0, le=600, description="0 = 不限，上限 600")
