@@ -101,3 +101,32 @@ def test_admin_scope_is_reported_in_the_list(b):
     assert r.status_code == 200, r.text
     items = b.client.get("/api/auth/tokens").json()["items"]
     assert any(item["scope"] == "admin" for item in items), items
+
+
+def test_rate_limit_is_configurable_from_ops(b):
+    """令牌限速在「运维 → 登录安全」里可改：改成 2 之后第三下就 429
+
+    原来是写死的常量（120），改不了也没法验证 —— 用户口径是「这类运维参数都该在
+    运维里」。
+    """
+    cfg = b.client.get("/api/admin/ops/config").json()
+    assert any(f["key"] == "pat_rate_limit" for f in cfg["fields"]), "运维里没有令牌限速"
+
+    assert b.client.put(
+        "/api/admin/ops/config", json={"values": {"pat_rate_limit": 2}},
+    ).status_code == 200
+
+    r = issue(b, ADMIN[2])
+    token = r.json()["token"]
+    c = with_token(b, token)
+    # 前两次调用都放行（打到业务层：码不存在 → 404），第三次被限流挡在鉴权前
+    assert c.get("/api/auth/me").status_code in (200, 404, 403)
+    assert c.get("/api/auth/me").status_code in (200, 404, 403)
+    third = c.get("/api/auth/me")
+    assert third.status_code == 429, third.text
+    c.close()
+
+    # 复原，别影响其他用例（同一进程共享这份配置）
+    assert b.client.put(
+        "/api/admin/ops/config", json={"values": {"pat_rate_limit": 120}},
+    ).status_code == 200

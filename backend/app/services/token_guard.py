@@ -21,13 +21,24 @@
 from datetime import datetime, timedelta
 
 # 每分钟允许多少次。2 次/秒是给「一次拉一批数据」留的余量：
-# 正常脚本远到不了，而失控的死循环会被立刻挡住
+# 正常脚本远到不了，而失控的死循环会被立刻挡住。
+# 实际生效值从 runtime_settings 读（后台「运维 → 登录安全」可改），这里是兜底默认
 MAX_PER_MINUTE = 120
 
 _WINDOW = timedelta(minutes=1)
 
 # 结构：{ token_id: {"count": n, "window_start": datetime} }
 _hits: dict[int, dict] = {}
+
+
+def _limit() -> int:
+    """当前生效的上限。读不到就退回常量（配置被改坏也不该把令牌全锁死）"""
+    try:
+        from . import runtime_config
+
+        return int(runtime_config.get("pat_rate_limit"))
+    except (ImportError, TypeError, ValueError):
+        return MAX_PER_MINUTE
 
 
 def hit(token_id: int) -> int | None:
@@ -38,13 +49,17 @@ def hit(token_id: int) -> int | None:
     用固定窗口而不是滑动窗口：实现简单，代价是窗口边界上可能短时到 2 倍，
     对这个场景无所谓。
     """
+    limit = _limit()
+    if limit <= 0:
+        return None
+
     now = datetime.now()
     rec = _hits.get(token_id)
     if rec is None or (now - rec["window_start"]) >= _WINDOW:
         _hits[token_id] = {"count": 1, "window_start": now}
         return None
     rec["count"] += 1
-    if rec["count"] > MAX_PER_MINUTE:
+    if rec["count"] > limit:
         # 至少 1 秒：算出来 0 的话提示会变成「请 0 秒后再试」
         return max(1, int((rec["window_start"] + _WINDOW - now).total_seconds()))
     return None

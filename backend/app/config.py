@@ -99,6 +99,10 @@ class Settings(BaseSettings):
     login_fail_window_minutes: int = 10
     # 自动封禁多少分钟
     login_ban_minutes: int = 60
+    # 每把访问令牌每分钟最多调用多少次，0 = 不限。
+    # 令牌是给脚本用的，没有「人点鼠标的速度」天然兜底，一个写错的循环就能把小机器
+    # 打满。可在后台「运维 → 登录安全」里改，改完立即生效（写进 runtime_settings）
+    pat_rate_limit: int = 120
 
     # 可信反向代理的网段（逗号或空格分隔的 CIDR）。
     # 只有直连来源落在这里面时，才采信它带来的 X-Forwarded-For；
