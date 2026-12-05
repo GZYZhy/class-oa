@@ -196,3 +196,57 @@ def test_whole_batch_can_be_rejected_with_one_reason(b):
         "select status, reject_reason from leave_requests where batch_no = ?", batch_no
     )
     assert all(row[0] == "rejected" and row[1] == "时间与考试冲突" for row in rows)
+
+
+def test_signing_one_record_signs_the_whole_batch(b):
+    """补签字、补学院意见也是整批一份：同批的人手里不能一半签了一半没签"""
+    c = as_user(b, COMMITTEE)
+    batch_no = submit_batch(c, [FIRST, SECOND]).json()["batch_no"]
+    c.close()
+
+    assert b.client.post(f"/api/leaves/batches/{batch_no}/accept").status_code == 200
+    assert b.client.post(f"/api/leaves/batches/{batch_no}/approve").status_code == 200
+
+    # 补签字要用签字图：先给管理员传一张
+    import base64
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    )
+    admin_sid = b.rows("select id from students where student_no = ?", ADMIN[0])[0][0]
+    assert b.client.post(
+        f"/api/sign-photos/image/{admin_sid}",
+        files={"file": ("sign.png", png, "image/png")},
+    ).status_code == 200
+
+    first_id = b.rows("select id from leave_requests where batch_no = ? order by id", batch_no)[0][0]
+    sign = b.client.post(
+        f"/api/leaves/{first_id}/advisor-sign",
+        json={"advisor_opinion": "该生情况属实", "advisor_sign_no": ADMIN[0]},
+    )
+    assert sign.status_code == 200, sign.text
+
+    rows = b.rows(
+        "select advisor_sign_file, advisor_opinion from leave_requests where batch_no = ?",
+        batch_no,
+    )
+    assert all(row[0] for row in rows), "同批还有没人签上的"
+    assert {row[1] for row in rows} == {"该生情况属实"}
+
+    # 已经全签过：再补一次 400
+    again = b.client.post(
+        f"/api/leaves/{first_id}/advisor-sign",
+        json={"advisor_sign_no": ADMIN[0], "advisor_opinion": "改一下"},
+    )
+    assert again.status_code == 400
+
+    # 学院意见同理
+    college = b.client.post(
+        f"/api/leaves/{first_id}/college-sign",
+        json={"college_opinion": "同意", "college_sign_no": ADMIN[0]},
+    )
+    assert college.status_code == 200, college.text
+    rows = b.rows(
+        "select college_sign_file, college_opinion from leave_requests where batch_no = ?",
+        batch_no,
+    )
+    assert all(row[0] for row in rows) and {row[1] for row in rows} == {"同意"}

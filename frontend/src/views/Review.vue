@@ -270,6 +270,15 @@
                   补签字
                 </el-button>
                 <el-button
+                  v-if="row.status === 'approved' && !row.has_college_sign && userStore.isAdmin"
+                  size="small"
+                  link
+                  type="warning"
+                  @click="openLeaveDialog('college', row)"
+                >
+                  补学院意见
+                </el-button>
+                <el-button
                   v-if="row.status === 'approved'"
                   size="small"
                   link

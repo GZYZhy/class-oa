@@ -5303,6 +5303,11 @@ console.log('\n▶ 上传前压缩：证明材料、证件照、签字图与附�
   check(!/接口密钥/.test(adminViewSrc) && !/api-keys/.test(adminApiSrc),
     '接口密钥已撤掉，统一走访问令牌')
 
+  // 补正时要明确「原证明仍可用」，不然人会以为要重新传一份
+  const leaveApplySrc = readFileSync("" + ROOT + "/src/views/LeaveApply.vue", 'utf8')
+  check(/editingProofName/.test(leaveApplySrc) && /仍使用原证明/.test(leaveApplySrc),
+  '补正编辑时标出「仍使用原证明」')
+
   // 代理请假：班委替多名同学提，一批在审核页占一行
   const reviewSrc = readFileSync(`${ROOT}/src/views/Review.vue`, 'utf8')
   const leaveApiSrc = readFileSync(`${ROOT}/src/api/leave.js`, 'utf8')

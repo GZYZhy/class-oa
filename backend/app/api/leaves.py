@@ -1328,25 +1328,38 @@ def advisor_sign_leave(
     leave = db.query(LeaveRequest).filter(LeaveRequest.id == leave_id).first()
     if not leave:
         raise HTTPException(status_code=404, detail="请假记录不存在")
-    if leave.status != "approved":
-        raise HTTPException(status_code=400, detail="仅审核通过的申请可以补签字")
-    if leave.advisor_sign_file:
-        raise HTTPException(status_code=400, detail="该记录已有班导师签字")
+    # 代理批：一份签字、一个意见对整批生效。只补一条的话，同批的人手里会是
+    # 「有的签了、有的没签」两套表，而他们交上去的是同一件事
+    rows = _batch_rows(db, leave.batch_no) if leave.batch_no else [leave]
+    for row in rows:
+        if row.status != "approved":
+            raise HTTPException(status_code=400, detail="仅审核通过的申请可以补签字")
+        if row.advisor_sign_file:
+            raise HTTPException(status_code=400, detail="该记录已有班导师签字")
     if not payload.advisor_sign_no.strip():
         raise HTTPException(status_code=400, detail="请选择签字人")
 
-    snapshot = _save_advisor_signature(db, leave, payload)
-    log_operation(
-        db, user, "补签班导师签字",
-        target=f"{leave.student_no} {leave.student_name}",
-        detail=f"班导师签字：{leave.advisor_sign_name or '暂不签字'}",
-        ip=ip,
-    )
+    snapshots: list[Path] = []
     try:
+        for row in rows:
+            snapshot = _save_advisor_signature(db, row, payload)
+            if snapshot:
+                snapshots.append(snapshot)
+        log_operation(
+            db, user, "补签班导师签字",
+            target=(
+                f"{len(rows)} 名同学（批号 {leave.batch_no}）"
+                if leave.batch_no
+                else f"{leave.student_no} {leave.student_name}"
+            ),
+            detail=f"班导师签字：{rows[0].advisor_sign_name or '暂不签字'}",
+            ip=ip,
+        )
         db.commit()
     except Exception:
-        if snapshot:
-            snapshot.unlink(missing_ok=True)
+        db.rollback()
+        for path in snapshots:
+            path.unlink(missing_ok=True)
         raise
     db.refresh(leave)
     return _to_response(leave)
@@ -1367,27 +1380,37 @@ def college_sign_leave(
     leave = db.query(LeaveRequest).filter(LeaveRequest.id == leave_id).first()
     if not leave:
         raise HTTPException(status_code=404, detail="请假记录不存在")
-    if leave.status != "approved":
-        raise HTTPException(status_code=400, detail="仅审核通过的申请可以补学院意见")
-    if leave.college_sign_file:
-        raise HTTPException(status_code=400, detail="该记录已有辅导员签字")
+    # 代理批：一个意见、一份签字对整批生效（同补班导师签字那条口径）
+    rows = _batch_rows(db, leave.batch_no) if leave.batch_no else [leave]
+    for row in rows:
+        if row.status != "approved":
+            raise HTTPException(status_code=400, detail="仅审核通过的申请可以补学院意见")
+        if row.college_sign_file:
+            raise HTTPException(status_code=400, detail="该记录已有辅导员签字")
     if not payload.college_opinion.strip() and not payload.college_sign_no.strip():
         raise HTTPException(status_code=400, detail="请填写学院意见或选择签字人")
 
-    snapshot: Path | None = None
+    snapshots: list[Path] = []
     try:
-        snapshot = _save_college_signature(db, leave, payload)
+        for row in rows:
+            snapshot = _save_college_signature(db, row, payload)
+            if snapshot:
+                snapshots.append(snapshot)
         log_operation(
             db, user, "补学院意见",
-            target=f"{leave.student_no} {leave.student_name}",
-            detail=f"辅导员签字：{leave.college_sign_name or '暂不签字'}",
+            target=(
+                f"{len(rows)} 名同学（批号 {leave.batch_no}）"
+                if leave.batch_no
+                else f"{leave.student_no} {leave.student_name}"
+            ),
+            detail=f"辅导员签字：{rows[0].college_sign_name or '暂不签字'}",
             ip=ip,
         )
         db.commit()
     except Exception:
         db.rollback()
-        if snapshot:
-            snapshot.unlink(missing_ok=True)
+        for path in snapshots:
+            path.unlink(missing_ok=True)
         raise
     db.refresh(leave)
     return _to_response(leave)
