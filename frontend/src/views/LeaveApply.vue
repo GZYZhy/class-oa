@@ -98,6 +98,15 @@
                   <div v-if="editingId" class="el-upload__tip">
                     支持 PDF / 图片，最大 50MB。超过 1MB 的图片会自动压缩；不重选就沿用当前那份
                   </div>
+                  <!-- 补正时最容易犯的迷糊：以为「不重选」等于把证明弄丢了。
+                       把原文件名字摆出来，明确这一项是可复用的 -->
+                  <div
+                    v-if="editingId && editingProofName"
+                    class="el-upload__tip proof-reuse"
+                  >
+                    <el-icon><Document /></el-icon>
+                    <span>仍使用原证明：{{ editingProofName }}（不重选则保留）</span>
+                  </div>
                   <div v-else class="el-upload__tip">
                     支持 PDF / 图片，最大 50MB。建议上传；暂时没有可以先提交，之后可由管理员补录。
                     超过 1MB 的图片会自动压缩
@@ -289,6 +298,7 @@
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Document } from '@element-plus/icons-vue'
 import { syncRecordTab } from '@/composables/recordTab'
 import { getMyLeaves, submitLeave, updateLeave, deleteLeave, downloadLeavePdf } from '@/api/leave'
 import { formatDate, formatDateTime } from '@/utils/format'
@@ -317,6 +327,8 @@ const fileList = ref([])
 const signGuard = ref(null)
 // 正在修改的那条记录（null = 新建）。改完走 PUT 覆盖原记录，不会又多出一条
 const editingId = ref(null)
+/** 编辑中这条原本的证明文件名：摆出来告诉人「不重选就是它」，补正时少一层担心 */
+const editingProofName = ref('')
 
 // 起止时间都是 'YYYY-MM-DD HH:00' 这种字符串，交给后端解析成 datetime
 const form = reactive({
@@ -431,6 +443,7 @@ function handleFileRemove() {
 
 /** 清空表单，回到「新建」状态 */
 function resetForm() {
+  editingProofName.value = ''
   Object.assign(form, {
     leave_type: '病假',
     start_at: '',
@@ -453,6 +466,7 @@ function resetForm() {
 /** 修改：把这条记录预填进表单并切回表单那一栏 */
 function startEdit(row) {
   editingId.value = row.id
+  editingProofName.value = row.proof_original_name || ''
   Object.assign(form, {
     leave_type: row.leave_type,
     // 后端给的是 ISO（2026-10-15T08:00:00），选择器要的是 'YYYY-MM-DD HH:00'
@@ -615,6 +629,14 @@ onMounted(() => {
 </script>
 
 <style scoped>
+/* 补正时的「仍使用原证明」提示：要一笔能看见的颜色，别混在一堆灰字里 */
+.proof-reuse {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--el-color-primary);
+}
+
 .form-tip {
   font-size: 12px;
   color: var(--el-text-color-secondary);
