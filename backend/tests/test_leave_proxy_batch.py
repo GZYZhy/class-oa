@@ -250,3 +250,23 @@ def test_signing_one_record_signs_the_whole_batch(b):
         batch_no,
     )
     assert all(row[0] for row in rows) and {row[1] for row in rows} == {"同意"}
+
+
+def test_a_rejected_leave_refuses_new_proof(b):
+    """驳回是「这件事不批了」：再补证明不会重审，只会让人以为还有转机"""
+    c = as_user(b, COMMITTEE)
+    batch_no = submit_batch(c, [FIRST]).json()["batch_no"]
+    c.close()
+
+    assert b.client.post(f"/api/leaves/batches/{batch_no}/accept").status_code == 200
+    assert b.client.post(
+        f"/api/leaves/batches/{batch_no}/reject", json={"reason": "时间冲突"},
+    ).status_code == 200
+
+    leave_id = b.rows("select id from leave_requests where batch_no = ?", batch_no)[0][0]
+    r = b.client.post(
+        f"/api/leaves/{leave_id}/proof",
+        files={"proof": ("补.pdf", PDF, "application/pdf")},
+    )
+    assert r.status_code == 400, r.text
+    assert "已驳回" in r.json()["detail"]

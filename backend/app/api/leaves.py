@@ -997,7 +997,7 @@ async def upload_proof(
     db: Session = Depends(get_db),
     ip: str = Depends(get_client_ip),
 ):
-    """给一条已有请假补上证明材料，已批准、已驳回、已撤销的单子也能补。
+    """给一条已有请假补上证明材料（已驳回的除外）。
 
     证明提交时是选填项；补录只换文件，不改变审核状态，也不发通知。
     旧文件在新文件提交成功后才删，失败时档案仍指向原来那份。
@@ -1005,6 +1005,10 @@ async def upload_proof(
     leave = db.query(LeaveRequest).filter(LeaveRequest.id == leave_id).first()
     if not leave:
         raise HTTPException(status_code=404, detail="请假记录不存在")
+    # 驳回是「这件事不批了」的终态：再补材料也不会重新审，补了只会让人以为还有转机。
+    # 已批准、已撤销、待受理、已受理都还能补（批准后补是为了留档）
+    if leave.status == "rejected":
+        raise HTTPException(status_code=400, detail="已驳回的申请不能再补证明")
 
     old_proof = leave.proof_file
     new_proof = await _save_proof(proof)
