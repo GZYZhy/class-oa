@@ -130,3 +130,20 @@ def test_rate_limit_is_configurable_from_ops(b):
     assert b.client.put(
         "/api/admin/ops/config", json={"values": {"pat_rate_limit": 120}},
     ).status_code == 200
+
+
+def test_rate_limit_snapshot_needs_admin(b):
+    """限流现状只给管理员看：它带着令牌 ID 和来源 IP，属于运维视角"""
+    committee = as_user(b, COMMITTEE)
+    assert committee.get("/api/admin/rate-limits").status_code == 403
+    committee.close()
+
+    data = b.client.get("/api/admin/rate-limits").json()
+    assert data["window_seconds"] == 60
+    assert data["token_limit"] >= 0 and data["ip_limit"] >= 0
+    assert isinstance(data["tokens"], list) and isinstance(data["ips"], list)
+    # 清零是运维动作，要留痕
+    assert b.client.post("/api/admin/rate-limits/reset").status_code == 200
+    assert b.rows(
+        "select action from operation_logs where action = '清零令牌限流'"
+    )

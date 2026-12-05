@@ -469,6 +469,48 @@
 
       <!-- ============ IP 封禁 ============ -->
       <el-tab-pane label="IP 封禁" name="bans">
+        <!-- 令牌限流：**不是封禁**，60 秒窗口过窗自动恢复，这里只做实时查看。
+             策略那两个数在「运维 → 登录安全」里改，和封禁的策略分开放 -->
+        <div class="page-card" style="margin-bottom: 16px;">
+          <h3 class="page-title">令牌限流（实时）</h3>
+          <p class="extract-hint" style="margin-bottom: 8px;">
+            每把令牌每分钟 {{ rateLimits.token_limit || '不限' }} 次，同一 IP 合计每分钟
+            {{ rateLimits.ip_limit || '不限' }} 次；窗口 {{ rateLimits.window_seconds || 60 }} 秒，
+            过窗自动恢复，**不需要解除**。策略在「运维 → 登录安全」里改；
+            多实例部署时这里只反映本实例的计数。
+          </p>
+          <div class="rate-grid">
+            <div>
+              <div class="extract-label">按令牌</div>
+              <el-table :data="rateLimits.tokens || []" size="small" border style="width: 100%;">
+                <el-table-column prop="key" label="令牌 ID" width="100" align="center" />
+                <el-table-column label="占用" align="center">
+                  <template #default="{ row }">{{ row.count }} / {{ row.limit }}</template>
+                </el-table-column>
+                <el-table-column label="恢复" width="90" align="center">
+                  <template #default="{ row }">{{ row.reset_in }} 秒</template>
+                </el-table-column>
+              </el-table>
+            </div>
+            <div>
+              <div class="extract-label">按来源 IP</div>
+              <el-table :data="rateLimits.ips || []" size="small" border style="width: 100%;">
+                <el-table-column prop="key" label="IP" min-width="120" align="center" />
+                <el-table-column label="占用" align="center">
+                  <template #default="{ row }">{{ row.count }} / {{ row.limit }}</template>
+                </el-table-column>
+                <el-table-column label="恢复" width="90" align="center">
+                  <template #default="{ row }">{{ row.reset_in }} 秒</template>
+                </el-table-column>
+              </el-table>
+            </div>
+          </div>
+          <div style="margin-top: 8px;">
+            <el-button size="small" @click="handleResetRateLimits">清零计数</el-button>
+            <el-button size="small" @click="fetchRateLimits">刷新</el-button>
+          </div>
+        </div>
+
         <!-- 手机上和账号管理那边的做法一致：竖排、每个控件占满一行 -->
         <el-form :inline="!isMobile" :label-width="isMobile ? 'auto' : undefined">
           <el-form-item label="目标">
@@ -1515,7 +1557,9 @@ import {
   saveWeatherBanner,
   getOpsConfig,
   saveOpsConfig,
-  checkUpdate
+  checkUpdate,
+  getRateLimits,
+  resetRateLimits
 } from '@/api/admin'
 import {
   getBirthdaySettings,
@@ -2260,8 +2304,32 @@ async function fetchIpBans() {
 }
 
 let fileAccessLoaded = false
+const rateLimits = ref({ token_limit: 0, ip_limit: 0, window_seconds: 60, tokens: [], ips: [] })
+
+async function fetchRateLimits() {
+  try {
+    rateLimits.value = await getRateLimits()
+  } catch {
+    // 只读展示，失败就留着上一次的数，不打断封禁页本身
+  }
+}
+
+async function handleResetRateLimits() {
+  try {
+    await resetRateLimits()
+    ElMessage.success('已清零')
+    fetchRateLimits()
+  } catch (e) {
+    ElMessage.error(e?.response?.data?.detail || '清零失败')
+  }
+}
+
 function handleTabChange(name) {
-  if (name === 'bans' && !bansLoaded.value) fetchIpBans()
+  if (name === 'bans') {
+    if (!bansLoaded.value) fetchIpBans()
+    // 实时数据，每次进来都重拉
+    fetchRateLimits()
+  }
   if (name === 'file-access' && !fileAccessLoaded) {
     fileAccessLoaded = true
     fetchFileAccessLogs()
@@ -3524,6 +3592,13 @@ onMounted(() => {
   flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 4px;
+}
+
+/* 限流现状：令牌与 IP 两栏并排，窄屏堆叠 */
+.rate-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
 }
 
 .ops-env-label {

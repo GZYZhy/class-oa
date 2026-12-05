@@ -66,6 +66,7 @@ from ..schemas import (
     OpsConfigUpdate,
     UpdateCheckResponse,
 )
+from ..services import token_guard
 from ..services import (
     account_events,
     account_name,
@@ -929,6 +930,32 @@ def list_ip_bans(
         .all()
     )
     return {"total": total, "items": items, "self_ip": ip}
+
+
+@router.get("/rate-limits", summary="令牌限流现状（仅管理员）")
+def read_rate_limits(_: User = Depends(admin_required)):
+    """当前这一分钟内，哪些令牌 / 哪些来源 IP 已经被限流计数占了多少
+
+    **这不是封禁**：令牌限速是 60 秒固定窗口，过窗自动恢复，没有「解除」这个动作，
+    也不进 ip_bans 表。后台把它和封禁分开显示，免得有人以为需要手动解封。
+    """
+    return token_guard.snapshot()
+
+
+@router.post("/rate-limits/reset", summary="清零令牌限流计数（仅管理员）")
+def reset_rate_limits(
+    request: Request,
+    user: User = Depends(admin_required),
+    db: Session = Depends(get_db),
+):
+    """窗口本来只有 60 秒，一般用不着；留着是为了「改了上限想立刻生效」这种场合"""
+    token_guard.reset()
+    log_operation(
+        db, user, action="清零令牌限流", detail="手动清空限流计数（不是解封）",
+        ip=get_client_ip(request),
+    )
+    db.commit()
+    return {"message": "已清零"}
 
 
 @router.post("/ip-bans", summary="手动封禁 IP 或网段")
