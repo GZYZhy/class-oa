@@ -189,6 +189,11 @@ NEW_COLUMNS = [
     # ---------- 访问令牌加权限范围 ----------
     # 存量全部落到 student：升级不该让任何既有令牌突然多出权限
     ("access_tokens", "scope", "VARCHAR(20) NOT NULL DEFAULT 'student'"),
+    # ---------- 代理请假 ----------
+    # 空串 = 单人申请；同一次代提的几条共用一个批号
+    ("leave_requests", "batch_no", "VARCHAR(32) DEFAULT NULL"),
+    ("leave_requests", "proxy_by_no", "VARCHAR(20) NOT NULL DEFAULT ''"),
+    ("leave_requests", "proxy_by_name", "VARCHAR(50) NOT NULL DEFAULT ''"),
     # ---------- 考勤记录的一句话备注 ----------
     # 默认空串 = 这次点名没写备注，与补列前行为一致（页面上那格是空的），不需要回填
     ("attendance_records", "remark", "VARCHAR(200) NOT NULL DEFAULT ''"),

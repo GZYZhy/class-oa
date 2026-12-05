@@ -67,5 +67,13 @@ class LeaveRequest(Base):
     college_sign_name = Column(String(50), default="", comment="辅导员签字人姓名（快照）")
     college_sign_file = Column(String(100), default="", comment="辅导员签字图副本名（非空即已签）")
 
+    # 代理请假（班委一次替多名同学提）
+    #
+    # 同一次代理提交的几条共用这个批号，审核页按批号聚合成**一行**、审批也一批
+    # 一起批。空 = 学生自己提的单人申请（老数据全是空，不需要迁移）。
+    batch_no = Column(String(32), index=True, comment="代理批次号（空=单人申请）")
+    proxy_by_no = Column(String(20), default="", comment="代提人学号（空=本人提交）")
+    proxy_by_name = Column(String(50), default="", comment="代提人姓名")
+
     # 申请时间
     created_at = Column(DateTime, default=datetime.now, index=True, comment="申请时间")
