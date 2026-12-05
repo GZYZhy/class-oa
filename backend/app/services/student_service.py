@@ -358,6 +358,32 @@ def get_statistics(db: Session, include_sensitive: bool = True) -> dict:
             age_stats[age] = age_stats.get(age, 0) + 1
     age_stats = dict(sorted(age_stats.items()))
 
+    # 团内比例：只看政治面貌是「共青团员」的人。
+    # 认定口径全项目只有这一个（见 scope_service.py 的「全体共青团员」），别再另立标准。
+    # 三项的分组方式与上面全班的卡完全一致 —— 尤其是年龄，算法必须照抄，
+    # 差一天就会有人在两张卡上差一岁
+    league_filter = Student.political_status == "共青团员"
+    league_total = db.query(func.count(Student.id)).filter(league_filter).scalar() or 0
+    league_gender = dict(
+        db.query(Student.gender, func.count(Student.id))
+        .filter(league_filter)
+        .group_by(Student.gender)
+        .all()
+    )
+    league_ethnicity = dict(
+        db.query(Student.ethnicity, func.count(Student.id))
+        .filter(league_filter)
+        .group_by(Student.ethnicity)
+        .order_by(func.count(Student.id).desc())
+        .all()
+    )
+    league_ages: dict[int, int] = {}
+    for (bd,) in db.query(Student.birth_date).filter(league_filter).all():
+        if bd:
+            age = today.year - bd.year - ((today.month, today.day) < (bd.month, bd.day))
+            league_ages[age] = league_ages.get(age, 0) + 1
+    league_ages = dict(sorted(league_ages.items()))
+
     # 出生月份统计
     birth_month_stats = {}
     for row in db.query(Student.birth_date).all():
@@ -423,6 +449,13 @@ def get_statistics(db: Session, include_sensitive: bool = True) -> dict:
         # 统计页那张「班委任职表」的弹窗照着它排，和「关于班级」页保持同一次序 ——
         # 两处各排一套的话，同一个人在两个页面的位置会不一样
         "committee_order": parse_about_order(get_about_settings(db).roster_order),
+        # 团内比例：性别与民族跟全班那几张卡一样不敏感，年龄按现有口径算敏感，
+        # 放在下面的 include_sensitive 里
+        "league": {
+            "total": league_total,
+            "gender": league_gender,
+            "ethnicity": league_ethnicity,
+        },
     }
     if include_sensitive:
         data.update({
@@ -437,6 +470,7 @@ def get_statistics(db: Session, include_sensitive: bool = True) -> dict:
             "high_schools": high_school_stats,
             "score_summary": score_summary,
         })
+        data["league"]["ages"] = league_ages
     return data
 
 

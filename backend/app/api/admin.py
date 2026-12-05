@@ -15,6 +15,7 @@ from fastapi import (
     Form,
     HTTPException,
     Query,
+    Request,
     Response,
     UploadFile,
 )
@@ -25,6 +26,8 @@ from ..config import BASE_DIR, settings
 from ..database import get_db
 from ..models import (
     AccessToken,
+    ApiKey,
+    ApiKeySettings,
     FileAccessLog,
     IpBan,
     OperationLog,
@@ -41,6 +44,8 @@ from ..models import (
 )
 from ..schemas import (
     AccountEventResponse,
+    ApiKeyCreate,
+    ApiKeyRateUpdate,
     AdminUserLogsResponse,
     AdminUserResponse,
     FileAccessLogListResponse,
@@ -64,6 +69,13 @@ from ..schemas import (
     OpsConfigSaved,
     OpsConfigUpdate,
     UpdateCheckResponse,
+)
+from ..services.api_key_service import (
+    allow_call,
+    find_by_raw,
+    get_settings as get_api_key_settings,
+    issue as issue_api_key,
+    set_rpm as set_api_key_rpm,
 )
 from ..services import (
     account_events,
@@ -121,7 +133,7 @@ from ..services.student_photo_service import photo_path, photo_response, remove_
 from ..utils.human_size import human_size
 from ..utils.ip import normalize_target, parse_cidrs, parse_network, target_matches
 from ..utils.security import hash_password, validate_password
-from .deps import admin_required, get_client_ip
+from .deps import admin_required, get_client_ip, office_or_key
 
 router = APIRouter(prefix="/api/admin", tags=["系统管理"])
 
@@ -1301,15 +1313,37 @@ def _match_file_access_log(db: Session, parsed: dict, log_source: str):
     return row.action, row.ip, True
 
 
+def _audit_office_call(
+    db: Session, user: User | None, key: ApiKey | None, action: str,
+    detail: str = "", ip: str | None = None,
+) -> None:
+    """谁用过溯源/材料校验 —— 这两条链路以前一条日志都不留
+
+    密钥调用记在**密钥归属人**头上，detail 里标明是哪把（名字或前缀），
+    否则只看到「某人调用了溯源」，不知道是他的浏览器还是他那个脚本。
+    """
+    if user is not None:
+        log_operation(db, user, action=action, detail=detail, ip=ip)
+        return
+    if key is None:
+        return
+    owner = db.query(User).filter(User.student_no == key.owner_no).first()
+    if owner is None:
+        return
+    extra = f"（密钥 {key.name or key.prefix}）"
+    log_operation(db, owner, action=action, detail=f"{extra}{detail}", ip=ip)
+
+
 @router.post(
     "/file-access-logs/extract",
     response_model=WatermarkExtractResponse,
     summary="从 PDF 中提取不可见水印（溯源）",
 )
 async def extract_watermark_from_pdf(
-    _: User = Depends(admin_required),
+    request: Request,
     file: UploadFile = File(..., description="待提取水印的 PDF 文件"),
     db: Session = Depends(get_db),
+    identity: tuple = Depends(office_or_key),
 ):
     """上传一份 PDF，提取里面的不可见水印令牌，解析出下载人、时间、文件信息
 
@@ -1322,6 +1356,16 @@ async def extract_watermark_from_pdf(
     pvt = 计票报告、crt = 证明（成品与依据/范本）、col = 收集答卷附件、
     sra = 学生备注附件。
     """
+    user, key = identity
+    # 先记一笔「谁在什么时候上传了哪份文件来查」：不论查没查到，工具被用过这件事
+    # 本身就要留痕（以前这条链路一条日志都没有）
+    _audit_office_call(
+        db, user, key, "调用水印溯源",
+        detail=f"文件：{file.filename or '（无文件名）'}",
+        ip=get_client_ip(request),
+    )
+    db.commit()
+
     # 校验必须是 PDF
     filename = file.filename or ""
     if not filename.lower().endswith(".pdf"):
@@ -1794,9 +1838,10 @@ def _resolve_check_code(
     summary="按校验码调出材料应有的样子（仅管理员）",
 )
 def lookup_by_check_code(
+    request: Request,
     code: str = Query(..., description="票面章里／报告落款处的校验码"),
     db: Session = Depends(get_db),
-    _: User = Depends(admin_required),
+    identity: tuple = Depends(office_or_key),
 ):
     """输码查记录：这串码指向的那份材料，本来应该长什么样
 
@@ -1809,6 +1854,13 @@ def lookup_by_check_code(
     「票面」「报告」）。前端不按 kind 写死文案：以后新增一种印了校验码的材料，
     在这里给上这两个词就行，页面不用改。
     """
+    user, key = identity
+    _audit_office_call(
+        db, user, key, "调用材料校验",
+        detail=f"校验码：{code.strip().upper()}", ip=get_client_ip(request),
+    )
+    db.commit()
+
     kind, poll, submission, index, total = _resolve_check_code(db, code)
 
     if kind == "tally":
@@ -1865,9 +1917,10 @@ def lookup_by_check_code(
     summary="按校验码取「应有材料」（仅管理员）",
 )
 def lookup_by_check_code_pdf(
+    request: Request,
     code: str = Query(..., description="票面章里／报告落款处的校验码"),
     db: Session = Depends(get_db),
-    _: User = Depends(admin_required),
+    identity: tuple = Depends(office_or_key),
 ):
     """把码指向的那张票／那份报告拿出来，和手里的纸逐项对
 
@@ -1876,6 +1929,13 @@ def lookup_by_check_code_pdf(
     重排的副本里没有，印上反而让人以为哪里不对。
     计票报告直接给存档原件（每场只生成一次、生成即落盘），逐字一致。
     """
+    user, key = identity
+    _audit_office_call(
+        db, user, key, "调用材料校验",
+        detail=f"校验码：{code.strip().upper()}", ip=get_client_ip(request),
+    )
+    db.commit()
+
     kind, poll, submission, index, total = _resolve_check_code(db, code)
 
     if kind == "tally":
@@ -2147,3 +2207,91 @@ def check_update(_: User = Depends(admin_required)):
     这里也不写操作日志 —— 只读操作不进日志（见 log_service 的说明）。
     """
     return update_service.check()
+
+# ---------- 接口密钥 ----------
+# 给脚本 / 班委的小工具用：只对「水印溯源、材料校验」两组接口有效，
+# 和账号会话完全分开（丢了停用即可，不牵连登录）
+
+def _api_key_item(row: ApiKey) -> dict:
+    """列表里的一条。**不带明文、不带 hash**，只有前缀"""
+    return {
+        "id": row.id,
+        "name": row.name,
+        "prefix": row.prefix,
+        "owner_no": row.owner_no,
+        "owner_name": row.owner_name,
+        "enabled": bool(row.enabled),
+        "created_at": row.created_at,
+        "last_used_at": row.last_used_at,
+    }
+
+
+@router.get("/api-keys", summary="接口密钥与调用上限（仅管理员）")
+def list_api_keys(_: User = Depends(admin_required), db: Session = Depends(get_db)):
+    """密钥列表 + 当前每分钟上限。明文任何时候都取不回来（库里只有 sha256）"""
+    rows = db.query(ApiKey).order_by(ApiKey.id.desc()).all()
+    return {
+        "rpm_limit": get_api_key_settings(db).rpm_limit,
+        "items": [_api_key_item(row) for row in rows],
+    }
+
+
+@router.post("/api-keys", summary="签发一把接口密钥（仅管理员）")
+def create_api_key(
+    data: ApiKeyCreate,
+    request: Request,
+    user: User = Depends(admin_required),
+    db: Session = Depends(get_db),
+):
+    """返回的 `raw` **只出现这一次**：库里存的是 sha256，之后谁也取不回原文
+
+    发下去的流程是「生成 → 复制 → 交给用的人」，丢了就停用重发。
+    """
+    key, raw = issue_api_key(db, data.name, user.student_no, account_name(db, user))
+    log_operation(
+        db, user, action="签发接口密钥",
+        detail=f"{key.name or '（未命名）'}，前缀 {key.prefix}",
+        ip=get_client_ip(request),
+    )
+    db.commit()
+    return {"raw": raw, "item": _api_key_item(key)}
+
+
+# 注意：/api-keys/rate 必须定义在 /api-keys/{key_id} 之前，否则 rate 会被当成 id
+@router.put("/api-keys/rate", summary="改每把密钥每分钟的调用上限（仅管理员）")
+def update_api_key_rate(
+    data: ApiKeyRateUpdate,
+    request: Request,
+    user: User = Depends(admin_required),
+    db: Session = Depends(get_db),
+):
+    """0 表示不限。上限会挡在手滑填成天文数字上（最多 600）"""
+    row = set_api_key_rpm(db, data.rpm_limit)
+    log_operation(
+        db, user, action="调整密钥调用上限",
+        detail=f"每分钟 {row.rpm_limit} 次" if row.rpm_limit else "不限次数",
+        ip=get_client_ip(request),
+    )
+    db.commit()
+    return {"rpm_limit": row.rpm_limit}
+
+
+@router.delete("/api-keys/{key_id}", summary="停用一把接口密钥（仅管理员）")
+def revoke_api_key(
+    key_id: int,
+    request: Request,
+    user: User = Depends(admin_required),
+    db: Session = Depends(get_db),
+):
+    """停用而不是删除：留着记录，事后能查「这把曾经发给谁、用到什么时候」"""
+    key = db.query(ApiKey).filter(ApiKey.id == key_id).first()
+    if key is None:
+        raise HTTPException(status_code=404, detail="密钥不存在")
+    key.enabled = False
+    log_operation(
+        db, user, action="停用接口密钥",
+        detail=f"{key.name or '（未命名）'}，前缀 {key.prefix}",
+        ip=get_client_ip(request),
+    )
+    db.commit()
+    return {"message": "已停用"}

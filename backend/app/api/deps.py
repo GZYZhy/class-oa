@@ -8,8 +8,14 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..database import get_db
-from ..models import AccessToken, User, Student
+from ..models import AccessToken, ApiKey, User, Student
 from ..services import token_guard
+from ..services.api_key_service import (
+    allow_call,
+    find_by_raw,
+    get_settings,
+    touch,
+)
 from ..utils.ip import ip_in_cidrs, normalize_ip, parse_cidrs, pick_client_ip
 from ..utils.roles import ROLE_RANK
 from ..utils.security import TOKEN_PREFIX, hash_token
@@ -313,6 +319,48 @@ def get_optional_user(
         if getattr(request.state, "pat_rejected", False):
             raise
         return None
+
+
+def office_or_key(
+    request: Request,
+    user: Optional[User] = Depends(get_optional_user),
+    db: Session = Depends(get_db),
+) -> tuple[Optional[User], Optional[ApiKey]]:
+    """班委及以上的会话，或一把有效密钥 —— 二者其一即可
+
+    带 `X-API-Key` 就**只**按密钥算，不再看会话：脚本调接口时不该顺带捡到浏览器
+    里那个管理员身份（和「同时带 Cookie 与 Bearer 时按令牌算」是同一条约定）。
+
+    用密钥调用按**每把密钥各自**的滑动窗口限速，上限在后台「运维」里改。
+    返回 `(user, key)`：会话通过时 key 为 None，密钥通过时 user 为 None，
+    调用方据此决定日志里怎么记。
+    """
+    raw = (request.headers.get("X-API-Key") or "").strip()
+    if raw:
+        key = find_by_raw(db, raw)
+        # 停用的和不存在的一样处理：不告诉试探的人「这把曾经存在」
+        if key is None or not key.enabled:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="密钥无效",
+            )
+        limit = get_settings(db).rpm_limit
+        if not allow_call(key.id, limit):
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"调用过于频繁（每把密钥每分钟 {limit} 次）",
+            )
+        touch(db, key)
+        return None, key
+
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="未登录或会话已过期",
+        )
+    if ROLE_RANK.get(user.role or "student", 0) < ROLE_RANK["committee"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="权限不足",
+        )
+    return user, None
 
 
 def get_current_student(
