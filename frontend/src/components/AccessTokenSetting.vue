@@ -34,6 +34,19 @@
               />
             </el-select>
           </el-form-item>
+          <el-form-item label="权限范围">
+            <el-select v-model="form.scope" style="width: 260px;">
+              <el-option
+                v-for="opt in scopeOptions"
+                :key="opt.value"
+                :label="opt.label"
+                :value="opt.value"
+              />
+            </el-select>
+            <span class="desc" style="margin-left: 8px;">
+              默认只能动自己；要看名单、点名、溯源才需要班委权限
+            </span>
+          </el-form-item>
           <el-form-item label="登录密码">
             <el-input
               v-model="form.password"
@@ -84,6 +97,13 @@
             <template #default="{ row }">
               <span v-if="row.last_used_at">{{ formatDateTime(row.last_used_at) }}</span>
               <span v-else class="dim">从未使用</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="权限" width="110" align="center">
+            <template #default="{ row }">
+              <el-tag size="small" :type="scopeOf(row.scope).type">
+                {{ scopeOf(row.scope).text }}
+              </el-tag>
             </template>
           </el-table-column>
           <el-table-column label="状态" width="90" align="center">
@@ -147,6 +167,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { createAccessToken, getAccessTokens, revokeAccessToken } from '@/api/auth'
 import { copyText } from '@/utils/clipboard'
 import { formatDateTime } from '@/utils/format'
+import { useUserStore } from '@/store/user'
 
 // 取值要和后端对上：天数档位见 schemas/auth.py 的 AccessTokenCreate.check_days，
 // 上限见 api/auth.py 的 MAX_ACCESS_TOKENS。两处不一致会出现「页面能选、接口报错」
@@ -166,7 +187,29 @@ const busy = ref(false)
 const showToken = ref(false)
 // 刚创建出来的明文，只在这一处存着，关掉弹框就不再有引用
 const created = reactive({ name: '', token: '' })
-const form = reactive({ name: '', days: 90, password: '' })
+const form = reactive({ name: '', days: 90, password: '', scope: 'student' })
+
+// 权限范围：取值与后端 schemas/auth.py 的 pattern 对齐。**只能签不高于自己的**：
+// 学生只有「仅本人」，班委多一档，管理员三档全有 —— 后端也会再挡一次
+const SCOPE_RANK = { student: 0, committee: 1, admin: 2 }
+const SCOPE_OPTIONS = [
+  { label: '仅本人（与学生身份一致）', value: 'student' },
+  { label: '班委权限（看名单、点名、溯源）', value: 'committee' },
+  { label: '管理员权限', value: 'admin' }
+]
+const userStore = useUserStore()
+const scopeOptions = computed(() => {
+  const mine = SCOPE_RANK[userStore.role] ?? 0
+  return SCOPE_OPTIONS.filter((opt) => SCOPE_RANK[opt.value] <= mine)
+})
+
+function scopeOf(scope) {
+  return {
+    student: { text: '仅本人', type: 'info' },
+    committee: { text: '班委', type: 'warning' },
+    admin: { text: '管理员', type: 'danger' }
+  }[scope || 'student'] || { text: '仅本人', type: 'info' }
+}
 
 // 后端返回的是不带时区的本地时间字符串，new Date() 也按本地解析，两边口径一致
 function isExpired(row) {
@@ -212,6 +255,7 @@ async function handleCreate() {
     const res = await createAccessToken({
       name: form.name.trim(),
       days: form.days,
+      scope: form.scope,
       password: form.password
     })
     created.name = res.name

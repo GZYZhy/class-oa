@@ -8,14 +8,8 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..database import get_db
-from ..models import AccessToken, ApiKey, User, Student
+from ..models import AccessToken, User, Student
 from ..services import token_guard
-from ..services.api_key_service import (
-    allow_call,
-    find_by_raw,
-    get_settings,
-    touch,
-)
 from ..utils.ip import ip_in_cidrs, normalize_ip, parse_cidrs, pick_client_ip
 from ..utils.roles import ROLE_RANK
 from ..utils.security import TOKEN_PREFIX, hash_token
@@ -91,7 +85,8 @@ def _user_from_pat(request: Request, db: Session) -> Optional[User]:
     **只有「格式是我们的、但校验没过」才抛 401** —— 不然别的服务用自己的 Bearer
     令牌来打公开接口时会被我们误伤。
 
-    校验通过返回的 User **角色已经被降级成 student**，细节见函数内的注释。
+    校验通过返回的 User **角色已经按令牌的 scope 收窄**（默认 student），
+    细节见函数内的注释。
     """
     auth = request.headers.get("authorization", "")
     if not auth.lower().startswith("bearer "):
@@ -145,12 +140,16 @@ def _user_from_pat(request: Request, db: Session) -> Optional[User]:
             detail=f"访问令牌调用过于频繁，请 {wait} 秒后再试",
         )
 
-    # ---------------- 降级：令牌一律按「学生身份」看待 ----------------
+    # ---------------- 收窄：令牌按「scope 与账号角色中较低的那个」看待 ----------------
     #
     # 全班委 / 管理员权限最终都落在 user.role 这一个属性上
     # （require_role、is_committee、以及几处手写的 role == "admin"），
-    # 所以把它改成 student，班委级接口自动 403、行级过滤自动收窄到本人 ——
+    # 所以在这里改一次 role，班委级接口的放行与行级过滤的收窄都自动跟着变 ——
     # 不用改任何一处权限判断，也就不可能漏项。
+    #
+    # 默认 scope 是 student（和以前完全一样）；要让它干班委的活儿，签发时选
+    # committee。取「较低者」是为了双向安全：管理员签一把 student 令牌不会反而
+    # 降权到学生以外的东西，普通学生签不了 committee 以上的 scope。
     #
     # ⚠ 以下三行的**顺序不能动**，另外两种写法都会出事：
     #
@@ -170,7 +169,12 @@ def _user_from_pat(request: Request, db: Session) -> Optional[User]:
     #    - 也别拿它做 `user.xxx = ...` 的赋值再 commit，脱离对象的改动会**静默丢失**。
     #      要写 users 行的接口都在 auth.py 里挂了 require_cookie_auth 挡掉令牌
     db.expunge(user)
-    user.role = "student"
+    scope = (row.scope or "student").lower()
+    # 反向表：等级 → 角色名。ROLE_RANK 是唯一口径，别在这里另写一份数字
+    rank_to_role = {rank: role_name for role_name, rank in ROLE_RANK.items()}
+    cap = ROLE_RANK.get(scope, 0)
+    real = ROLE_RANK.get(user.role or "student", 0)
+    user.role = rank_to_role.get(min(real, cap), "student")
     # 纯内存标记，不是数据库列：让 log_operation 知道这条操作是「令牌代做的」。
     # 不用 request.state 传是因为 log_operation 手上没有 request。
     # 只在令牌这条路径上设，Cookie 那边走 getattr 默认 False
@@ -319,48 +323,6 @@ def get_optional_user(
         if getattr(request.state, "pat_rejected", False):
             raise
         return None
-
-
-def office_or_key(
-    request: Request,
-    user: Optional[User] = Depends(get_optional_user),
-    db: Session = Depends(get_db),
-) -> tuple[Optional[User], Optional[ApiKey]]:
-    """班委及以上的会话，或一把有效密钥 —— 二者其一即可
-
-    带 `X-API-Key` 就**只**按密钥算，不再看会话：脚本调接口时不该顺带捡到浏览器
-    里那个管理员身份（和「同时带 Cookie 与 Bearer 时按令牌算」是同一条约定）。
-
-    用密钥调用按**每把密钥各自**的滑动窗口限速，上限在后台「运维」里改。
-    返回 `(user, key)`：会话通过时 key 为 None，密钥通过时 user 为 None，
-    调用方据此决定日志里怎么记。
-    """
-    raw = (request.headers.get("X-API-Key") or "").strip()
-    if raw:
-        key = find_by_raw(db, raw)
-        # 停用的和不存在的一样处理：不告诉试探的人「这把曾经存在」
-        if key is None or not key.enabled:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED, detail="密钥无效",
-            )
-        limit = get_settings(db).rpm_limit
-        if not allow_call(key.id, limit):
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=f"调用过于频繁（每把密钥每分钟 {limit} 次）",
-            )
-        touch(db, key)
-        return None, key
-
-    if user is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="未登录或会话已过期",
-        )
-    if ROLE_RANK.get(user.role or "student", 0) < ROLE_RANK["committee"]:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="权限不足",
-        )
-    return user, None
 
 
 def get_current_student(
