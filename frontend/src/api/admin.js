@@ -374,8 +374,8 @@ export function checkUpdate() {
 }
 
 /** 令牌限流的实时占用（只读；不是封禁，60 秒窗口过窗自动恢复） */
-export function getRateLimits() {
-  return request({ url: '/admin/rate-limits', method: 'get' })
+export function getRateLimits(config = {}) {
+  return request({ url: '/admin/rate-limits', method: 'get', ...config })
 }
 
 /** 清零限流计数（改了上限想立刻生效时用） */

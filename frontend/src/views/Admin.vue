@@ -472,11 +472,34 @@
         <!-- 令牌限流：**不是封禁**，60 秒窗口过窗自动恢复，这里只做实时查看。
              策略那两个数在「运维 → 登录安全」里改，和封禁的策略分开放 -->
         <div class="rate-block">
-          <div class="rate-title">令牌限流（实时）</div>
+          <div class="rate-title">
+            <span>令牌限流（实时）</span>
+            <!-- 和投票实时详情同一个圆圈：数字是距下一轮自动刷新的秒数，点一下立刻刷 -->
+            <button
+              v-if="rateLeft > 0"
+              type="button"
+              class="rate-timer"
+              :title="`${rateLeft} 秒后自动刷新，点击立即刷新`"
+              @click="refreshRateNow"
+            >
+              <svg class="rate-timer-ring" viewBox="0 0 24 24" aria-hidden="true">
+                <circle class="rate-timer-track" cx="12" cy="12" :r="RATE_R" />
+                <circle
+                  :class="['rate-timer-bar', { 'rate-timer-bar--jump': rateRingJump }]"
+                  cx="12"
+                  cy="12"
+                  :r="RATE_R"
+                  :stroke-dasharray="RATE_C"
+                  :stroke-dashoffset="rateRingOffset"
+                />
+              </svg>
+              <span class="rate-timer-num">{{ rateLeft }}</span>
+            </button>
+          </div>
           <p class="extract-hint" style="margin-bottom: 8px;">
             每把令牌每分钟 {{ rateLimits.token_limit || '不限' }} 次，同一 IP 合计每分钟
             {{ rateLimits.ip_limit || '不限' }} 次；窗口 {{ rateLimits.window_seconds || 60 }} 秒，
-            过窗自动恢复。「恢复」是还要等几秒这栏的计数才归零。
+            过窗自动恢复。
           </p>
           <div class="rate-grid">
             <div>
@@ -1536,7 +1559,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Lock } from '@element-plus/icons-vue'
 import {
@@ -2325,6 +2348,65 @@ async function fetchIpBans() {
 let fileAccessLoaded = false
 const rateLimits = ref({ token_limit: 0, ip_limit: 0, window_seconds: 60, tokens: [], ips: [] })
 
+// 5 秒自动刷新一次，右上角圆圈每秒退一格（口径与投票实时详情那条一致）
+const RATE_SECONDS = 5
+const RATE_R = 9.5
+const RATE_C = 2 * Math.PI * RATE_R
+const rateLeft = ref(0)
+let rateTimer = null
+
+/** 数字 5 是满环、数到 1 正好退干净，所以分母是 4 段（和投票那边同一个算法） */
+const rateRingOffset = computed(
+  () => RATE_C * ((RATE_SECONDS - rateLeft.value) / (RATE_SECONDS - 1))
+)
+/** 刷完把环填满那一下不要动画：那是新的一轮开始 */
+const rateRingJump = ref(false)
+watch(rateLeft, (next, prev) => {
+  if (next <= prev) return
+  rateRingJump.value = true
+  setTimeout(() => {
+    rateRingJump.value = false
+  }, 50)
+})
+
+/** 在途的那次请求。切走 tab / 卸载时掐掉：弱网下一挂十几秒，回来还会写状态 */
+let rateInFlight = null
+
+function stopRateTicking() {
+  if (rateTimer) {
+    clearInterval(rateTimer)
+    rateTimer = null
+  }
+  if (rateInFlight) {
+    rateInFlight.abort()
+    rateInFlight = null
+  }
+}
+
+/** 只在这块可见时跑：切到别的 tab 就停，别在后台白刷 */
+function startRateTicking() {
+  stopRateTicking()
+  if (activeTab.value !== 'bans') {
+    rateLeft.value = 0
+    return
+  }
+  rateLeft.value = RATE_SECONDS
+  rateTimer = setInterval(() => {
+    if (rateLeft.value > 1) {
+      rateLeft.value -= 1
+      return
+    }
+    rateLeft.value = RATE_SECONDS
+    fetchRateLimits()
+  }, 1000)
+}
+
+/** 点圆圈立即刷，并把倒计时重置回满格 */
+function refreshRateNow() {
+  rateLeft.value = RATE_SECONDS
+  fetchRateLimits()
+}
+
 /** 令牌权限的徽标：和「我的信息 → 访问令牌」那页保持同一套说法 */
 function scopeTagOf(scope) {
   return {
@@ -2335,10 +2417,21 @@ function scopeTagOf(scope) {
 }
 
 async function fetchRateLimits() {
+  // 上一轮还没回来就跳过这一轮：弱网下一次拖十几秒，堆起来会把浏览器和
+  // 后端都压着（5 秒一轮，很快就三四个在途）
+  if (rateInFlight) return
+  const ctrl = new AbortController()
+  rateInFlight = ctrl
+  // 5 秒还不回来就掐掉，交给下一轮重试；没有这条，弱网下这个块会一直是旧的数
+  const timer = setTimeout(() => ctrl.abort(), 5000)
   try {
-    rateLimits.value = await getRateLimits()
+    rateLimits.value = await getRateLimits({ signal: ctrl.signal })
   } catch {
-    // 只读展示，失败就留着上一次的数，不打断封禁页本身
+    // 超时 / 主动取消 / 断网都走这里：只读展示，留着上一次的数，不弹提示
+  } finally {
+    clearTimeout(timer)
+    // 只在「还是这一次」时才清引用：abort 后立刻来了新请求的话，不能把它抹掉
+    if (rateInFlight === ctrl) rateInFlight = null
   }
 }
 
@@ -2355,8 +2448,11 @@ async function handleResetRateLimits() {
 function handleTabChange(name) {
   if (name === 'bans') {
     if (!bansLoaded.value) fetchIpBans()
-    // 实时数据，每次进来都重拉
+    // 实时数据：进来先拉一次，然后 5 秒一轮
     fetchRateLimits()
+    startRateTicking()
+  } else {
+    stopRateTicking()
   }
   if (name === 'file-access' && !fileAccessLoaded) {
     fileAccessLoaded = true
@@ -3109,6 +3205,25 @@ onMounted(() => {
   fetchLogs()
   fetchResources()
   fetchResourceShares()
+  document.addEventListener('visibilitychange', onVisibilityChange)
+})
+
+// 切到别的浏览器标签页也停：后台标签里的 setInterval 会被节流，
+// 但请求照发，弱网下就是一堆挂着的连接
+function onVisibilityChange() {
+  if (document.hidden) {
+    stopRateTicking()
+    return
+  }
+  if (activeTab.value === 'bans') {
+    fetchRateLimits()
+    startRateTicking()
+  }
+}
+// 离开页面时一定要停：定时器留着会在后台一直请求
+onBeforeUnmount(() => {
+  stopRateTicking()
+  document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 </script>
 
@@ -3630,9 +3745,65 @@ onMounted(() => {
 }
 
 .rate-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-size: 14px;
   font-weight: 600;
   margin-bottom: 6px;
+}
+
+/* 倒计时圆环：数字压在中间，绿色描边每秒退一格（同投票实时详情那枚） */
+.rate-timer {
+  position: relative;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--el-text-color-regular);
+  cursor: pointer;
+}
+
+.rate-timer-ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.rate-timer-track {
+  fill: none;
+  stroke: var(--el-border-color-lighter);
+  stroke-width: 3;
+}
+
+.rate-timer-bar {
+  fill: none;
+  stroke: var(--el-color-success);
+  stroke-width: 3;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 1s linear;
+}
+
+.rate-timer-bar--jump {
+  transition: none;
+}
+
+.rate-timer-num {
+  position: relative;
+  font-size: 11px;
+  line-height: 24px;
+}
+
+.rate-timer:hover .rate-timer-bar {
+  stroke: var(--el-color-success-dark-2);
+}
+
+.rate-timer:hover .rate-timer-num {
+  color: var(--el-color-success-dark-2);
 }
 
 .rate-dim {
