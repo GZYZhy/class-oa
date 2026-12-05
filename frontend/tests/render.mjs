@@ -5286,6 +5286,17 @@ console.log('\n▶ 上传前压缩：证明材料、证件照、签字图与附�
   // 管理员也会只看到「仅本人」这一档
   check(/userStore\.info\?\.role/.test(tokenSetting) && !/userStore\.role/.test(tokenSetting),
     '签发范围按 store 里的真实角色裁剪')
+  // 管理端：能看某个学生的令牌（带权限徽标）、能只吊销那一把
+  const adminViewSrc2 = readFileSync(`${ROOT}/src/views/Admin.vue`, 'utf8')
+  const adminApiSrc2 = readFileSync(`${ROOT}/src/api/admin.js`, 'utf8')
+  check(/openUserTokens/.test(adminViewSrc2) && /handleRevokeUserToken/.test(adminViewSrc2)
+    && /tokenDialog\.items/.test(adminViewSrc2),
+  '账号管理里能打开某个学生的令牌清单并单独吊销')
+  check(/relativeTime\(row\.last_used_at\)/.test(adminViewSrc2),
+    '最后使用按粗粒度显示（一小时才刷一次，显示到分钟是假精确）')
+  check(/users\/\$\{studentNo\}\/tokens/.test(adminApiSrc2),
+    '令牌清单接口挂在账号下面')
+
   // 原来那套「接口密钥」已经撤掉，别再偷偷留着入口
   const adminViewSrc = readFileSync(`${ROOT}/src/views/Admin.vue`, 'utf8')
   const adminApiSrc = readFileSync(`${ROOT}/src/api/admin.js`, 'utf8')

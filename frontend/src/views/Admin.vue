@@ -1354,6 +1354,70 @@
       </el-tab-pane>
     </el-tabs>
 
+    <!-- ============ 某个学生的访问令牌 ============ -->
+    <el-dialog
+      v-model="tokenDialog.visible"
+      :title="`${tokenDialog.studentName} 的访问令牌`"
+      width="680px"
+    >
+      <p class="extract-hint" style="margin-bottom: 8px;">
+        明文签完就取不回来了，这里只有前缀。最后使用时间一小时才刷新一次，所以按粗粒度显示。
+      </p>
+      <el-table
+        v-loading="tokenDialog.loading"
+        :data="tokenDialog.items"
+        size="small"
+        border
+        style="width: 100%;"
+      >
+        <el-table-column prop="name" label="备注" min-width="120" show-overflow-tooltip />
+        <el-table-column label="前缀" width="150">
+          <template #default="{ row }">
+            <span style="font-family: monospace;">{{ row.prefix }}…</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="权限" width="90" align="center">
+          <template #default="{ row }">
+            <el-tag size="small" :type="scopeTagOf(row.scope).type">
+              {{ scopeTagOf(row.scope).text }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="最后使用" width="110" align="center">
+          <template #default="{ row }">{{ relativeTime(row.last_used_at) }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="90" align="center">
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.active ? 'success' : 'info'">
+              {{ row.active ? '生效中' : '已失效' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="80" align="center">
+          <template #default="{ row }">
+            <el-button
+              v-if="row.active"
+              link
+              type="danger"
+              size="small"
+              @click="handleRevokeUserToken(row)"
+            >
+              吊销
+            </el-button>
+            <span v-else class="rate-dim">—</span>
+          </template>
+        </el-table-column>
+      </el-table>
+      <el-empty
+        v-if="!tokenDialog.loading && !tokenDialog.items.length"
+        description="这个学生没有令牌"
+        :image-size="60"
+      />
+      <template #footer>
+        <el-button @click="tokenDialog.visible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
     <!-- ============ 新建 / 编辑域外账号 ============ -->
     <el-dialog append-to-body
       v-model="extDialogVisible"
@@ -1573,6 +1637,8 @@ import {
   clearUserPasskeys,
   clearUserTwoFactor,
   revokeUserSessions,
+  getUserTokens,
+  revokeUserToken,
   getUserLogs,
   createExternalUser,
   updateExternalUser,
@@ -1690,6 +1756,7 @@ function rowActions(row) {
       run: () => (row.is_external ? handleExtResetPassword(row) : handleStudentReset(row))
     },
     { label: '日志', type: 'primary', run: () => openUserLogs(row) },
+    { label: '令牌', type: 'primary', run: () => openUserTokens(row) },
     { label: '清除通行密钥', type: 'warning', run: () => handleClearPasskeys(row) },
     // 只在真的开着时才出现：没开的人点进去只会看到「本来就没开」
     ...(row.two_factor_method
@@ -1810,6 +1877,58 @@ async function handleClearTwoFactor(row) {
     fetchUsers()
   } catch (e) {
     ElMessage.error(e?.response?.data?.detail || '清除失败')
+  }
+}
+
+// 某个学生的令牌：管理端只读清单 + 单把吊销（一刀切留给「吊销会话」）
+const tokenDialog = reactive({ visible: false, loading: false, studentNo: '', studentName: '', items: [] })
+
+/** 粗粒度时间：last_used_at 一小时才刷一次，显示到分钟是假精确 */
+function relativeTime(value) {
+  if (!value) return '从未使用'
+  const diff = Date.now() - new Date(value).getTime()
+  const hour = 3600 * 1000
+  if (diff < hour) return '最近一小时内'
+  if (diff < 24 * hour) return '今天'
+  if (diff < 7 * 24 * hour) return `${Math.floor(diff / (24 * hour))} 天前`
+  const d = new Date(value)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+async function openUserTokens(row) {
+  tokenDialog.studentNo = row.student_no
+  tokenDialog.studentName = row.name || row.student_no
+  tokenDialog.items = []
+  tokenDialog.visible = true
+  tokenDialog.loading = true
+  try {
+    const data = await getUserTokens(row.student_no)
+    tokenDialog.items = data.items || []
+  } catch (e) {
+    ElMessage.error(e?.response?.data?.detail || '读取令牌失败')
+  } finally {
+    tokenDialog.loading = false
+  }
+}
+
+async function handleRevokeUserToken(item) {
+  try {
+    await ElMessageBox.confirm(
+      `吊销「${item.name || item.prefix}」之后，用它的脚本立刻失效。确定吊销？`,
+      '吊销令牌',
+      { type: 'warning' }
+    )
+  } catch {
+    return
+  }
+  try {
+    await revokeUserToken(tokenDialog.studentNo, item.id)
+    ElMessage.success('已吊销')
+    tokenDialog.items = tokenDialog.items.map((x) =>
+      x.id === item.id ? { ...x, active: false, revoked_at: new Date().toISOString() } : x
+    )
+  } catch (e) {
+    ElMessage.error(e?.response?.data?.detail || '吊销失败')
   }
 }
 
