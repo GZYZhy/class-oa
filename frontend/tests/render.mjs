@@ -5334,10 +5334,14 @@ console.log('\n▶ 上传前压缩：证明材料、证件照、签字图与附�
     && (reviewSrc.match(/value-format="YYYY-MM-DD HH:00"/g) || []).length === 2,
   '代理请假的时间选择器只到「时」')
   // 窄屏把 .toolbar-left 拆开（display: contents），按钮才和状态筛选器挨在一行；
-  // 留着这一层的话按钮会独占一行，中间空一大截
-  check(/@media \(max-width: 768px\)[\s\S]{0,600}\.toolbar-left \{ display: contents; \}/.test(reviewSrc)
+  // 留着这一层的话按钮会独占一行，中间空一大截。
+  // 覆盖规则还必须在 .tab-toolbar / .toolbar-left 的基础规则之后：顺序反了会被
+  // display: flex、space-between 吃掉，样式一条都不生效（踩过一次）
+  const toolbarBaseAt = reviewSrc.search(/\.tab-toolbar \{\n\s+display: flex;/)
+  const toolbarMobileAt = reviewSrc.indexOf('.tab-toolbar > .toolbar-left { display: contents; }')
+  check(toolbarMobileAt > toolbarBaseAt && toolbarBaseAt >= 0
     && /justify-content: flex-start/.test(reviewSrc),
-  '窄屏把代理请假按钮和状态筛选器并到一行')
+  '窄屏把代理请假按钮和状态筛选器并到一行（且覆盖规则写在基础规则之后）')
   check(/getLeaveBatches/.test(reviewSrc) && /toLeaveRow/.test(reviewSrc),
     '审核页改读批次接口，一批折成一行')
   check(/handleAcceptBatch/.test(reviewSrc) && /handleApproveBatch/.test(reviewSrc)
