@@ -3282,12 +3282,6 @@ onMounted(handleTabChange)
 }
 
 @media (max-width: 768px) {
-  .tab-toolbar { align-items: stretch; gap: 8px 12px; justify-content: flex-start; }
-  /* 请假 tab 比别的 tab 多一个「代理请假」按钮。按钮现在包在 .toolbar-left 里，
-     这个盒子整行占掉之后，按钮只好自己另起一行，看着孤零零、跟筛选器离得老远。
-     窄屏把这一层拆掉（display: contents），搜索 / 按钮 / 筛选器就都成了工具栏的
-     直接 flex 项：搜索本来整行，按钮于是自然落在筛选器旁边，同一行、紧挨着。 */
-  .toolbar-left { display: contents; }
   .tab-toolbar :deep(.el-radio-group) { display: flex; flex-wrap: wrap; row-gap: 6px; }
   /* 窄屏要跟按钮挤进同一行：收一点内边距和字号，高度仍留 34px 好点 */
   .tab-toolbar :deep(.el-radio-button__inner) {
@@ -3357,6 +3351,24 @@ onMounted(handleTabChange)
   align-items: flex-start;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* 窄屏的工具栏覆盖必须写在这两条基础规则**之后**：同特异性的媒体查询写在前面，
+   会被下面的 display: flex / space-between 覆盖掉，改了等于没改。 */
+@media (max-width: 768px) {
+  .tab-toolbar {
+    align-items: stretch;
+    gap: 8px 12px;
+    /* 左对齐：按钮和筛选器挨着，而不是被 space-between 扯到两端 */
+    justify-content: flex-start;
+  }
+
+  /* 请假 tab 比别的 tab 多一个「代理请假」按钮。按钮包在 .toolbar-left 里，
+     这一层整行占掉之后按钮只好自己另起一行，孤零零地离筛选器老远。
+     窄屏把盒子拆掉（display: contents），搜索 / 按钮 / 筛选器就都成了工具栏的
+     直接 flex 项：搜索本来整行，按钮于是自然落到筛选器旁边、同一行。
+     选择器多带一层 .tab-toolbar，特异性压过上面的 .toolbar-left { display: flex }。 */
+  .tab-toolbar > .toolbar-left { display: contents; }
 }
 
 /* 起止时间竖排两行 */
