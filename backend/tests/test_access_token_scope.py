@@ -1,0 +1,103 @@
+"""访问令牌的权限范围（scope）
+
+口径：
+· 默认 student —— 与历史行为一致，只能动自己，班委级接口一律 403
+· 签发时选 committee 才能看名单、点名、溯源
+· 实际权限取「scope 与账号真实角色中较低者」，且**只能签不高于自己的**
+
+cd backend && python -m pytest tests/test_access_token_scope.py -q
+"""
+import httpx
+import pytest
+
+PW = "initpass123"
+ADMIN = ("2024000001", "甲", "010001")
+COMMITTEE = ("2024000002", "乙", "010002")
+STUDENT = ("2024000003", "丙", "010003")
+
+
+@pytest.fixture
+def b(backend):
+    inst = backend(db="pat-scope.db", BOOTSTRAP_PASSWORD=PW)
+    assert inst.login(password=PW).status_code == 200
+    for no, name, tail in (ADMIN, COMMITTEE, STUDENT):
+        assert inst.client.post("/api/students", json={
+            "student_no": no, "name": name, "id_card": f"11010120060101{tail}",
+        }).status_code == 200
+    assert inst.client.post(
+        "/api/setup/finish", json={"admin_student_no": ADMIN[0]},
+    ).status_code == 200
+    inst.logout()
+    assert inst.login(ADMIN[0], ADMIN[2]).status_code == 200
+    assert inst.client.put(
+        f"/api/admin/users/{COMMITTEE[0]}/role", json={"role": "committee"},
+    ).status_code == 200
+    return inst
+
+
+def as_user(b, who):
+    no, _name, tail = who
+    c = httpx.Client(base_url=str(b.client.base_url), timeout=10)
+    assert c.post("/api/auth/login", json={"student_no": no, "password": tail}).status_code == 200
+    return c
+
+
+def issue(b, password, scope=None):
+    body = {"name": "脚本", "days": 30, "password": password}
+    if scope:
+        body["scope"] = scope
+    return b.client.post("/api/auth/tokens", json=body)
+
+
+def with_token(b, raw):
+    return httpx.Client(
+        base_url=str(b.client.base_url), timeout=10,
+        headers={"Authorization": f"Bearer {raw}"},
+    )
+
+
+def test_default_scope_is_student_and_cannot_touch_committee_api(b):
+    """不选 scope 就是学生身份：溯源这类班委接口照样 403"""
+    r = issue(b, ADMIN[2])
+    assert r.status_code == 200, r.text
+    assert r.json()["scope"] == "student"
+
+    c = with_token(b, r.json()["token"])
+    hit = c.get("/api/admin/code-lookup", params={"code": "B000-6000-01XX"})
+    assert hit.status_code == 403, hit.text
+    c.close()
+
+
+def test_committee_scope_reaches_committee_api(b):
+    """选了 committee 之后，同一个接口能过鉴权（码不存在是业务 404，不是 403）"""
+    r = issue(b, ADMIN[2], "committee")
+    assert r.status_code == 200, r.text
+    assert r.json()["scope"] == "committee"
+
+    c = with_token(b, r.json()["token"])
+    hit = c.get("/api/admin/code-lookup", params={"code": "B000-6000-01XX"})
+    assert hit.status_code == 404, hit.text
+    c.close()
+
+
+def test_scope_cannot_exceed_the_issuer(b):
+    """学生签不出班委令牌 —— 否则谁都能给自己铸一把看全班名单的钥匙"""
+    student = as_user(b, STUDENT)
+    r = student.post("/api/auth/tokens", json={
+        "name": "越权", "days": 30, "password": STUDENT[2], "scope": "committee",
+    })
+    assert r.status_code == 403, r.text
+    # 默认那一档（student）仍然可以签
+    ok = student.post("/api/auth/tokens", json={
+        "name": "自用", "days": 30, "password": STUDENT[2],
+    })
+    assert ok.status_code == 200, ok.text
+    student.close()
+
+
+def test_admin_scope_is_reported_in_the_list(b):
+    """列表要能看出「哪把令牌有班委/管理员权限」，否则事后没法审计"""
+    r = issue(b, ADMIN[2], "admin")
+    assert r.status_code == 200, r.text
+    items = b.client.get("/api/auth/tokens").json()["items"]
+    assert any(item["scope"] == "admin" for item in items), items

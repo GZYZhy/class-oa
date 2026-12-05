@@ -52,6 +52,12 @@ class AccessTokenCreate(BaseModel):
     name: str = Field(..., max_length=50, description="备注名，用来区分这把令牌是干嘛的")
     days: int = Field(90, description="有效期天数：30 / 90 / 365，0 表示不限期")
     password: str = Field(..., description="登录密码，二次确认用")
+    # 权限范围：默认学生身份（与历史行为一致）。要看名单、点名、溯源就选 committee；
+    # admin 只有管理员能签。实际权限取「它与账号角色中较低的」
+    scope: str = Field(
+        "student", description="权限范围：student / committee / admin",
+        pattern="^(student|committee|admin)$",
+    )
 
     @field_validator("name")
     @classmethod
@@ -80,6 +86,7 @@ class AccessTokenResponse(BaseModel):
     id: int
     name: str
     prefix: str
+    scope: str = "student"
     created_at: datetime
     expires_at: Optional[datetime] = None
     last_used_at: Optional[datetime] = None
@@ -97,6 +104,7 @@ class AccessTokenCreated(BaseModel):
     id: int
     name: str
     token: str
+    scope: str = "student"
     expires_at: Optional[datetime] = None
 
 

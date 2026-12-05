@@ -1264,90 +1264,6 @@
               <div class="tip">{{ item.reason }}</div>
             </div>
           </section>
-          <!-- 接口密钥：只对「水印溯源」「材料校验」两组接口有效 -->
-          <section class="ops-block">
-            <div class="ops-block-head">
-              <span class="ops-title">接口密钥</span>
-              <el-button
-                type="primary"
-                size="small"
-                :loading="creatingKey"
-                @click="handleCreateKey"
-              >
-                签发密钥
-              </el-button>
-            </div>
-            <p class="tip">
-              给脚本或班委的小工具用：只对「水印溯源」「材料校验」两组接口有效，
-              与账号会话互不影响；停用一把不牵连任何人的登录。明文只在签发时显示一次。
-            </p>
-            <div class="api-key-row">
-              <el-input
-                v-model="newKeyName"
-                placeholder="备注名，如：班委 A 的脚本"
-                maxlength="50"
-                style="width: 220px;"
-              />
-              <span class="ops-env-label">每分钟上限</span>
-              <el-input-number v-model="rpmLimit" :min="0" :max="600" size="small" />
-              <el-button size="small" @click="handleSaveRpm">保存</el-button>
-              <span class="tip">0 = 不限</span>
-            </div>
-            <el-table
-              :data="apiKeys"
-              v-loading="loadingKeys"
-              size="small"
-              stripe
-              border
-              style="width: 100%; margin-top: 8px;"
-            >
-              <el-table-column label="前缀" width="150">
-                <template #default="{ row }">
-                  <span style="font-family: monospace;">{{ row.prefix }}…</span>
-                </template>
-              </el-table-column>
-              <el-table-column prop="name" label="备注" min-width="140" show-overflow-tooltip />
-              <el-table-column label="归属" width="150">
-                <template #default="{ row }">
-                  {{ row.owner_name || '-' }}
-                  <div style="font-size: 12px; color: var(--el-text-color-secondary);">
-                    {{ row.owner_no }}
-                  </div>
-                </template>
-              </el-table-column>
-              <el-table-column label="最后使用" width="160" align="center">
-                <template #default="{ row }">
-                  {{ row.last_used_at ? formatDateTime(row.last_used_at) : '从未用过' }}
-                </template>
-              </el-table-column>
-              <el-table-column label="状态" width="90" align="center">
-                <template #default="{ row }">
-                  <el-tag :type="row.enabled ? 'success' : 'info'" size="small">
-                    {{ row.enabled ? '启用中' : '已停用' }}
-                  </el-tag>
-                </template>
-              </el-table-column>
-              <el-table-column label="操作" width="90" align="center">
-                <template #default="{ row }">
-                  <el-button
-                    v-if="row.enabled"
-                    type="danger"
-                    link
-                    size="small"
-                    @click="handleRevokeKey(row)"
-                  >
-                    停用
-                  </el-button>
-                  <span
-                    v-else
-                    style="color: var(--el-text-color-disabled); font-size: 12px;"
-                  >
-                    不可恢复
-                  </span>
-                </template>
-              </el-table-column>
-            </el-table>
-          </section>
         </div>
       </el-tab-pane>
     </el-tabs>
@@ -1599,11 +1515,7 @@ import {
   saveWeatherBanner,
   getOpsConfig,
   saveOpsConfig,
-  checkUpdate,
-  getApiKeys,
-  createApiKey,
-  revokeApiKey,
-  updateApiKeyRate
+  checkUpdate
 } from '@/api/admin'
 import {
   getBirthdaySettings,
@@ -1626,73 +1538,6 @@ import { hasAmap } from '@/utils/amap'
 const MOBILE_PRIMARY = '重置密码'
 
 const activeTab = ref('users')
-
-// 接口密钥（运维 tab）
-const apiKeys = ref([])
-const loadingKeys = ref(false)
-const newKeyName = ref('')
-const creatingKey = ref(false)
-const rpmLimit = ref(60)
-async function loadApiKeys() {
-  loadingKeys.value = true
-  try {
-    const data = await getApiKeys()
-    apiKeys.value = data.items || []
-    rpmLimit.value = data.rpm_limit ?? 60
-  } catch (e) {
-    ElMessage.error(errText(e, '密钥列表加载失败'))
-  } finally {
-    loadingKeys.value = false
-  }
-}
-
-async function handleCreateKey() {
-  creatingKey.value = true
-  try {
-    const data = await createApiKey(newKeyName.value.trim())
-    newKeyName.value = ''
-    // 明文只出现这一次：弹窗给出来，关掉就再也取不回
-    await ElMessageBox.alert(
-      `<div style="font-family: monospace; word-break: break-all; font-size: 13px;">${data.raw}</div>`,
-      '密钥只显示这一次',
-      {
-        dangerouslyUseHTMLString: true,
-        confirmButtonText: '我已复制',
-        message: '请立刻复制保存，关闭后无法再查看（库里只有哈希）。'
-      }
-    ).catch(() => {})
-    loadApiKeys()
-  } catch (e) {
-    ElMessage.error(errText(e, '签发失败'))
-  } finally {
-    creatingKey.value = false
-  }
-}
-
-async function handleRevokeKey(row) {
-  try {
-    await ElMessageBox.confirm(
-      `停用后这把密钥立刻失效，且不可恢复。确定停用「${row.name || row.prefix}」？`,
-      '停用密钥',
-      { type: 'warning' }
-    )
-    await revokeApiKey(row.id)
-    ElMessage.success('已停用')
-    loadApiKeys()
-  } catch (e) {
-    if (e !== 'cancel') ElMessage.error(errText(e, '停用失败'))
-  }
-}
-
-async function handleSaveRpm() {
-  try {
-    const data = await updateApiKeyRate(rpmLimit.value)
-    rpmLimit.value = data.rpm_limit
-    ElMessage.success('已保存')
-  } catch (e) {
-    ElMessage.error(errText(e, '保存失败'))
-  }
-}
 
 const isMobile = useIsMobile()
 // 表格操作列的收窄阈值单列一档（同考勤页）：iPad 竖屏也要收成「主操作 + 更多」
@@ -2421,10 +2266,7 @@ function handleTabChange(name) {
     fileAccessLoaded = true
     fetchFileAccessLogs()
   }
-  if (name === 'ops') {
-    if (!opsLoaded) fetchOpsConfig()
-    loadApiKeys()
-  }
+  if (name === 'ops' && !opsLoaded) fetchOpsConfig()
   if (name === 'birthday' && !birthdayLoaded.value) fetchBirthdaySettings()
   if (name === 'about' && !aboutLoaded.value) fetchAboutConfig()
   if (name === 'weather' && !weatherBannerLoaded.value) fetchWeatherBanner()
@@ -3682,14 +3524,6 @@ onMounted(() => {
   flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 4px;
-}
-
-/* 接口密钥那一行：备注名、上限、保存按钮并排 */
-.api-key-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
 }
 
 .ops-env-label {

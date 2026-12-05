@@ -25,8 +25,6 @@ from .auth import (
 )
 from .change_request import ChangeRequestCreate, ChangeRequestResponse, RejectRequest
 from .admin import (
-    ApiKeyCreate,
-    ApiKeyRateUpdate,
     AdminUserResponse,
     RoleUpdateRequest,
     ResetPasswordRequest,
@@ -312,8 +310,6 @@ __all__ = [
     "OperationLogResponse",
     "OperationLogListResponse",
     "AccountEventResponse",
-    "ApiKeyCreate",
-    "ApiKeyRateUpdate",
     "AdminUserLogsResponse",
     "MyLogsResponse",
     "IpBanRequest",

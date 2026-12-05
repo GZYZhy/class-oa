@@ -5275,21 +5275,18 @@ console.log('\n▶ 上传前压缩：证明材料、证件照、签字图与附�
     && /:download-url="resultViewer\.downloadUrl"/.test(certificate),
   '成品先预览，下载走弹窗里的按钮，日志分开记')
 
-  // 运维 tab 里的接口密钥：签发、停用、每分钟上限
-  const adminSrc = readFileSync(`${ROOT}/src/views/Admin.vue`, 'utf8')
-  const adminApi = readFileSync(`${ROOT}/src/api/admin.js`, 'utf8')
-  check(/接口密钥/.test(adminSrc)
-    && /handleCreateKey/.test(adminSrc)
-    && /handleRevokeKey/.test(adminSrc)
-    && /row\.prefix/.test(adminSrc),
-  '运维里有接口密钥：签发、列表、停用')
-  check(/每分钟上限/.test(adminSrc) && /handleSaveRpm/.test(adminSrc),
-    '密钥的每分钟上限可在运维里改')
-  check(/url: '\/admin\/api-keys'/.test(adminApi)
-    && /url: '\/admin\/api-keys\/rate'/.test(adminApi),
-    '密钥与上限各有一个接口')
-  // 明文只出现一次：签发后弹窗提示「只显示这一次」
-  check(/密钥只显示这一次/.test(adminSrc), '签发后只展示一次明文')
+  // 访问令牌可以选权限范围：默认只能动自己，要班委权限得显式选
+  const tokenSetting = readFileSync(`${ROOT}/src/components/AccessTokenSetting.vue`, 'utf8')
+  check(/权限范围/.test(tokenSetting)
+    && /SCOPE_OPTIONS/.test(tokenSetting)
+    && /scope: form\.scope/.test(tokenSetting),
+  '访问令牌签发时可以选权限范围')
+  check(/scopeOf\(row\.scope\)/.test(tokenSetting), '令牌列表显示每把的权限范围')
+  // 原来那套「接口密钥」已经撤掉，别再偷偷留着入口
+  const adminViewSrc = readFileSync(`${ROOT}/src/views/Admin.vue`, 'utf8')
+  const adminApiSrc = readFileSync(`${ROOT}/src/api/admin.js`, 'utf8')
+  check(!/接口密钥/.test(adminViewSrc) && !/api-keys/.test(adminApiSrc),
+    '接口密钥已撤掉，统一走访问令牌')
 
   // 统计页的办件与考勤：数据来自后端聚合，前端只画
   const statsPage = readFileSync(`${ROOT}/src/views/Statistics.vue`, 'utf8')

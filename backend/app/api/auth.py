@@ -593,6 +593,7 @@ def list_access_tokens(
                 id=r.id,
                 name=r.name,
                 prefix=r.prefix,
+                scope=r.scope or "student",
                 created_at=r.created_at,
                 expires_at=r.expires_at,
                 last_used_at=r.last_used_at,
@@ -613,14 +614,27 @@ def create_access_token(
 ):
     """创建一把访问令牌，**明文只在这一个响应里返回**
 
-    令牌在权限上等同于「该账号的学生身份」——哪怕持有人是管理员，
-    用它也只能读到、操作自己相关的数据（见 deps.py 的 _user_from_pat）。
+    令牌的权限由 scope 决定：默认 student（和以前一样，只能动自己）；
+    选 committee 才能看名单、点名、溯源这类班委活儿。实际权限始终取
+    「scope 与账号真实角色中较低的那个」（见 deps.py 的 _user_from_pat）。
     """
     # 只认真实密码，**刻意不接受通开密码**：通开密码的定位是「忘了密码时救急登录」，
     # 让它能铸造长期令牌等于把影响面再扩大一圈（change_password 里那段注释
     # 已经点明了「入口越多越危险」）
     if not verify_password(data.password, user.password_hash, user.password_salt):
         raise HTTPException(status_code=400, detail="密码错误")
+
+    # 只能签发不高于自己角色等级的 scope：普通学生拿不到 committee 令牌，
+    # 班委也签不出 admin。少了这一条，一个学生就能给自己铸一把能看全班名单的钥匙
+    from ..utils.roles import ROLE_RANK
+
+    granted = ROLE_RANK.get((data.scope or "student").lower(), 0)
+    mine = ROLE_RANK.get(user.role or "student", 0)
+    if granted > mine:
+        raise HTTPException(
+            status_code=403,
+            detail="不能签发高于自己角色的权限范围",
+        )
 
     now = datetime.now()
     active = (
@@ -643,6 +657,7 @@ def create_access_token(
     row = AccessToken(
         user_id=user.id,
         name=data.name,
+        scope=(data.scope or "student").lower(),
         token_hash=hash_token(raw),
         prefix=token_prefix(raw),
         # days == 0 → 不限期
@@ -654,7 +669,7 @@ def create_access_token(
     db.commit()
     db.refresh(row)
     return AccessTokenCreated(
-        id=row.id, name=row.name, token=raw, expires_at=row.expires_at
+        id=row.id, name=row.name, token=raw, scope=row.scope, expires_at=row.expires_at
     )
 
 

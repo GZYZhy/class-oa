@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Column, DateTime, ForeignKey, Integer, String
+from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, text
 
 from ..database import Base
 
@@ -12,9 +12,9 @@ class AccessToken(Base):
     也不稳定，改一次密码就失效）。这张表存的是一把能在
     `Authorization: Bearer oa_pat_…` 头里用的长期凭据。
 
-    **令牌在权限上等同于「该账号的学生身份」**：请求进来时会把角色降级成
-    student 再交给路由（见 api/deps.py 的 _user_from_pat），所以哪怕持有人是管理员，
-    用令牌也只能读到、操作自己相关的数据，班委及以上的功能一律 403。
+    **默认权限等同于「该账号的学生身份」**：请求进来时按 `scope` 把角色收窄再
+    交给路由（见 api/deps.py 的 _user_from_pat）。要让它干班委的活儿，签发时把
+    scope 选成 committee；实际权限始终取「scope 与账号真实角色中较低的那一个」。
 
     存的是**明文令牌的 sha256**，不存明文：
     - 明文只在创建那一次的响应里出现，之后谁也拿不回来（包括管理员）
@@ -40,6 +40,15 @@ class AccessToken(Base):
     # 用 Python 端时间而不是 func.now()：SQLite 的 CURRENT_TIMESTAMP 是 UTC，
     # 会比北京时间早 8 小时（同 operation_logs.created_at）
     created_at = Column(DateTime, default=datetime.now, nullable=False, index=True, comment="创建时间")
+    # 权限范围：student / committee / admin
+    #
+    # 令牌**默认仍是学生身份**（和以前一样），需要看名单、点名、溯源这类班委活儿
+    # 时，签发那一刻选 committee。实际权限取「它与账号角色中较低的」——
+    # 给管理员签发 student 令牌不会反而涨权限，给普通学生签发 admin 也升不上去。
+    scope = Column(
+        String(20), nullable=False, default="student", server_default=text("'student'"),
+        comment="权限范围：student / committee / admin（取它与账号角色中较低者）",
+    )
     # NULL = 不限期
     expires_at = Column(DateTime, nullable=True, comment="过期时间，NULL 表示不限期")
     last_used_at = Column(DateTime, nullable=True, comment="最后一次使用时间")

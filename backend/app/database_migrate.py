@@ -186,6 +186,9 @@ NEW_COLUMNS = [
     # 空的 JSON 列表；老记录的单份成品（result_file/result_original_name）由
     # _load_results 在读取时补成一条，不在这里回填 —— 迁移只动结构，不改数据
     ("certificate_requests", "results", "TEXT NOT NULL DEFAULT ''"),
+    # ---------- 访问令牌加权限范围 ----------
+    # 存量全部落到 student：升级不该让任何既有令牌突然多出权限
+    ("access_tokens", "scope", "VARCHAR(20) NOT NULL DEFAULT 'student'"),
     # ---------- 考勤记录的一句话备注 ----------
     # 默认空串 = 这次点名没写备注，与补列前行为一致（页面上那格是空的），不需要回填
     ("attendance_records", "remark", "VARCHAR(200) NOT NULL DEFAULT ''"),
