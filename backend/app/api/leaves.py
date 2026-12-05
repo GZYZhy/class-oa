@@ -680,6 +680,13 @@ def list_leave_batches(
             "proxy_by_no": first.proxy_by_no or "",
             "proxy_by_name": first.proxy_by_name or "",
             "has_proof": bool(first.proof_file),
+            "proof_original_name": first.proof_original_name or "",
+            # 签字信息同批一致（整批批准时一起快照），取第一条即可
+            "has_advisor_sign": bool(first.advisor_sign_file),
+            "advisor_sign_name": first.advisor_sign_name or "",
+            "has_college_sign": bool(first.college_sign_file),
+            "college_sign_name": first.college_sign_name or "",
+            "reject_reason": first.reject_reason or "",
             "ids": [row.id for row in members],
             "members": [_batch_member(row) for row in members],
         })

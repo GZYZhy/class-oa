@@ -41,6 +41,10 @@
             <el-radio-button value="rejected">已驳回</el-radio-button>
             <el-radio-button value="">全部</el-radio-button>
           </el-radio-group>
+          <!-- 班委替同学提：团学活动一请就是十几个，让每个人自己交一遍太费事 -->
+          <el-button type="primary" size="small" @click="openProxyDialog">
+            代理请假
+          </el-button>
         </div>
 
         <el-table v-show="!loadError" :data="changeList" stripe border style="width: 100%; margin-top: 12px;">
@@ -212,6 +216,81 @@
           </el-table-column>
           <el-table-column label="操作" :width="opWidth(300, 220)" class-name="op-cell" fixed="right" align="center">
             <template #default="{ row }">
+              <!-- 代理批：一批一行，审批也只能整批做（后端禁止单条动手） -->
+              <template v-if="row.is_batch">
+                <el-button
+                  v-if="row.has_proof"
+                  size="small"
+                  link
+                  type="primary"
+                  @click="viewLeaveProof(row)"
+                >
+                  证明材料
+                </el-button>
+                <el-button
+                  v-else-if="userStore.isAdmin"
+                  size="small"
+                  link
+                  type="warning"
+                  :loading="leaveProofUploading === row.id"
+                  @click="pickLeaveProof(row)"
+                >
+                  补证明
+                </el-button>
+                <span v-else style="color: var(--el-text-color-disabled); font-size: 12px;">
+                  未上传证明
+                </span>
+                <el-button size="small" link type="info" @click="showBatchMembers(row)">
+                  成员 {{ row.count }}
+                </el-button>
+                <el-button
+                  v-if="userStore.isAdmin && row.status === 'pending'"
+                  size="small"
+                  link
+                  type="primary"
+                  @click="handleAcceptBatch(row)"
+                >
+                  受理整批
+                </el-button>
+                <template v-if="userStore.isAdmin && row.status === 'accepted'">
+                  <el-button size="small" link type="success" @click="handleApproveBatch(row)">
+                    通过整批
+                  </el-button>
+                  <el-button size="small" link type="danger" @click="handleRejectBatch(row)">
+                    驳回整批
+                  </el-button>
+                </template>
+                <el-button
+                  v-if="row.status === 'approved' && !row.has_advisor_sign && userStore.isAdmin"
+                  size="small"
+                  link
+                  type="warning"
+                  @click="openLeaveDialog('sign', row)"
+                >
+                  补签字
+                </el-button>
+                <el-button
+                  v-if="row.status === 'approved'"
+                  size="small"
+                  link
+                  type="success"
+                  :loading="isDownloading(`leave-zip-${row.batch_no}`)"
+                  @click="downloadBatchZip(row)"
+                >
+                  {{ isDownloading(`leave-zip-${row.batch_no}`) && downloadPercent
+                    ? `${downloadPercent}%` : '打包下载' }}
+                </el-button>
+                <el-tooltip
+                  v-if="row.status === 'rejected' && row.reject_reason"
+                  :content="row.reject_reason"
+                  placement="top"
+                >
+                  <span style="font-size: 12px; color: var(--el-text-color-secondary); cursor: help;">
+                    驳回理由
+                  </span>
+                </el-tooltip>
+              </template>
+              <template v-else>
               <el-button
                 v-if="row.proof_original_name"
                 size="small"
@@ -321,6 +400,7 @@
               <el-tooltip v-if="row.status === 'rejected' && row.reject_reason" :content="row.reject_reason" placement="top">
                 <span style="font-size: 12px; color: var(--el-text-color-secondary); cursor: help;">驳回理由</span>
               </el-tooltip>
+              </template>
             </template>
           </el-table-column>
         </el-table>
@@ -1337,6 +1417,96 @@
         </el-button>
       </template>
     </el-dialog>
+    <!-- 代理请假：班委替多名同学提，一批共用一套时间、事由与证明材料 -->
+    <el-dialog
+      v-model="proxyDialog.visible"
+      append-to-body
+      title="代理请假"
+      :width="isMobile ? '94%' : '720px'"
+    >
+      <el-form label-width="90px">
+        <el-form-item label="同学">
+          <el-select
+            v-model="proxyDialog.nos"
+            multiple
+            filterable
+            collapse-tags
+            collapse-tags-tooltip
+            placeholder="按姓名或学号搜索，可多选"
+            style="width: 100%;"
+          >
+            <el-option
+              v-for="item in students"
+              :key="item.student_no"
+              :label="`${item.name}（${item.student_no}）`"
+              :value="item.student_no"
+            />
+          </el-select>
+          <div class="proxy-quick">
+            <span>快捷：</span>
+            <el-button
+              v-for="group in QUICK_GROUPS"
+              :key="group.key"
+              size="small"
+              @click="pickQuick(group)"
+            >
+              {{ group.label }}
+            </el-button>
+            <el-button size="small" @click="proxyDialog.nos = []">清空</el-button>
+          </div>
+        </el-form-item>
+        <el-form-item label="类型">
+          <el-select v-model="proxyDialog.leave_type" style="width: 120px;">
+            <el-option label="病假" value="病假" />
+            <el-option label="事假" value="事假" />
+            <el-option label="公假" value="公假" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="请假时间">
+          <el-date-picker
+            v-model="proxyDialog.start_at"
+            type="datetime"
+            value-format="YYYY-MM-DD HH:mm:ss"
+            placeholder="开始"
+            style="width: 200px;"
+          />
+          <span style="margin: 0 8px;">至</span>
+          <el-date-picker
+            v-model="proxyDialog.end_at"
+            type="datetime"
+            value-format="YYYY-MM-DD HH:mm:ss"
+            placeholder="结束"
+            style="width: 200px;"
+          />
+        </el-form-item>
+        <el-form-item label="事由">
+          <el-input
+            v-model="proxyDialog.reason"
+            type="textarea"
+            :rows="3"
+            maxlength="200"
+            show-word-limit
+            placeholder="这一批人共同的事由"
+          />
+        </el-form-item>
+        <el-form-item label="证明材料">
+          <input type="file" accept="image/*,.pdf" @change="onProxyProofChange" />
+          <span class="extract-hint" style="margin-left: 8px;">
+            选填，可后由管理员补录；一批共用这一份
+          </span>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="proxyDialog.visible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="proxyDialog.submitting"
+          @click="submitProxy"
+        >
+          提交（{{ proxyDialog.nos.length }} 人）
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -1345,7 +1515,7 @@ import ListFeedback from '@/components/ListFeedback.vue'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import { useIsMobile } from '@/composables/useIsMobile'
 import { usePageState } from '@/composables/usePageState'
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { blobErrorDetail, saveBlob } from '@/utils/download'
@@ -1358,6 +1528,12 @@ import {
 import {
   getAdvisorSigners,
   getLeaveList,
+  getLeaveBatches,
+  submitProxyBatch,
+  acceptLeaveBatch,
+  approveLeaveBatch,
+  rejectLeaveBatch,
+  downloadLeaveBatchZip,
   acceptLeave,
   unacceptLeave,
   correctLeave,
@@ -1370,6 +1546,7 @@ import {
   uploadLeaveProof,
   downloadLeavePdf as apiDownloadLeavePdf
 } from '@/api/leave'
+import { getStudentList } from '@/api/student'
 import {
   getFeedbackList,
   getFeedbackDetail,
@@ -1666,17 +1843,193 @@ const leaveStatus = ref('')
 const leaveKeyword = ref('')
 const leaveRange = ref(null)
 
+/** 批次行 → 表格行。单人那行与老结构一致，批次行多带 is_batch / members */
+function toLeaveRow(item) {
+  const single = item.count === 1
+  const first = (item.members && item.members[0]) || {}
+  return {
+    ...item,
+    id: single ? first.id : (item.ids && item.ids[0]),
+    is_batch: !single,
+    count: item.count,
+    members: item.members || [],
+    // 批次行把成员名并成一句：一行里放不下十个名字，看明细点「成员」
+    student_name: single
+      ? first.student_name
+      : `${first.student_name || '（多人）'} 等 ${item.count} 人`,
+    student_no: single ? first.student_no || '' : ''
+  }
+}
+
+// ---------- 代理请假 ----------
+// 快捷按钮的判定全用学生表里现成的字段：班级职务 / 政治面貌 / 团学职务 / 性别
+const QUICK_GROUPS = [
+  { key: 'committee', label: '班委' },
+  { key: 'league', label: '团员' },
+  { key: 'union', label: '团学' },
+  { key: 'male', label: '男生' },
+  { key: 'female', label: '女生' }
+]
+
+const students = ref([])
+const proxyDialog = reactive({
+  visible: false,
+  submitting: false,
+  nos: [],
+  leave_type: '事假',
+  start_at: '',
+  end_at: '',
+  reason: '',
+  proof: null
+})
+
+function pickQuick(group) {
+  const hit = students.value
+    .filter((item) => {
+      if (group.key === 'committee') return !!item.class_position
+      if (group.key === 'league') return item.political_status === '共青团员'
+      if (group.key === 'union') return !!item.league_position
+      if (group.key === 'male') return item.gender === '男'
+      if (group.key === 'female') return item.gender === '女'
+      return false
+    })
+    .map((item) => item.student_no)
+  // 叠加而不是覆盖：先点「团员」再点「男生」，要的是两类人的并集
+  proxyDialog.nos = Array.from(new Set([...proxyDialog.nos, ...hit]))
+}
+
+async function openProxyDialog() {
+  proxyDialog.visible = true
+  proxyDialog.nos = []
+  proxyDialog.reason = ''
+  proxyDialog.proof = null
+  proxyDialog.start_at = ''
+  proxyDialog.end_at = ''
+  if (!students.value.length) {
+    try {
+      students.value = (await getStudentList()) || []
+    } catch (e) {
+      ElMessage.error(e?.response?.data?.detail || '学生列表加载失败')
+    }
+  }
+}
+
+function onProxyProofChange(event) {
+  const file = event?.target?.files?.[0]
+  proxyDialog.proof = file || null
+}
+
+async function submitProxy() {
+  if (!proxyDialog.nos.length) return ElMessage.warning('请至少选择一名同学')
+  if (!proxyDialog.start_at || !proxyDialog.end_at) return ElMessage.warning('请选择请假时间')
+  if (!proxyDialog.reason.trim()) return ElMessage.warning('请填写请假事由')
+
+  const form = new FormData()
+  form.append('student_nos', JSON.stringify(proxyDialog.nos))
+  form.append('leave_type', proxyDialog.leave_type)
+  form.append('start_at', proxyDialog.start_at)
+  form.append('end_at', proxyDialog.end_at)
+  form.append('reason', proxyDialog.reason.trim())
+  if (proxyDialog.proof) form.append('proof', proxyDialog.proof)
+
+  proxyDialog.submitting = true
+  try {
+    const data = await submitProxyBatch(form)
+    ElMessage.success(`已替 ${data.count} 名同学提交，等待管理员审核`)
+    proxyDialog.visible = false
+    fetchLeaveList()
+  } catch (e) {
+    ElMessage.error(e?.response?.data?.detail || '提交失败')
+  } finally {
+    proxyDialog.submitting = false
+  }
+}
+
+// ---------- 批次审批 ----------
+async function handleAcceptBatch(row) {
+  try {
+    const data = await acceptLeaveBatch(row.batch_no)
+    ElMessage.success(data.message || '已受理')
+    fetchLeaveList()
+  } catch (e) {
+    ElMessage.error(e?.response?.data?.detail || '受理失败')
+  }
+}
+
+async function handleApproveBatch(row) {
+  try {
+    await ElMessageBox.confirm(
+      `这 ${row.count} 人的请假一起通过。班导师签字这一步会先空着（暂不签字），` +
+      '通过之后仍然可以逐条补签字。确定通过？',
+      '整批通过',
+      { type: 'warning' }
+    )
+  } catch {
+    return
+  }
+  try {
+    const data = await approveLeaveBatch(row.batch_no)
+    ElMessage.success(data.message || '已通过')
+    fetchLeaveList()
+  } catch (e) {
+    ElMessage.error(e?.response?.data?.detail || '通过失败')
+  }
+}
+
+async function handleRejectBatch(row) {
+  let reason = ''
+  try {
+    const result = await ElMessageBox.prompt(
+      `这 ${row.count} 人的请假一起驳回，理由对每个人都一样。`, '整批驳回',
+      { type: 'warning', inputPlaceholder: '理由，如：时间与考试冲突' }
+    )
+    reason = (result.value || '').trim()
+  } catch {
+    return
+  }
+  if (!reason) return ElMessage.warning('请填写驳回理由')
+  try {
+    const data = await rejectLeaveBatch(row.batch_no, reason)
+    ElMessage.success(data.message || '已驳回')
+    fetchLeaveList()
+  } catch (e) {
+    ElMessage.error(e?.response?.data?.detail || '驳回失败')
+  }
+}
+
+function showBatchMembers(row) {
+  const lines = row.members.map(
+    (item) => `${item.student_name}（${item.student_no}）`,
+  )
+  ElMessageBox.alert(lines.join('<br>'), `这一批 ${row.count} 人`, {
+    dangerouslyUseHTMLString: true,
+    confirmButtonText: '知道了'
+  }).catch(() => {})
+}
+
+async function downloadBatchZip(row) {
+  try {
+    await runDownload(`leave-zip-${row.batch_no}`, async (onProgress) => {
+      const blob = await downloadLeaveBatchZip(row.batch_no, onProgress)
+      saveBlob(blob, `请假审批表_${row.count}人.zip`)
+    })
+  } catch (e) {
+    ElMessage.error(await blobErrorDetail(e, '打包下载失败'))
+  }
+}
+
 async function fetchLeaveList() {
   const requestId = reviewRequest.start()
   loadError.value = ''
   loading.value = true
   exportLoading.value = false
   try {
-    const data = await getLeaveList(
+    const data = await getLeaveBatches(
       reviewParams(leaveStatus.value, leaveKeyword.value, leaveRange.value)
     )
     if (!reviewRequest.isCurrent(requestId)) return
-    leaveList.value = data
+    // 一批一行：单人申请也各占一行（count=1），字段摊平成表格认的形状
+    leaveList.value = (data.items || []).map(toLeaveRow)
   } catch (e) {
     if (reviewRequest.isCurrent(requestId)) loadError.value = '请假列表加载失败'
   } finally {
@@ -2762,6 +3115,17 @@ onMounted(handleTabChange)
 </script>
 
 <style scoped>
+/* 代理请假的快捷选择：跟在多选框下面，一行放不下自动换行 */
+.proxy-quick {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
 /* 已上传的成品：一行一份，右边能撤掉 */
 .cert-result-list {
   margin-bottom: 12px;
