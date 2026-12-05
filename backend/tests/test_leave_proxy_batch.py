@@ -237,6 +237,51 @@ def test_whole_batch_can_be_rejected_with_one_reason(b):
     assert all(row[0] == "rejected" and row[1] == "时间与考试冲突" for row in rows)
 
 
+def test_batch_approval_takes_the_signature_up_front(b):
+    """整批通过时就把签字选好：和单人一样，不用「先空着、事后补」
+
+    前端整批通过弹的是和单人同一个签字弹窗（意见 + 两位签字人），
+    这里守住接口那一侧：一次请求，这一批每份都签上，没人掉队。
+    """
+    c = as_user(b, COMMITTEE)
+    batch_no = submit_batch(c, [FIRST, SECOND]).json()["batch_no"]
+    c.close()
+
+    assert b.client.post(f"/api/leaves/batches/{batch_no}/accept").status_code == 200
+
+    # 签字落的是签字图快照，先给管理员传一张
+    import base64
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    )
+    admin_sid = b.rows("select id from students where student_no = ?", ADMIN[0])[0][0]
+    assert b.client.post(
+        f"/api/sign-photos/image/{admin_sid}",
+        files={"file": ("sign.png", png, "image/png")},
+    ).status_code == 200
+
+    approved = b.client.post(
+        f"/api/leaves/batches/{batch_no}/approve",
+        json={
+            "advisor_opinion": "学院统一安排，情况属实",
+            "advisor_sign_no": ADMIN[0],
+            "college_opinion": "同意",
+            "college_sign_no": ADMIN[0],
+        },
+    )
+    assert approved.status_code == 200, approved.text
+
+    rows = b.rows(
+        "select status, advisor_sign_file, college_sign_file,"
+        " advisor_opinion, college_opinion from leave_requests where batch_no = ?",
+        batch_no,
+    )
+    assert {row[0] for row in rows} == {"approved"}
+    assert all(row[1] and row[2] for row in rows), "同一批还有人没签上"
+    assert {row[3] for row in rows} == {"学院统一安排，情况属实"}
+    assert {row[4] for row in rows} == {"同意"}
+
+
 def test_signing_one_record_signs_the_whole_batch(b):
     """补签字、补学院意见也是整批一份：同批的人手里不能一半签了一半没签"""
     c = as_user(b, COMMITTEE)

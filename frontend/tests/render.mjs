@@ -2164,8 +2164,10 @@ console.log('\n▶ 审核页：批准时填班导师意见、选谁的签字')
 
   // 下面三条只能看源码：标题是 :title 传进去的 prop（桩不渲染 prop），
   // 两个 option 在一段没展开的下拉里（SSR 下连真 Element 都不渲染它的正文）。
-  check(src.includes("'补班导师签字'") && src.includes("'补学院意见 / 辅导员签字'") &&
-    src.includes("'通过请假申请'"), '弹窗标题按三种用途分')
+  check(src.includes('`补班导师签字${suffix}`')
+    && src.includes('`补学院意见 / 辅导员签字${suffix}`')
+    && src.includes('`通过请假申请${suffix}`'),
+  '弹窗标题按三种用途分（批次还在后面缀上人数）')
   check(/<el-option label="暂不签字" value="" \/>/.test(src),
     '签字人那栏第一项固定是「暂不签字」（默认值就是它）')
   check(/s\.is_external \? `\$\{s\.name\}（域外账号）` : s\.name/.test(src),
@@ -5347,6 +5349,16 @@ console.log('\n▶ 上传前压缩：证明材料、证件照、签字图与附�
   check(/handleAcceptBatch/.test(reviewSrc) && /handleApproveBatch/.test(reviewSrc)
     && /handleRejectBatch/.test(reviewSrc) && /downloadBatchZip/.test(reviewSrc),
   '批次行能整批受理、通过、驳回、打包下载')
+  // 整批通过＝单人那套签字弹窗：签字是批准这一步定的，不能「先空着、事后补」
+  check(/function handleApproveBatch\(row\) \{\s*openLeaveDialog\('approve', row\)/.test(reviewSrc)
+    && !/班导师签字这一步会先空着/.test(reviewSrc),
+  '整批通过弹签字弹窗，不再静默跳过签字')
+  check(/approveLeaveBatch\(row\.batch_no, payload\)/.test(reviewSrc),
+    '整批通过把意见/签字一起送给整批接口')
+  // 成员名单从 <br> 拼的纯文本换成卡片列表，人多时在弹窗里滚
+  check(/batch-member-grid/.test(reviewSrc) && /batchMembersVisible/.test(reviewSrc)
+    && !/confirmButtonText: '知道了'/.test(reviewSrc),
+  '批次成员名单用卡片弹窗，不是一堵纯文本')
   check(/proxy-batch/.test(leaveApiSrc) && /batches\/\$\{batchNo\}\/accept/.test(leaveApiSrc),
     '批量接口挂在 /leaves/batches 下')
 

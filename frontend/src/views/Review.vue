@@ -1268,13 +1268,23 @@
 
     <!-- 批准 / 补签字弹框：同一套表单，两个入口
          「通过」走 approve（顺带填意见、选签字），「补签字」走 advisor-sign（只补这两样） -->
-    <el-dialog append-to-body v-model="leaveDialogVisible" :title="leaveDialogTitle" width="560px">
-      <div v-if="leaveDialogRow" style="margin-bottom: 12px;">
-        <strong>{{ leaveDialogRow.student_name }}</strong>
-        <span style="color: var(--el-text-color-regular);">
-          （{{ leaveDialogRow.leave_type }}，{{ formatDateTime(leaveDialogRow.start_at) }}
-          至 {{ formatDateTime(leaveDialogRow.end_at) }}）
-        </span>
+    <!-- 宽度用 min()：手机上 560px 会把弹窗顶出屏幕，两端都露不出来 -->
+    <el-dialog append-to-body v-model="leaveDialogVisible" :title="leaveDialogTitle" width="min(560px, 92vw)">
+      <div v-if="leaveDialogRow" class="leave-dialog-summary">
+        <div class="leave-dialog-line">
+          <strong>
+            {{ leaveDialogRow.is_batch
+              ? `这一批 ${leaveDialogRow.count} 人` : leaveDialogRow.student_name }}
+          </strong>
+          <span class="leave-dialog-meta">
+            {{ leaveDialogRow.leave_type }}，{{ formatDateTime(leaveDialogRow.start_at) }}
+            至 {{ formatDateTime(leaveDialogRow.end_at) }}
+          </span>
+        </div>
+        <!-- 代理批走同一个弹窗：签字是批准这一步的一部分，不能因为「人多」就静默跳过 -->
+        <div v-if="leaveDialogRow.is_batch" class="leave-dialog-note">
+          整批一起处理，意见和签字对每一份都生效。
+        </div>
       </div>
       <el-form label-width="92px">
         <template v-if="leaveDialogMode !== 'college'">
@@ -1289,7 +1299,11 @@
             />
           </el-form-item>
           <el-form-item label="班导师签字">
-            <el-select v-model="leaveDialogForm.advisor_sign_no" style="width: 100%;">
+            <el-select
+              v-model="leaveDialogForm.advisor_sign_no"
+              style="width: 100%;"
+              placeholder="暂不签字，之后可以补"
+            >
               <el-option label="暂不签字" value="" />
               <el-option
                 v-for="s in advisorSigners"
@@ -1316,7 +1330,11 @@
             />
           </el-form-item>
           <el-form-item label="辅导员签字">
-            <el-select v-model="leaveDialogForm.college_sign_no" style="width: 100%;">
+            <el-select
+              v-model="leaveDialogForm.college_sign_no"
+              style="width: 100%;"
+              placeholder="暂不签字，之后可以补"
+            >
               <el-option label="暂不签字" value="" />
               <el-option
                 v-for="s in advisorSigners"
@@ -1334,8 +1352,29 @@
       <template #footer>
         <el-button @click="leaveDialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="leaveDialogSubmitting" @click="doLeaveDialog">
-          {{ leaveDialogMode === 'sign' ? '补签字' : '通过' }}
+          {{ leaveDialogSubmitText }}
         </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 代理批的成员名单：原来是把名字用 <br> 拼成一段纯文本塞进 MessageBox，
+         二十多个人就是一堵字墙，眼睛没法横着对。改成带序号的两列卡片，
+         姓名突出、学号退成灰的等宽数字，人多时在弹窗里自己滚 -->
+    <el-dialog
+      append-to-body
+      v-model="batchMembersVisible"
+      :title="`这一批 ${batchMembers.length} 人`"
+      width="min(540px, 92vw)"
+    >
+      <div class="batch-member-grid">
+        <div v-for="(member, i) in batchMembers" :key="member.student_no" class="batch-member">
+          <span class="batch-member-index">{{ i + 1 }}</span>
+          <span class="batch-member-name">{{ member.student_name }}</span>
+          <span class="batch-member-no">{{ member.student_no }}</span>
+        </div>
+      </div>
+      <template #footer>
+        <el-button type="primary" @click="batchMembersVisible = false">知道了</el-button>
       </template>
     </el-dialog>
 
@@ -2029,24 +2068,16 @@ async function handleAcceptBatch(row) {
   }
 }
 
-async function handleApproveBatch(row) {
-  try {
-    await ElMessageBox.confirm(
-      `这 ${row.count} 人的请假一起通过。班导师签字这一步会先空着（暂不签字），` +
-      '通过之后仍然可以逐条补签字。确定通过？',
-      '整批通过',
-      { type: 'warning' }
-    )
-  } catch {
-    return
-  }
-  try {
-    const data = await approveLeaveBatch(row.batch_no)
-    ElMessage.success(data.message || '已通过')
-    fetchLeaveList()
-  } catch (e) {
-    ElMessage.error(e?.response?.data?.detail || '通过失败')
-  }
+/**
+ * 整批通过：和单人走同一个「意见 + 签字」弹窗
+ *
+ * 以前这里是一个纯文本二次确认，点确定就整批通过、班导师签字一律留空。
+ * 但签字是批准这一步决定的，不是后续补的补丁 —— 直接跳过，打印出来的表
+ * 落款就是空的，还得回头逐条补。所以批次也开弹窗，让签字在批准那一刻选，
+ * 只是弹窗里提示一句「对每一份都生效」。
+ */
+function handleApproveBatch(row) {
+  openLeaveDialog('approve', row)
 }
 
 async function handleRejectBatch(row) {
@@ -2070,14 +2101,12 @@ async function handleRejectBatch(row) {
   }
 }
 
+const batchMembersVisible = ref(false)
+const batchMembers = ref([])
+
 function showBatchMembers(row) {
-  const lines = row.members.map(
-    (item) => `${item.student_name}（${item.student_no}）`,
-  )
-  ElMessageBox.alert(lines.join('<br>'), `这一批 ${row.count} 人`, {
-    dangerouslyUseHTMLString: true,
-    confirmButtonText: '知道了'
-  }).catch(() => {})
+  batchMembers.value = row.members || []
+  batchMembersVisible.value = true
 }
 
 async function downloadBatchZip(row) {
@@ -2253,9 +2282,21 @@ const leaveDialogForm = ref({
 const advisorSigners = ref([])
 
 const leaveDialogTitle = computed(() => {
-  if (leaveDialogMode.value === 'sign') return '补班导师签字'
-  if (leaveDialogMode.value === 'college') return '补学院意见 / 辅导员签字'
-  return '通过请假申请'
+  const row = leaveDialogRow.value
+  // 批次行标题带上人数：弹窗里选一次签字，动的是二十几份表，得让人一眼看见
+  const suffix = row && row.is_batch ? `（整批 ${row.count} 人）` : ''
+  if (leaveDialogMode.value === 'sign') return `补班导师签字${suffix}`
+  if (leaveDialogMode.value === 'college') return `补学院意见 / 辅导员签字${suffix}`
+  return `通过请假申请${suffix}`
+})
+
+// 按钮文案要说清这次动作的范围：批次是「通过 28 条」，不是含糊的「通过」
+const leaveDialogSubmitText = computed(() => {
+  const row = leaveDialogRow.value
+  const count = row && row.is_batch ? row.count : 0
+  if (leaveDialogMode.value === 'sign') return count ? `给 ${count} 人补签字` : '补签字'
+  if (leaveDialogMode.value === 'college') return count ? `更新 ${count} 条学院意见` : '保存'
+  return count ? `通过 ${count} 条` : '通过'
 })
 
 async function openLeaveDialog(mode, row) {
@@ -2294,13 +2335,19 @@ async function doLeaveDialog() {
         advisor_opinion: payload.advisor_opinion,
         advisor_sign_no: payload.advisor_sign_no
       })
-      ElMessage.success('已补签字')
+      ElMessage.success(row.is_batch ? `已为这一批 ${row.count} 人补签字` : '已补签字')
     } else if (leaveDialogMode.value === 'college') {
       await collegeSign(row.id, {
         college_opinion: payload.college_opinion,
         college_sign_no: payload.college_sign_no
       })
-      ElMessage.success('学院意见已更新')
+      ElMessage.success(
+        row.is_batch ? `这一批 ${row.count} 人的学院意见已更新` : '学院意见已更新'
+      )
+    } else if (row.is_batch) {
+      // 批次走整批接口：一批一起过，签字和意见对每份都生效（后端同一个函数写）
+      const data = await approveLeaveBatch(row.batch_no, payload)
+      ElMessage.success(data.message || `已通过 ${row.count} 条`)
     } else {
       await approveLeave(row.id, payload)
       ElMessage.success('已通过')
@@ -3200,6 +3247,87 @@ onMounted(handleTabChange)
 .proxy-count {
   font-size: 12px;
   color: var(--el-text-color-secondary);
+}
+
+/* 签字弹窗顶部摘要：谁 / 这一批几个人，以及「对每份都生效」这句提醒。
+   原来是弹窗里一行裸文字，和一整屏表单糊在一起，看不出重点 */
+.leave-dialog-summary {
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--el-fill-color-lighter);
+}
+
+.leave-dialog-line {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  font-size: 14px;
+}
+
+.leave-dialog-meta {
+  font-size: 13px;
+  color: var(--el-text-color-regular);
+}
+
+.leave-dialog-note {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--el-text-color-secondary);
+}
+
+/* 批次成员名单：两列卡片，姓名在前、学号退成等宽灰字。
+   原来是 <br> 拼出来的纯文本，人多时一堵字墙，横着对不齐 */
+.batch-member-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 8px;
+  max-height: 56vh;
+  overflow: auto;
+}
+
+.batch-member {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--el-fill-color-lighter);
+  font-size: 13px;
+}
+
+.batch-member-index {
+  flex: 0 0 auto;
+  min-width: 18px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--el-text-color-placeholder);
+}
+
+.batch-member-name {
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.batch-member-no {
+  flex: 0 0 auto;
+  margin-left: auto;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--el-text-color-secondary);
+}
+
+/* 手机上弹窗只剩一条窄带，两列会把学号挤掉，改一列 */
+@media (max-width: 600px) {
+  .batch-member-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* 代理请假的快捷选择：窄屏也不折行 —— 折行会把「清空」挤到下一行，
