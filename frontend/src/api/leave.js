@@ -138,3 +138,52 @@ export function rejectLeave(id, reason) {
 export function collegeSign(id, payload) {
   return request({ url: `/leaves/${id}/college-sign`, method: 'post', data: payload })
 }
+
+/**
+ * 审核页的请假批次（一批一行）
+ *
+ * 单人申请也各占一行（count=1）。参数与 /leaves 同口径。
+ */
+export function getLeaveBatches(params) {
+  return request({ url: '/leaves/batches', method: 'get', params })
+}
+
+/**
+ * 代理请假：班委一次替多名同学提，共享时间/事由/证明材料
+ *
+ * @param {FormData} formData student_nos 是学号 JSON 数组字符串
+ */
+export function submitProxyBatch(formData, onProgress) {
+  return request({
+    url: '/leaves/proxy-batch',
+    method: 'post',
+    data: formData,
+    headers: { 'Content-Type': 'multipart/form-data' },
+    onUploadProgress: progressHandler(onProgress)
+  })
+}
+
+/** 整批受理 */
+export function acceptLeaveBatch(batchNo) {
+  return request({ url: `/leaves/batches/${batchNo}/accept`, method: 'post' })
+}
+
+/** 整批通过（班导师意见/签字对每个人生效） */
+export function approveLeaveBatch(batchNo, payload) {
+  return request({ url: `/leaves/batches/${batchNo}/approve`, method: 'post', data: payload || {} })
+}
+
+/** 整批驳回 */
+export function rejectLeaveBatch(batchNo, reason) {
+  return request({ url: `/leaves/batches/${batchNo}/reject`, method: 'post', data: { reason } })
+}
+
+/** 整批审批表打成一个 zip */
+export function downloadLeaveBatchZip(batchNo, onProgress) {
+  return request({
+    url: `/leaves/batches/${batchNo}/pdf/zip`,
+    method: 'get',
+    responseType: 'blob',
+    onDownloadProgress: progressHandler(onProgress)
+  })
+}

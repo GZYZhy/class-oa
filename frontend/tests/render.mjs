@@ -5303,6 +5303,24 @@ console.log('\n▶ 上传前压缩：证明材料、证件照、签字图与附�
   check(!/接口密钥/.test(adminViewSrc) && !/api-keys/.test(adminApiSrc),
     '接口密钥已撤掉，统一走访问令牌')
 
+  // 代理请假：班委替多名同学提，一批在审核页占一行
+  const reviewSrc = readFileSync(`${ROOT}/src/views/Review.vue`, 'utf8')
+  const leaveApiSrc = readFileSync(`${ROOT}/src/api/leave.js`, 'utf8')
+  check(/代理请假/.test(reviewSrc) && /submitProxyBatch/.test(reviewSrc)
+    && /openProxyDialog/.test(reviewSrc),
+  '审核页请假 tab 有「代理请假」入口')
+  check(/QUICK_GROUPS/.test(reviewSrc) && /班委/.test(reviewSrc)
+    && /团员/.test(reviewSrc) && /团学/.test(reviewSrc)
+    && /男生/.test(reviewSrc) && /女生/.test(reviewSrc),
+  '代理请假有五个快捷选择按钮')
+  check(/getLeaveBatches/.test(reviewSrc) && /toLeaveRow/.test(reviewSrc),
+    '审核页改读批次接口，一批折成一行')
+  check(/handleAcceptBatch/.test(reviewSrc) && /handleApproveBatch/.test(reviewSrc)
+    && /handleRejectBatch/.test(reviewSrc) && /downloadBatchZip/.test(reviewSrc),
+  '批次行能整批受理、通过、驳回、打包下载')
+  check(/proxy-batch/.test(leaveApiSrc) && /batches\/\$\{batchNo\}\/accept/.test(leaveApiSrc),
+    '批量接口挂在 /leaves/batches 下')
+
   // 统计页的办件与考勤：数据来自后端聚合，前端只画
   const statsPage = readFileSync(`${ROOT}/src/views/Statistics.vue`, 'utf8')
   const statsApi = readFileSync(`${ROOT}/src/api/statistics.js`, 'utf8')
