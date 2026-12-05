@@ -252,16 +252,25 @@
                 </div>
               </template>
 
-              <!-- 请假审批表也不进文件访问日志，但它的时间戳是**真的下载时间**
-                   （令牌是下载那一刻现打的），所以这里能直接说「谁于何时下载的」。
-                   「为什么不写日志」是设计如此，界面上不再解释 —— 说了也只是让管理员
-                   去回忆一件本来就查不到的事 -->
+              <!-- 请假审批表：和证明材料一样写下发行（单份一条、整批打包一条）。
+                   核上了就是「谁、何时、从哪个 IP 取的」，动作按日志里的 view/download 说；
+                   核不上照后端说明说清楚，别让管理员以为日志丢了 -->
               <template v-else-if="watermarkResult.source_type === 'leave'">
                 <el-icon><CircleCheck /></el-icon>
                 检测到水印：请假审批表「{{ watermarkResult.file_title }}」
                 <div class="extract-hint">
                   <strong>{{ watermarkResult.user_name || watermarkResult.user_no }}</strong>
-                  于 <strong>{{ formatDateTime(watermarkResult.accessed_at) }}</strong> 下载
+                  于 <strong>{{ formatDateTime(watermarkResult.accessed_at) }}</strong>
+                  <el-tag v-if="watermarkResult.log_matched"
+                          :type="watermarkResult.action === 'download' ? 'danger' : 'primary'"
+                          size="small">
+                    {{ watermarkResult.action === 'download' ? '下载' : '在线查看' }}
+                  </el-tag>
+                  <template v-else>下载</template>
+                  <span v-if="watermarkResult.ip" class="extract-ip">IP {{ watermarkResult.ip }}</span>
+                </div>
+                <div v-if="!watermarkResult.log_matched" class="extract-hint">
+                  {{ watermarkResult.message }}
                 </div>
               </template>
 
@@ -2292,7 +2301,7 @@ const watermarkResult = ref(null)
 // 这几类材料会写「下发行」日志（保留 180 天），水印的「谁、何时」能拿去核对：
 // 核上了说明这份水印是本实例签发的，核不上要么过保、要么是伪造/别的实例
 const MATERIAL_LOG_SOURCES = [
-  'certificate', 'leave_proof', 'evpass_license', 'student_remark'
+  'certificate', 'leave_proof', 'leave', 'evpass_license', 'student_remark'
 ]
 // 明确**不**记下发日志的一类：一场收集几十份附件，记下来日志里全是它。
 // 核不上属于「按设计没有」，不是「日志丢了」，所以同样用后端那句说明

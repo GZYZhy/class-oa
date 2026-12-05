@@ -2074,6 +2074,10 @@ console.log('\n▶ 请假审批表：学生端下到的是 PDF，班导师意见
   const { html } = await renderPatchedMany(APPLY, history(row({ advisor_opinion: '同意，注意安全' })))
   check(stripComments(html).includes('班导师意见：同意，注意安全'),
     '已通过的单子上能看到班导师意见')
+  // 谁批的是过程信息：申请人那边只写结果。行里明明带着 reviewer_name: '甲'，
+  // 渲染出来不该出现「甲 已通过」
+  check(stripComments(html).includes('已通过') && !stripComments(html).includes('甲 已通过'),
+    '审核意见只写「已通过」，不写审核人是谁')
 
   const { html: blank } = await renderPatchedMany(APPLY, history(row({})))
   check(!stripComments(blank).includes('班导师意见'),
@@ -2288,6 +2292,9 @@ console.log('\n▶ 电动车：两份都改成 PDF，批准时选经办班委签
     '下载下来的文件名是 .pdf')
   check(stu.includes('downloadEvPassPdf') && stu.includes('downloadEvPromisePdf'),
     '两个按钮都走 api 函数（不再裸拼 URL 下载）')
+  // 学生端「我的申请」不再挂「经办班委签字」列：状态列已经是「已通过」，
+  // 谁签的是管理员批准那一步的事（审核页那列还要用来判断补签字，保留）
+  check(!stu.includes('经办班委签字'), '学生端电动车列表不再有「经办班委签字」列')
 
   // --- 审核页那一列与那几个按钮，真渲染 ---
   const row = (o) => ({
@@ -5321,6 +5328,15 @@ console.log('\n▶ 上传前压缩：证明材料、证件照、签字图与附�
   check(/代理请假/.test(reviewSrc) && /submitProxyBatch/.test(reviewSrc)
     && /openProxyDialog/.test(reviewSrc),
   '审核页请假 tab 有「代理请假」入口')
+  // 代理批在学生端要认出来：类型后挂「代理」标记，证明材料不给本人（后端也拦）
+  check(/class="proxy-tag">代理<\/el-tag>/.test(leaveApplySrc)
+    && /由代提人上传/.test(leaveApplySrc)
+    && /row\.batch_no && row\.proof_original_name/.test(leaveApplySrc),
+  '代理提交的记录带「代理」标签，证明材料改成「由代提人上传」不可点')
+  // 审核页申请人列：代理批写「N人(某某代)」，学号那行换成批号
+  check(/\{\{ row\.count \}\}人\(\{\{ row\.proxy_by_name \|\| '班委' \}\}代\)/.test(reviewSrc)
+    && /\{\{ row\.batch_no \}\}/.test(reviewSrc),
+  '代理批的申请人写「N人(某某代)」，副行显示批号')
   check(/QUICK_GROUPS/.test(reviewSrc) && /班委/.test(reviewSrc)
     && /团员/.test(reviewSrc) && /团学/.test(reviewSrc)
     && /男生/.test(reviewSrc) && /女生/.test(reviewSrc),

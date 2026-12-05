@@ -1403,7 +1403,9 @@ def list_file_access_logs(
     return {"total": total, "items": items}
 
 
-def _match_file_access_log(db: Session, parsed: dict, log_source: str):
+def _match_file_access_log(
+    db: Session, parsed: dict, log_source: str, *, batch_prefix: str = "",
+):
     """拿令牌去文件访问日志里核对，返回 (action, ip, matched)
 
     这是材料类水印的**验真**环节：水印是页面里的一行文本，谁都能照抄一份；
@@ -1412,6 +1414,11 @@ def _match_file_access_log(db: Session, parsed: dict, log_source: str):
 
     窗口 ±5 秒：水印和日志在同一个请求里生成，差得极小；再放宽会把同一个人
     一分钟内下的另一份串进来（同一份材料连看两次是常事）。
+
+    `batch_prefix`：整批打包只写一条「整批 N 人」的日志，包里每一份的令牌
+    file_id 各不相同，按 id 核对必然落空。退一步认「同一人、同来源、标题以
+    这个前缀开头」的那条。日志写在打包**开始前**，所以窗口只往前放宽
+    （几十份 PDF 逐份生成，最后一份可能比日志晚十几秒）。
     """
     accessed_at = datetime.fromtimestamp(parsed["timestamp"])
     row = (
@@ -1426,9 +1433,24 @@ def _match_file_access_log(db: Session, parsed: dict, log_source: str):
         .order_by(FileAccessLog.id.desc())
         .first()
     )
-    if not row:
-        return None, None, False
-    return row.action, row.ip, True
+    if row:
+        return row.action, row.ip, True
+    if batch_prefix:
+        row = (
+            db.query(FileAccessLog)
+            .filter(
+                FileAccessLog.user_no == parsed["user_no"],
+                FileAccessLog.source == log_source,
+                FileAccessLog.file_title.like(f"{batch_prefix}%"),
+                FileAccessLog.created_at >= accessed_at - timedelta(minutes=10),
+                FileAccessLog.created_at <= accessed_at + timedelta(seconds=5),
+            )
+            .order_by(FileAccessLog.id.desc())
+            .first()
+        )
+        if row:
+            return row.action, row.ip, True
+    return None, None, False
 
 
 def _audit_office_call(
@@ -1682,10 +1704,10 @@ async def extract_watermark_from_pdf(
         log_matched = False
 
     elif leave_row:
-        # 同一张请假单上有两份 PDF：系统生成的审批表（lea）和学生传上来的证明材料
-        # （lep），file_id 都是 leave_requests.id，只能靠来源段分辨。两份都不进
-        # 文件访问日志（本人和管理员下到的是同一份文件，记下来只是一堆噪音），
-        # 所以没有动作和 IP 可核 —— 凭水印就能确定「谁、什么时候、取了哪份」
+        # 同一张请假单上有两份 PDF：审批表（lea，系统生成）和证明材料（lep，
+        # 学生上传），file_id 都是 leave_requests.id，只能靠来源段分辨。
+        # 两份都写下发行，但落在不同的日志来源（leave_table / leave_proof），
+        # 免得核对时把「看了证明」当成「下了审批表」
         leave_is_proof = source_code == TOKEN_SOURCE_LEAVE_PROOF
         source_type = "leave_proof" if leave_is_proof else "leave"
         what = "请假证明材料" if leave_is_proof else "请假审批表"
@@ -1694,11 +1716,13 @@ async def extract_watermark_from_pdf(
         export_scope = None
         export_status = None
         export_reviewer = None
-        # 审批表（lea）由系统生成、不进文件访问日志；证明材料（lep）现在进，
-        # 核得上就说明这份 PDF 确实是本实例下发的那一份
-        action, ip, log_matched = (None, None, False)
         if leave_is_proof:
-            action, ip, log_matched = _match_file_access_log(db, parsed, source_type)
+            action, ip, log_matched = _match_file_access_log(db, parsed, "leave_proof")
+        else:
+            # 整批打包只写一条「整批 N 人」，包内其余那份靠标题前缀兜回来
+            action, ip, log_matched = _match_file_access_log(
+                db, parsed, "leave_table", batch_prefix="请假审批表（整批",
+            )
 
     elif ev_pass_row:
         # 电动车那三份（申请表 / 承诺书 / 行驶证）同样不进文件访问日志，凭水印即可
@@ -1819,10 +1843,11 @@ async def extract_watermark_from_pdf(
     # 材料的日志核对结果要分两种情况说清楚：
     # 核上了 = 这份水印确实是本实例下发的（日志是服务端写的，伪造不出来）；
     # 核不上有两种可能 —— 过了 180 天保留期，或者根本不是本实例签发的（伪造）。
-    # 系统生成的表（审批表 / 申请表 / 承诺书）仍然按设计不写日志，照旧要说明白，
+    # 请假审批表从这一版起也写下发行了（leave_table），所以和证明材料一个口径；
+    # 电动车两份表（申请表 / 承诺书）仍然按设计不写日志，照旧要说明白，
     # 否则管理员会以为「核不到=有问题」。
     MATERIAL_LOG_SOURCES = {
-        "certificate", "leave_proof", "evpass_license", "student_remark",
+        "certificate", "leave_proof", "leave", "evpass_license", "student_remark",
     }
     if source_type in MATERIAL_LOG_SOURCES:
         message = (
@@ -1830,8 +1855,6 @@ async def extract_watermark_from_pdf(
             if log_matched
             else "没找到对应的下发记录：可能已过 180 天保留期，也可能不是本实例签发的文件"
         )
-    elif source_type == "leave":
-        message = "请假审批表按设计不写访问日志，凭水印即可确定下载人"
     elif source_type == "evpass":
         message = "电动车两份表按设计不写访问日志，凭水印即可确定下载人"
     elif source_type == "collection":

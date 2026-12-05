@@ -169,10 +169,18 @@
         </div>
 
         <el-table v-show="!loadError" :data="leaveList" stripe border style="width: 100%; margin-top: 12px;">
-          <el-table-column label="申请人" width="150" align="center">
+          <!-- 代理批一行代表几个人：申请人写「N人(某某代)」，学号那行改成批号
+               （行上的 student_name/student_no 是单人字段，多人拼起来没意义） -->
+          <el-table-column label="申请人" width="170" align="center">
             <template #default="{ row }">
-              {{ row.student_name }}
-              <div style="font-size: 12px; color: var(--el-text-color-secondary);">{{ row.student_no }}</div>
+              <template v-if="row.batch_no">
+                {{ row.count }}人({{ row.proxy_by_name || '班委' }}代)
+                <div style="font-size: 12px; color: var(--el-text-color-secondary);">{{ row.batch_no }}</div>
+              </template>
+              <template v-else>
+                {{ row.student_name }}
+                <div style="font-size: 12px; color: var(--el-text-color-secondary);">{{ row.student_no }}</div>
+              </template>
             </template>
           </el-table-column>
           <el-table-column prop="leave_type" label="类型" width="70" align="center" />
@@ -1083,10 +1091,11 @@
       :title="changePhotoTitle"
     />
 
-    <!-- 请假证明材料预览弹框 -->
+    <!-- 请假证明材料预览弹框：预览记「查看」，弹窗里的下载带 download=true 再记一笔 -->
     <FileViewer
       v-model="proofViewerVisible"
       :file-url="proofFileUrl"
+      :download-url="proofDownloadUrl"
       :file-name="proofFileName"
       :download-name="proofDownloadName"
       title="请假证明材料"
@@ -2181,6 +2190,7 @@ function handleRevokeLeave(row) {
 // 请假证明预览
 const proofViewerVisible = ref(false)
 const proofFileUrl = ref('')
+const proofDownloadUrl = ref('')
 const proofFileName = ref('')
 const proofDownloadName = ref('')
 // 管理员补录证明：选中的行和正在上传的行（同一时间只允许一个）
@@ -2256,8 +2266,11 @@ function viewLeaveProof(row) {
   // 打开材料即受理。不 await：别让网络拖慢预览；出错也静默，管理员只是想看眼材料，
   // 不该因为已被别人审掉之类的缘故弹红条（显式的「受理」按钮是兜底）
   if (userStore.isAdmin) acceptLeave(row.id).then(fetchLeaveList).catch(() => {})
-  // 预览用的文件路径（后端接口）
-  proofFileUrl.value = `/api/leaves/${row.id}/proof/admin`
+  // 预览用的文件路径（后端接口）。预览不带参数（记「查看」），
+  // 弹窗里的下载按钮带 download=true（另记一笔「下载」）
+  const proofBase = `/api/leaves/${row.id}/proof/admin`
+  proofFileUrl.value = proofBase
+  proofDownloadUrl.value = `${proofBase}?download=true`
   proofFileName.value = row.proof_original_name || '证明材料'
   // 下载命名规则：姓名_请假证明_开始日期YYYYMMDD.扩展名
   // 沿用请假审批表的命名模式，保持一致

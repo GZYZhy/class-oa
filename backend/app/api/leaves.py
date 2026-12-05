@@ -419,6 +419,7 @@ def delete_leave(
 @router.get("/{leave_id}/proof", summary="查看/下载我的请假证明")
 def my_proof(
     leave_id: int,
+    download: bool = Query(False, description="true=作为附件下载，false=浏览器内预览"),
     student: Student = Depends(get_current_student),
     db: Session = Depends(get_db),
     ip: str = Depends(get_client_ip),
@@ -427,10 +428,19 @@ def my_proof(
 
     证明材料是 PDF 时盖隐写水印（来源码 lep，file_id 指向 leave_requests.id）——
     和系统生成的请假表用 lea 分开，免得溯源时报成「请假审批表」。照片按原字节发。
+
+    预览与下载分开记 action（view / download），靠 URL 上那个 download 参数区分。
+    溯源核对时不筛 action，核到 view 也算「这份确实是本实例下发的」。
     """
     leave = db.query(LeaveRequest).filter(LeaveRequest.id == leave_id).first()
     if not leave or leave.student_id != student.id:
         raise HTTPException(status_code=404, detail="请假记录不存在")
+    # 代理批的证明是代提人上传的一份、同批共用，不对本人开放（前端也不给按钮，
+    # 这里拦住手敲 URL）。要看材料找代提的人或管理员
+    if leave.batch_no:
+        raise HTTPException(
+            status_code=403, detail="这条是班委代提的，证明材料请向代提人或管理员索取",
+        )
     if not leave.proof_file:
         raise HTTPException(status_code=404, detail="没有证明文件")
     file_path = LEAVE_DIR / leave.proof_file
@@ -442,6 +452,7 @@ def my_proof(
         db, source="leave_proof", file_id=leave.id,
         user_no=student.student_no, user_name=student.name or "",
         file_title=f"{leave.student_name or student.name or '学生'}的请假证明", ip=ip,
+        action="download" if download else "view",
     )
     db.commit()
     return watermarked_download_response(
@@ -453,6 +464,7 @@ def my_proof(
         token=make_watermark_token(
             leave.id, student.student_no, source=TOKEN_SOURCE_LEAVE_PROOF,
         ),
+        disposition="attachment" if download else "inline",
     )
 
 
@@ -848,6 +860,7 @@ def download_batch_zip(
     batch_no: str,
     user: User = Depends(committee_required),
     db: Session = Depends(get_db),
+    ip: str = Depends(get_client_ip),
 ):
     """把整批已经通过的审批表打成一个 zip
 
@@ -860,6 +873,16 @@ def download_batch_zip(
             raise HTTPException(status_code=400, detail="这批里有已撤销的申请，不再提供审批表")
         if row.status != "approved":
             raise HTTPException(status_code=400, detail="整批通过之后才能打包下载")
+
+    # 整批只记**一条**：28 份挨着记 28 行，访问日志页就没法看了。包里的令牌各带
+    # 各的 leave.id，按 id 精确核对必然落空，溯源时靠「整批」这个标题前缀兜回这条
+    # （见 admin 的 _match_file_access_log）。日志先 add、打包成功才 commit ——
+    # 中途失败等于没发出去，不该留下一条「下载了」的记录
+    log_user_file_access(
+        db, user, source="leave_table", file_id=rows[0].id,
+        file_title=f"请假审批表（整批 {len(rows)} 人：{rows[0].student_name} 等）",
+        ip=ip,
+    )
 
     buf = BytesIO()
     used: set[str] = set()
@@ -878,6 +901,7 @@ def download_batch_zip(
             bundle.writestr(arcname, pdf_bytes)
             packed += 1
 
+    db.commit()
     filename = f"请假审批表_{rows[0].created_at:%Y%m%d}_{packed}人.zip"
     return Response(
         content=buf.getvalue(),
@@ -947,8 +971,9 @@ def _build_leave_pdf(db: Session, leave: LeaveRequest, downloader_no: str) -> by
         advisor_sign=advisor_sign,
         college_sign=college_sign,
     )
-    # 不可见溯源水印。**不加访问日志**：学生和管理员下的是同一份文件，
-    # 记下来只是一堆噪音，凭水印就够了。打水印失败不阻断 —— 申请人等着要表
+    # 不可见溯源水印。访问日志由调用方写（单份一条、整批打包一条），
+    # 不在这里写：一批 28 份会变成 28 条重复日志，见 download_pdf / download_batch_zip。
+    # 打水印失败不阻断 —— 申请人等着要表
     try:
         token = make_watermark_token(leave.id, downloader_no, source=TOKEN_SOURCE_LEAVE)
         pdf_bytes = add_invisible_watermark(pdf_bytes, token)
@@ -960,8 +985,10 @@ def _build_leave_pdf(db: Session, leave: LeaveRequest, downloader_no: str) -> by
 @router.get("/{leave_id}/pdf", summary="下载请假审批表 PDF（申请人本人或管理员）")
 def download_pdf(
     leave_id: int,
+    download: bool = Query(False, description="true=作为附件下载，false=浏览器内预览"),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    ip: str = Depends(get_client_ip),
 ):
     """只有审核通过的申请才能生成表；申请人本人和管理员下到的是**同一份**文件
 
@@ -982,7 +1009,16 @@ def download_pdf(
     if leave.status != "approved":
         raise HTTPException(status_code=400, detail="仅审核通过的申请可生成请假表")
 
+    # 审批表也记一条下发行。以前「系统生成的表不记日志」，结果访问日志里只剩下
+    # 学生传的证明材料，本人下自己的表和班委下别人的表都不留痕。先 add 再生成，
+    # 水印时间戳必定晚于这一行（溯源按 ±5 秒核对，见 admin 的 _match_file_access_log）
+    log_user_file_access(
+        db, user, source="leave_table", file_id=leave.id,
+        file_title=f"{leave.student_name}的请假审批表", ip=ip,
+        action="download" if download else "view",
+    )
     pdf_bytes = _build_leave_pdf(db, leave, user.student_no)
+    db.commit()
 
     filename = f"{leave.student_name}_请假审批表_{leave.start_at:%Y%m%d}.pdf"
     # 申请人把表下走了，这件对他就算办完了 —— 「已通过」那条自动算已读。
@@ -994,7 +1030,10 @@ def download_pdf(
         headers={
             # HTTP 头只能装 latin-1，中文文件名必须按 RFC 5987 百分号编码，
             # 否则 Starlette 在编码响应头时直接抛 UnicodeEncodeError（已踩过）
-            "Content-Disposition": "attachment; filename*=utf-8''" + quote(filename),
+            "Content-Disposition": (
+                ("attachment" if download else "inline")
+                + "; filename*=utf-8''" + quote(filename)
+            ),
             "Cache-Control": "no-store",
         },
     )
@@ -1058,6 +1097,7 @@ async def upload_proof(
 @router.get("/{leave_id}/proof/admin", summary="下载请假证明文件（班委及以上）")
 def admin_proof(
     leave_id: int,
+    download: bool = Query(False, description="true=作为附件下载，false=浏览器内预览"),
     user: User = Depends(committee_required),
     db: Session = Depends(get_db),
     ip: str = Depends(get_client_ip),
@@ -1065,7 +1105,7 @@ def admin_proof(
     """班委/管理员看证明文件
 
     是 PDF 就盖隐写水印（来源码 lep，file_id 指向 leave_requests.id），
-    令牌记的是下这份文件的人。照片按原字节发。
+    令牌记的是下这份文件的人。照片按原字节发。预览/下载靠 download 参数分开记。
     """
     leave = db.query(LeaveRequest).filter(LeaveRequest.id == leave_id).first()
     if not leave:
@@ -1079,6 +1119,7 @@ def admin_proof(
     log_user_file_access(
         db, user, source="leave_proof", file_id=leave.id,
         file_title=f"{leave.student_name or '学生'}的请假证明", ip=ip,
+        action="download" if download else "view",
     )
     db.commit()
     return watermarked_download_response(
@@ -1090,6 +1131,7 @@ def admin_proof(
         token=make_watermark_token(
             leave.id, user.student_no, source=TOKEN_SOURCE_LEAVE_PROOF,
         ),
+        disposition="attachment" if download else "inline",
     )
 
 

@@ -178,7 +178,13 @@
         <!-- 我的记录 -->
         <el-tab-pane label="我的记录" name="history">
           <el-table :data="leaves" v-loading="loading" stripe border style="width: 100%;">
-            <el-table-column prop="leave_type" label="类型" width="80" align="center" />
+            <el-table-column label="类型" width="110" align="center">
+              <template #default="{ row }">
+                {{ row.leave_type }}
+                <!-- 班委代提的：本人只管看状态，改/撤和证明材料都在代提人那边 -->
+                <el-tag v-if="row.batch_no" size="small" type="info" class="proxy-tag">代理</el-tag>
+              </template>
+            </el-table-column>
             <el-table-column label="请假时间" width="160" align="center">
               <template #default="{ row }">
                 <div>{{ formatDateTime(row.start_at) }}</div>
@@ -202,8 +208,17 @@
             </el-table-column>
             <el-table-column label="操作" width="240" align="center">
               <template #default="{ row }">
-                    <el-button
-                  v-if="row.proof_original_name"
+                <!-- 代理批的证明不向本人开放（后端也拦）：材料是代提人传的一份 -->
+                <span v-if="row.batch_no && row.proof_original_name"
+                      style="color: var(--el-text-color-secondary); font-size: 12px;">
+                  由代提人上传
+                </span>
+                <span v-else-if="row.batch_no"
+                      style="color: var(--el-text-color-disabled); font-size: 12px;">
+                  未上传证明
+                </span>
+                <el-button
+                  v-else-if="row.proof_original_name"
                   size="small"
                   link
                   type="primary"
@@ -214,9 +229,10 @@
                 <span v-else style="color: var(--el-text-color-disabled); font-size: 12px;">
                   未上传证明
                 </span>
-                <!-- 待受理、待补正都能改；撤只有待受理能撤（受理过的要撤得找班委先撤回受理） -->
+                <!-- 待受理、待补正都能改；撤只有待受理能撤（受理过的要撤得找班委先撤回受理）。
+                     代理批本人改/撤后端一律 403，按钮也就不摆出来 -->
                 <el-button
-                  v-if="row.status === 'pending' || row.status === 'correcting'"
+                  v-if="!row.batch_no && (row.status === 'pending' || row.status === 'correcting')"
                   size="small"
                   link
                   type="warning"
@@ -225,7 +241,7 @@
                   修改
                 </el-button>
                 <el-button
-                  v-if="row.status === 'pending'"
+                  v-if="!row.batch_no && row.status === 'pending'"
                   size="small"
                   link
                   type="danger"
@@ -252,7 +268,8 @@
                   {{ row.reject_reason || '未填写理由' }}
                 </span>
                 <span v-else-if="row.status === 'approved'" style="color: #67c23a;">
-                  {{ row.reviewer_name || '管理员' }} 已通过
+                  <!-- 谁批的是过程信息，申请人只看结果：写「已通过」就够 -->
+                  已通过
                   <!-- 班导师意见是批准时填的（选填），没填就不占地方 -->
                   <div v-if="row.advisor_opinion" style="color: var(--el-text-color-regular);">
                     班导师意见：{{ row.advisor_opinion }}
@@ -274,10 +291,11 @@
       </el-tabs>
     </div>
 
-    <!-- 我的证明材料预览弹框 -->
+    <!-- 我的证明材料预览弹框：预览记「查看」，弹窗里的下载带 download=true 再记一笔 -->
     <FileViewer
       v-model="proofViewerVisible"
       :file-url="proofFileUrl"
+      :download-url="proofDownloadUrl"
       :file-name="proofFileName"
       title="我的证明材料"
     />
@@ -598,10 +616,14 @@ async function fetchLeaves() {
 // 证明材料预览
 const proofViewerVisible = ref(false)
 const proofFileUrl = ref('')
+const proofDownloadUrl = ref('')
 const proofFileName = ref('')
 
 function viewProof(row) {
-  proofFileUrl.value = `/api/leaves/${row.id}/proof`
+  const base = `/api/leaves/${row.id}/proof`
+  proofFileUrl.value = base
+  // 预览不带参数（记「查看」），弹窗里的下载按钮带 download=true（记「下载」）
+  proofDownloadUrl.value = `${base}?download=true`
   proofFileName.value = row.proof_original_name || '证明材料'
   proofViewerVisible.value = true
 }
@@ -687,5 +709,10 @@ onMounted(() => {
 /* 两句声明分块显示，各占一行，不和行内折行混在一起 */
 .agree-checkbox :deep(.el-checkbox__label) div + div {
   margin-top: 2px;
+}
+
+/* 类型列里的「代理」标记，跟在「事假」后面，别贴太紧 */
+.proxy-tag {
+  margin-left: 4px;
 }
 </style>

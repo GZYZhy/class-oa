@@ -219,6 +219,36 @@ def test_whole_batch_flows_through_and_notifies_each_student(b):
         assert len(names) == 2 and all(name.endswith(".pdf") for name in names)
     c.close()
 
+    # 访问日志要记成「批」：学生下自己的表落在本人名下，班委整批打包只写**一条**
+    # （不是一排 28 行，也不是一条都不记）
+    logs = b.rows(
+        "select user_no, user_name, file_id, file_title from file_access_logs"
+        " where source = 'leave_table' order by id"
+    )
+    assert len(logs) == 2, logs
+    assert (logs[0][0], logs[0][1]) == (FIRST[0], FIRST[1]), "学生下自己的表，访问人得是他自己"
+    assert logs[0][2] == first_id and logs[0][3] == f"{FIRST[1]}的请假审批表", logs[0]
+    assert (logs[1][0], logs[1][1]) == (COMMITTEE[0], COMMITTEE[1])
+    assert logs[1][3].startswith("请假审批表（整批 2 人"), logs[1][3]
+
+    # 包里每一份的令牌 file_id 各不相同，日志却只有一条 —— 溯源要能凭「整批」
+    # 这个标题前缀兜回那条记录，不能说「没找到下发记录」
+    from app.services import extract_watermark, parse_watermark_token
+
+    with zipfile.ZipFile(io.BytesIO(bundle.content)) as zf:
+        for name in zf.namelist():
+            payload = zf.read(name)
+            parsed = parse_watermark_token(extract_watermark(payload))
+            assert parsed and parsed["source"] == "lea", f"{name} 的水印不对"
+            traced = b.client.post(
+                "/api/admin/file-access-logs/extract",
+                files={"file": ("x.pdf", payload, "application/pdf")},
+            ).json()
+            assert traced["found"] is True
+            assert traced["source_type"] == "leave"
+            assert traced["user_no"] == COMMITTEE[0]
+            assert traced["log_matched"] is True, f"{name} 没核到整批那条日志"
+
 
 def test_whole_batch_can_be_rejected_with_one_reason(b):
     c = as_user(b, COMMITTEE)
@@ -354,3 +384,33 @@ def test_a_rejected_leave_refuses_new_proof(b):
     )
     assert r.status_code == 400, r.text
     assert "已驳回" in r.json()["detail"]
+
+
+def test_a_proxy_record_shows_on_the_student_page_without_its_proof(b):
+    """代理批到本人账上：带批号和代提人（前端打「代理」标记），证明材料不给本人"""
+    c = as_user(b, COMMITTEE)
+    batch_no = submit_batch(c, [FIRST], proof=PDF).json()["batch_no"]
+    c.close()
+
+    student = as_user(b, FIRST)
+    rows = student.get("/api/leaves/my").json()
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["batch_no"] == batch_no, "少了批号，前端认不出这条是代提的"
+    assert row["proxy_by_name"] == COMMITTEE[1]
+
+    # 证明材料是代提人传的一份、同批共用，本人取不到（前端也不给按钮）
+    assert student.get(f"/api/leaves/{row['id']}/proof").status_code == 403
+    student.close()
+
+    # 自己交的单人申请批号是空串：前端靠它区分代理/本人
+    solo = as_user(b, SECOND)
+    data = {
+        "leave_type": "病假",
+        "start_at": "2026-11-20 08:00:00",
+        "end_at": "2026-11-21 18:00:00",
+        "reason": "发烧",
+    }
+    assert solo.post("/api/leaves", data=data).status_code == 200
+    assert solo.get("/api/leaves/my").json()[0]["batch_no"] == ""
+    solo.close()
