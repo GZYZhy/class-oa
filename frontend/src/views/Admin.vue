@@ -549,7 +549,9 @@
           </div>
           <div style="margin-top: 8px;">
             <el-button size="small" @click="handleResetRateLimits">清零计数</el-button>
-            <el-button size="small" @click="fetchRateLimits">刷新</el-button>
+            <!-- 不再单放「刷新」按钮：标题右边那个圆圈就是刷新入口（点它立即拉一次
+                 并把倒计时重置回满格）。两个入口做的事差一点，反而让人以为有区别 -->
+            <span class="rate-dim">点标题旁的圆圈可立即刷新</span>
           </div>
         </div>
 
