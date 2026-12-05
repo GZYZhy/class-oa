@@ -5323,6 +5323,11 @@ console.log('\n▶ 上传前压缩：证明材料、证件照、签字图与附�
     && /团员/.test(reviewSrc) && /团学/.test(reviewSrc)
     && /男生/.test(reviewSrc) && /女生/.test(reviewSrc),
   '代理请假有五个快捷选择按钮')
+  // 学生接口是分页对象（{items,total}）：当数组用会让下拉全是 undefined
+  check(/getStudentList\(\{ page: 1, page_size: 500 \}\)/.test(reviewSrc),
+    '代理请假取学生时带 page_size，别把分页对象当数组')
+  check(/proxyFiles/.test(reviewSrc) && /onProxyProofRemove/.test(reviewSrc),
+    '证明材料用 el-upload，不是原生 file 控件')
   check(/getLeaveBatches/.test(reviewSrc) && /toLeaveRow/.test(reviewSrc),
     '审核页改读批次接口，一批折成一行')
   check(/handleAcceptBatch/.test(reviewSrc) && /handleApproveBatch/.test(reviewSrc)

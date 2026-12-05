@@ -41,10 +41,6 @@
             <el-radio-button value="rejected">已驳回</el-radio-button>
             <el-radio-button value="">全部</el-radio-button>
           </el-radio-group>
-          <!-- 班委替同学提：团学活动一请就是十几个，让每个人自己交一遍太费事 -->
-          <el-button type="primary" size="small" @click="openProxyDialog">
-            代理请假
-          </el-button>
         </div>
 
         <el-table v-show="!loadError" :data="changeList" stripe border style="width: 100%; margin-top: 12px;">
@@ -164,6 +160,10 @@
             <el-radio-button value="closed">已办结</el-radio-button>
             <el-radio-button value="">全部</el-radio-button>
           </el-radio-group>
+          <!-- 班委替同学提：团学活动一请就是十几个，让每个人自己交一遍太费事 -->
+          <el-button type="primary" size="small" @click="openProxyDialog">
+            代理请假
+          </el-button>
         </div>
 
         <el-table v-show="!loadError" :data="leaveList" stripe border style="width: 100%; margin-top: 12px;">
@@ -1431,7 +1431,7 @@
       v-model="proxyDialog.visible"
       append-to-body
       title="代理请假"
-      :width="isMobile ? '94%' : '720px'"
+      :width="isMobile ? '94%' : '640px'"
     >
       <el-form label-width="90px">
         <el-form-item label="同学">
@@ -1499,10 +1499,21 @@
           />
         </el-form-item>
         <el-form-item label="证明材料">
-          <input type="file" accept="image/*,.pdf" @change="onProxyProofChange" />
-          <span class="extract-hint" style="margin-left: 8px;">
-            选填，可后由管理员补录；一批共用这一份
-          </span>
+          <el-upload
+            :file-list="proxyFiles"
+            :auto-upload="false"
+            :limit="1"
+            :on-change="onProxyProofChange"
+            :on-remove="onProxyProofRemove"
+            accept=".pdf,.jpg,.jpeg,.png,.gif,.bmp,.webp"
+          >
+            <el-button>选择文件</el-button>
+            <template #tip>
+              <div class="el-upload__tip">
+                选填，可后由管理员补录；一批共用这一份
+              </div>
+            </template>
+          </el-upload>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -1912,20 +1923,31 @@ async function openProxyDialog() {
   proxyDialog.nos = []
   proxyDialog.reason = ''
   proxyDialog.proof = null
+  proxyFiles.value = []
   proxyDialog.start_at = ''
   proxyDialog.end_at = ''
   if (!students.value.length) {
     try {
-      students.value = (await getStudentList()) || []
+      // 这个接口是分页的：返回 {items, total}，默认一页 20 条 —— 直接当数组用
+      // 会拿不到人（下拉里全是 undefined）。代理请假要把全班摆出来，一次取满
+      const res = await getStudentList({ page: 1, page_size: 500 })
+      students.value = res.items || []
     } catch (e) {
       ElMessage.error(e?.response?.data?.detail || '学生列表加载失败')
     }
   }
 }
 
-function onProxyProofChange(event) {
-  const file = event?.target?.files?.[0]
-  proxyDialog.proof = file || null
+const proxyFiles = ref([])
+
+function onProxyProofChange(file, files) {
+  proxyDialog.proof = file?.raw || null
+  proxyFiles.value = files || []
+}
+
+function onProxyProofRemove() {
+  proxyDialog.proof = null
+  proxyFiles.value = []
 }
 
 async function submitProxy() {
