@@ -27,8 +27,42 @@ MAX_PER_MINUTE = 120
 
 _WINDOW = timedelta(minutes=1)
 
+# 同一个 IP 每分钟所有令牌合计的上限。按令牌计数挡不住「一台机器开很多把，
+# 或者这把被限了就换一把接着刷」—— 所以两个维度都记
+MAX_PER_IP_MINUTE = 300
+
 # 结构：{ token_id: {"count": n, "window_start": datetime} }
 _hits: dict[int, dict] = {}
+# 结构同上，键是来源 IP
+_ip_hits: dict[str, dict] = {}
+
+
+def _ip_limit() -> int:
+    """同一 IP 每分钟的上限。读不到就退回常量"""
+    try:
+        from . import runtime_config
+
+        return int(runtime_config.get("pat_ip_rate_limit"))
+    except (ImportError, TypeError, ValueError):
+        return MAX_PER_IP_MINUTE
+
+
+def _bump(store: dict, key, limit: int, now: datetime) -> int | None:
+    """固定窗口计数：没超限返回 None，超了返回还要等多少秒
+
+    两个维度共用这一段 —— 窗口语义必须一致，否则「令牌这分钟满了、IP 那分钟还空」
+    这种边界会算不清。
+    """
+    if limit <= 0:
+        return None
+    rec = store.get(key)
+    if rec is None or (now - rec["window_start"]) >= _WINDOW:
+        store[key] = {"count": 1, "window_start": now}
+        return None
+    rec["count"] += 1
+    if rec["count"] > limit:
+        return max(1, int((rec["window_start"] + _WINDOW - now).total_seconds()))
+    return None
 
 
 def _limit() -> int:
@@ -41,25 +75,20 @@ def _limit() -> int:
         return MAX_PER_MINUTE
 
 
-def hit(token_id: int) -> int | None:
+def hit(token_id: int, ip: str | None = None) -> int | None:
     """记一次令牌调用
 
-    没超限返回 None；超限返回**还要等多少秒**才能再试，调用方据此返回 429。
+    两个维度：这把令牌自己的分钟额度，以及**同一来源 IP 的合计额度**（防止
+    「换一把令牌接着刷」）。没超限返回 None；超限返回还要等多少秒，调用方据此 429。
 
     用固定窗口而不是滑动窗口：实现简单，代价是窗口边界上可能短时到 2 倍，
     对这个场景无所谓。
     """
-    limit = _limit()
-    if limit <= 0:
-        return None
-
     now = datetime.now()
-    rec = _hits.get(token_id)
-    if rec is None or (now - rec["window_start"]) >= _WINDOW:
-        _hits[token_id] = {"count": 1, "window_start": now}
-        return None
-    rec["count"] += 1
-    if rec["count"] > limit:
-        # 至少 1 秒：算出来 0 的话提示会变成「请 0 秒后再试」
-        return max(1, int((rec["window_start"] + _WINDOW - now).total_seconds()))
-    return None
+    # 两个维度都记一笔：超限的那一层要如实反映，另一层照记不误 ——
+    # 只在没超时才计数的话，刷子只要踩中边界就能白拿额度
+    wait_ip = _bump(_ip_hits, ip, _ip_limit(), now) if ip else None
+    wait_token = _bump(_hits, token_id, _limit(), now)
+    if wait_ip and wait_token:
+        return max(wait_ip, wait_token)
+    return wait_ip or wait_token
