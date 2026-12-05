@@ -134,6 +134,13 @@ FIELDS: tuple[Field, ...] = (
     Field(
         "login_ban_minutes", "封禁时长（分钟）", "登录安全", kind="int", min=1, max=525600,
     ),
+    Field(
+        "pat_rate_limit", "访问令牌每分钟上限", "登录安全", kind="int", min=0, max=600,
+        help=(
+            "每把访问令牌每分钟最多调用多少次；0 = 不限。"
+            "令牌是给脚本用的，这条限流挡的是写错的循环和失控的定时任务"
+        ),
+    ),
     # ---------- 办件文档 ----------
     Field(
         "ev_pass_grade", "专业年级", "办件文档",

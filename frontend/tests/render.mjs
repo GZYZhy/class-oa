@@ -5282,6 +5282,10 @@ console.log('\n▶ 上传前压缩：证明材料、证件照、签字图与附�
     && /scope: form\.scope/.test(tokenSetting),
   '访问令牌签发时可以选权限范围')
   check(/scopeOf\(row\.scope\)/.test(tokenSetting), '令牌列表显示每把的权限范围')
+  // 角色挂在 store 的 info.role 上；写成 userStore.role 会一直是 undefined，
+  // 管理员也会只看到「仅本人」这一档
+  check(/userStore\.info\?\.role/.test(tokenSetting) && !/userStore\.role/.test(tokenSetting),
+    '签发范围按 store 里的真实角色裁剪')
   // 原来那套「接口密钥」已经撤掉，别再偷偷留着入口
   const adminViewSrc = readFileSync(`${ROOT}/src/views/Admin.vue`, 'utf8')
   const adminApiSrc = readFileSync(`${ROOT}/src/api/admin.js`, 'utf8')

@@ -10,9 +10,9 @@
         </template>
 
         <el-alert type="warning" :closable="false" show-icon style="margin-bottom: 16px;">
-          <template #title>令牌等同于你的账号，不要外传</template>
-          它是给脚本、MCP 这类外部程序用的长期凭据。拿到它的人能以你的身份读数据、提交申请，
-          直到令牌过期或被吊销。普通同学不需要用到它。
+          <template #title>令牌按所选权限代表你，不要外传</template>
+          它是给脚本、MCP 这类外部程序用的长期凭据。拿到它的人能以**你选的那个权限范围**
+          读数据、提交申请，直到令牌过期或被吊销。默认只代表你的学生身份，普通同学不需要用到它。
         </el-alert>
 
         <el-form :model="form" label-width="100px" :disabled="busy">
@@ -199,7 +199,9 @@ const SCOPE_OPTIONS = [
 ]
 const userStore = useUserStore()
 const scopeOptions = computed(() => {
-  const mine = SCOPE_RANK[userStore.role] ?? 0
+  // 角色在 store 的 info.role 上（store 本身只暴露 isAdmin 这类 getter，
+  // 没有 role 属性 —— 直接取顶层 role 会一直是 undefined，菜单里就只剩「仅本人」）
+  const mine = SCOPE_RANK[userStore.info?.role] ?? 0
   return SCOPE_OPTIONS.filter((opt) => SCOPE_RANK[opt.value] <= mine)
 })
 
