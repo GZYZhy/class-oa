@@ -173,35 +173,30 @@
                       ? `${downloadPercent}%` : '打包下载' }}
                   </el-button>
                   <template v-if="row.status === 'approved'">
+                    <!-- 成品默认**打开预览**：先看一眼是不是这张，再决定要不要落盘。
+                         下载入口在预览弹窗里，那里带 download=true，日志分开记 -->
                     <el-button
                       v-if="row.results?.length === 1"
                       type="success"
                       link
                       size="small"
-                      :loading="isDownloading(`cert-${row.id}`)"
-                      @click="downloadResult(row, 0)"
+                      @click="openResultViewer(row, 0)"
                     >
-                      {{ isDownloading(`cert-${row.id}`) && downloadPercent
-                        ? `${downloadPercent}%` : '下载证明' }}
+                      查看证明
                     </el-button>
                     <el-dropdown
                       v-else-if="row.results?.length > 1"
                       trigger="click"
                     >
-                      <el-button
-                        type="success"
-                        link
-                        size="small"
-                        :loading="isDownloading(`cert-${row.id}`)"
-                      >
-                        下载证明（{{ row.results.length }}）
+                      <el-button type="success" link size="small">
+                        查看证明（{{ row.results.length }}）
                       </el-button>
                       <template #dropdown>
                         <el-dropdown-menu>
                           <el-dropdown-item
                             v-for="item in row.results"
                             :key="item.index"
-                            @click="downloadResult(row, item.index)"
+                            @click="openResultViewer(row, item.index)"
                           >
                             {{ item.name }}
                           </el-dropdown-item>
@@ -276,6 +271,15 @@
       :file-url="attachmentFileUrl"
       :file-name="attachmentFileName"
       title="依据/范本附件"
+    />
+
+    <!-- 成品预览：预览走 inline（记「查看」），弹窗里的下载带 download=true（记「下载」） -->
+    <FileViewer
+      v-model="resultViewer.visible"
+      :file-url="resultViewer.url"
+      :download-url="resultViewer.downloadUrl"
+      :file-name="resultViewer.fileName"
+      title="成品证明"
     />
 
     <!-- 扫描件处理前后对比：整批用同一个档位，看一张就够判断 -->
@@ -592,20 +596,22 @@ function viewAttachment(row, index) {
   attachmentViewerVisible.value = true
 }
 
-// 下载成品（第 index 份；裸 PDF 由后端盖水印）
-async function downloadResult(row, index = 0) {
+// 成品预览：预览走 inline（后端记「查看」），弹窗里的下载带 download=true（记「下载」）
+const resultViewer = reactive({
+  visible: false,
+  url: '',
+  downloadUrl: '',
+  fileName: ''
+})
+
+/** 打开第 index 份成品的预览；下载在弹窗里点，走 downloadUrl */
+function openResultViewer(row, index = 0) {
   const item = row.results?.[index]
-  try {
-    await runDownload(`cert-${row.id}`, (onProgress) =>
-      downloadFile(
-        `/api/certificates/${row.id}/result/${index}`,
-        item?.name || `证明_${row.title}.pdf`,
-        onProgress
-      )
-    )
-  } catch (e) {
-    ElMessage.error(await blobErrorDetail(e))
-  }
+  const base = `/api/certificates/${row.id}/result/${index}`
+  resultViewer.url = base
+  resultViewer.downloadUrl = `${base}?download=true`
+  resultViewer.fileName = item?.name || `证明_${row.title || ''}.pdf`
+  resultViewer.visible = true
 }
 
 /** 多份成品打成一个 zip（包里的 PDF 后端逐份盖水印） */

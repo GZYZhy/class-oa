@@ -4,6 +4,7 @@ from .auth import router as auth_router
 from .public import router as public_router
 from .share_meta import router as share_meta_router
 from .setup import router as setup_router
+from .statistics import router as statistics_router
 from .students import router as students_router
 from .announcements import router as announcements_router
 from .resources import router as resources_router
@@ -40,6 +41,7 @@ api_router.include_router(auth_router)     # 登录/退出/改密
 api_router.include_router(setup_router)    # 初始化：空库引导，用完即废
 api_router.include_router(notices_router)  # 通知公告：列表公开，管理需班委
 api_router.include_router(students_router)      # 学生信息：班委及以上
+api_router.include_router(statistics_router)    # 办件与考勤的汇总：班委及以上
 api_router.include_router(announcements_router)  # 文件公开：登录可看，管理需班委
 api_router.include_router(resources_router)      # 资料下载：登录即可
 api_router.include_router(about_router)          # 关于班级：登录即可

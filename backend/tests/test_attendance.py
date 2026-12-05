@@ -607,3 +607,65 @@ def test_attendance_import_status_aliases():
         assert values[keys[title]] == "absent"
     for title in ("空白", "无", "-", "--", "/"):
         assert keys[title] not in values
+
+
+def test_absent_is_overridden_by_approved_leave(b):
+    """已批准请假的人被标成「无应答」时，后端改回「请假」
+
+    前端点名会先查请假、把请假的人直接以 leave 提交；但导入考勤不查、补点会把
+    整批人重置成无应答、前端拉请假列表失败时更是整份名单都没有联动。后端兜这一层。
+
+    规则刻意保守：**明确点了「到」的不动** —— 人确实来了（销假返校、提前回来），
+    一张请假条不该盖过现场事实。
+    """
+    from datetime import datetime, timedelta
+
+    now = datetime.now()
+    leave = as_student(b, 1)
+    r = leave.post("/api/leaves", data={
+        "leave_type": "事假",
+        "reason": "家里有事",
+        "start_at": (now - timedelta(hours=3)).strftime("%Y-%m-%d %H:%M:%S"),
+        "end_at": (now + timedelta(hours=6)).strftime("%Y-%m-%d %H:%M:%S"),
+    })
+    assert r.status_code == 200, r.text
+    leave_id = r.json()["id"]
+    leave.close()
+    assert b.client.post(f"/api/leaves/{leave_id}/accept").status_code == 200
+    assert b.client.post(f"/api/leaves/{leave_id}/approve").status_code == 200
+
+    def statuses_of(record_id):
+        return dict(b.rows(
+            "select student_no, status from attendance_items where record_id = ?",
+            record_id,
+        ))
+
+    # 点名：两个人都报「无应答」，只有请过假的乙被改成「请假」
+    r = b.client.post("/api/attendance", json={
+        "scope": "全班",
+        "records": [
+            {"student_no": ADMIN_NO, "name": "甲", "status": "absent"},
+            {"student_no": ROSTER[1][0], "name": "乙", "status": "absent"},
+        ],
+    })
+    assert r.status_code == 200, r.text
+    rid = r.json()["id"]
+    assert statuses_of(rid) == {ADMIN_NO: "absent", ROSTER[1][0]: "leave"}
+
+    # 补点：把乙重新标成无应答 —— 仍然按请假兜住
+    r = b.client.post(f"/api/attendance/{rid}/records", json={
+        "records": [
+            {"student_no": ROSTER[1][0], "name": "乙", "status": "absent"},
+        ],
+    })
+    assert r.status_code == 200, r.text
+    assert statuses_of(rid)[ROSTER[1][0]] == "leave"
+
+    # 明确点了「到」：人确实来了，不覆盖
+    r = b.client.post(f"/api/attendance/{rid}/records", json={
+        "records": [
+            {"student_no": ROSTER[1][0], "name": "乙", "status": "present"},
+        ],
+    })
+    assert r.status_code == 200, r.text
+    assert statuses_of(rid)[ROSTER[1][0]] == "present"

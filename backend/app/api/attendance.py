@@ -61,6 +61,7 @@ from ..services.checkin_service import (
     remove_checkin,
     remove_photos,
 )
+from ..services.attendance_leave import override_absent_with_leave
 from ..services.attendance_permission import (
     ensure_manage_attendance,
     ensure_manage_checkin,
@@ -414,6 +415,7 @@ def confirm_attendance_import(
     records_created = 0
     items_created = 0
     skipped_sessions = 0
+    auto_leave_total = 0
     for session in preview["sessions"]:
         occurred_at = times[session["key"]]
         rows = [
@@ -435,14 +437,23 @@ def confirm_attendance_import(
         db.add(record)
         db.flush()
         records_created += 1
+        # 导入这条路上前端完全不参与，请假联动只能靠这里：用**这一场的时间**判，
+        # 不是用现在 —— 批量补录上半月的考勤时，按今天的请假算会全错
+        fixed, auto_leave = override_absent_with_leave(
+            db,
+            [(row["student_no"], row["values"][session["key"]]) for row in rows],
+            occurred_at,
+        )
+        status_of = dict(fixed)
         for row in rows:
             db.add(AttendanceItem(
                 record_id=record.id,
                 student_no=row["student_no"],
                 student_name=row["name"],
-                status=row["values"][session["key"]],
+                status=status_of.get(row["student_no"], row["values"][session["key"]]),
             ))
             items_created += 1
+        auto_leave_total += len(auto_leave)
 
     if not records_created:
         db.rollback()
@@ -455,7 +466,10 @@ def confirm_attendance_import(
         user,
         action="导入考勤",
         target=preview["filename"],
-        detail=f"导入 {records_created} 场、{items_created} 条明细",
+        detail=(
+            f"导入 {records_created} 场、{items_created} 条明细"
+            + (f"；其中 {auto_leave_total} 人按已批准请假记为请假" if auto_leave_total else "")
+        ),
         ip=get_client_ip(request),
     )
     db.commit()
@@ -1219,12 +1233,21 @@ def create_attendance(
     # 先 flush 拿到自增 id，明细要用
     db.flush()
 
+    # 后端兜一层请假联动：前端点名时会把请假的人直接以 leave 提交，但前端拉不到
+    # 请假列表（网络抖一下）就整份名单都没联动 —— 这里按「点名这一刻」再对一次，
+    # 只改「无应答」，明确点了到/迟到的不动
+    fixed, auto_leave = override_absent_with_leave(
+        db,
+        [(row.student_no, row.status) for row in data.records],
+        record.called_at,
+    )
+    status_of = dict(fixed)
     items = [
         AttendanceItem(
             record_id=record.id,
             student_no=row.student_no,
             student_name=row.name,
-            status=row.status,
+            status=status_of.get(row.student_no, row.status),
         )
         for row in data.records
     ]
@@ -1236,7 +1259,9 @@ def create_attendance(
         action="点名",
         target=data.scope,
         # log_operation 内部会把 detail 截断到 500 字，这里不用自己处理
-        detail=_summary_detail(data.scope, items),
+        detail=_summary_detail(data.scope, items) + (
+            f"（其中 {len(auto_leave)} 人按已批准请假记为请假）" if auto_leave else ""
+        ),
         ip=get_client_ip(request),
         target_student_nos=[row.student_no for row in data.records],
     )
@@ -1274,29 +1299,39 @@ def merge_attendance_records(
             raise HTTPException(status_code=400, detail=f"学号 {row.student_no} 重复上报")
         seen.add(row.student_no)
 
+    # 补点也可能把请假的人冲成「无应答」（「重点全部」最典型），同样兜一层：
+    # 用这场点名自己的时刻，不拿「现在」—— 补录上周的考勤不该按今天的请假算
+    fixed, auto_leave = override_absent_with_leave(
+        db,
+        [(row.student_no, row.status) for row in data.records],
+        record.called_at,
+    )
+    status_of = dict(fixed)
+
     existing = {item.student_no: item for item in _items_of(db, record_id)}
     changes: list[str] = []
     for row in data.records:
+        wanted = status_of.get(row.student_no, row.status)
         item = existing.get(row.student_no)
         if item is None:
             item = AttendanceItem(
                 record_id=record_id,
                 student_no=row.student_no,
                 student_name=row.name,
-                status=row.status,
+                status=wanted,
             )
             db.add(item)
             existing[row.student_no] = item
             changes.append(f"{row.name or row.student_no}({row.student_no})：新增")
             continue
-        if item.status == row.status:
+        if item.status == wanted:
             continue
         changes.append(
             f"{item.student_name or row.name}({row.student_no})："
             f"{STATUS_LABELS.get(item.status, item.status)} → "
-            f"{STATUS_LABELS.get(row.status, row.status)}"
+            f"{STATUS_LABELS.get(wanted, wanted)}"
         )
-        item.status = row.status
+        item.status = wanted
 
     # flush 完再取一次：刚新增的明细也要算进日志里的合并后摘要
     db.flush()
