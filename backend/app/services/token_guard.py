@@ -92,3 +92,41 @@ def hit(token_id: int, ip: str | None = None) -> int | None:
     if wait_ip and wait_token:
         return max(wait_ip, wait_token)
     return wait_ip or wait_token
+
+
+def snapshot() -> dict:
+    """当前这一分钟内的限流占用（给后台看的只读快照）
+
+    **这不是封禁**：令牌限速是 60 秒的固定窗口，过窗自动恢复，没有"解除"这个动作。
+    所以它不进 ip_bans 表、也不许按「封禁」的口径来解释 —— 后台把它和封禁分开显示。
+    """
+    now = datetime.now()
+
+    def dump(store: dict, limit: int) -> list[dict]:
+        rows = []
+        for key, rec in store.items():
+            left = int((rec["window_start"] + _WINDOW - now).total_seconds())
+            if left <= 0:
+                continue
+            rows.append({
+                "key": str(key),
+                "count": rec["count"],
+                "limit": limit,
+                "reset_in": max(1, left),
+            })
+        rows.sort(key=lambda row: (-row["count"], row["key"]))
+        return rows[:20]
+
+    return {
+        "token_limit": _limit(),
+        "ip_limit": _ip_limit(),
+        "window_seconds": int(_WINDOW.total_seconds()),
+        "tokens": dump(_hits, _limit()),
+        "ips": dump(_ip_hits, _ip_limit()),
+    }
+
+
+def reset() -> None:
+    """清空限流计数（管理员手动清零；窗口本身很短，一般用不着）"""
+    _hits.clear()
+    _ip_hits.clear()

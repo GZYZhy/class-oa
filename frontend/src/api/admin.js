@@ -372,3 +372,13 @@ export function saveOpsConfig(values) {
 export function checkUpdate() {
   return request({ url: '/admin/update-check', method: 'get' })
 }
+
+/** 令牌限流的实时占用（只读；不是封禁，60 秒窗口过窗自动恢复） */
+export function getRateLimits() {
+  return request({ url: '/admin/rate-limits', method: 'get' })
+}
+
+/** 清零限流计数（改了上限想立刻生效时用） */
+export function resetRateLimits() {
+  return request({ url: '/admin/rate-limits/reset', method: 'post' })
+}
