@@ -471,24 +471,43 @@
       <el-tab-pane label="IP 封禁" name="bans">
         <!-- 令牌限流：**不是封禁**，60 秒窗口过窗自动恢复，这里只做实时查看。
              策略那两个数在「运维 → 登录安全」里改，和封禁的策略分开放 -->
-        <div class="page-card" style="margin-bottom: 16px;">
-          <h3 class="page-title">令牌限流（实时）</h3>
+        <div class="rate-block">
+          <div class="rate-title">令牌限流（实时）</div>
           <p class="extract-hint" style="margin-bottom: 8px;">
             每把令牌每分钟 {{ rateLimits.token_limit || '不限' }} 次，同一 IP 合计每分钟
             {{ rateLimits.ip_limit || '不限' }} 次；窗口 {{ rateLimits.window_seconds || 60 }} 秒，
-            过窗自动恢复，**不需要解除**。策略在「运维 → 登录安全」里改；
-            多实例部署时这里只反映本实例的计数。
+            过窗自动恢复。「恢复」是还要等几秒这栏的计数才归零。
           </p>
           <div class="rate-grid">
             <div>
               <div class="extract-label">按令牌</div>
               <el-table :data="rateLimits.tokens || []" size="small" border style="width: 100%;">
-                <el-table-column prop="key" label="令牌 ID" width="100" align="center" />
-                <el-table-column label="占用" align="center">
+                <el-table-column label="令牌" min-width="140">
+                  <template #default="{ row }">
+                    <span>{{ row.token_name || '（已吊销）' }}</span>
+                    <span class="rate-dim">#{{ row.key }}</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="所属人" width="140">
+                  <template #default="{ row }">
+                    <span v-if="row.user_name">{{ row.user_name }}</span>
+                    <span v-else class="rate-dim">—</span>
+                    <div v-if="row.user_no" class="rate-dim">{{ row.user_no }}</div>
+                  </template>
+                </el-table-column>
+                <el-table-column label="权限" width="90" align="center">
+                  <template #default="{ row }">
+                    <el-tag v-if="row.scope" size="small" :type="scopeTagOf(row.scope).type">
+                      {{ scopeTagOf(row.scope).text }}
+                    </el-tag>
+                    <span v-else class="rate-dim">—</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="占用" width="110" align="center">
                   <template #default="{ row }">{{ row.count }} / {{ row.limit }}</template>
                 </el-table-column>
-                <el-table-column label="恢复" width="90" align="center">
-                  <template #default="{ row }">{{ row.reset_in }} 秒</template>
+                <el-table-column label="恢复" width="80" align="center">
+                  <template #default="{ row }">{{ row.reset_in }}s</template>
                 </el-table-column>
               </el-table>
             </div>
@@ -499,8 +518,8 @@
                 <el-table-column label="占用" align="center">
                   <template #default="{ row }">{{ row.count }} / {{ row.limit }}</template>
                 </el-table-column>
-                <el-table-column label="恢复" width="90" align="center">
-                  <template #default="{ row }">{{ row.reset_in }} 秒</template>
+                <el-table-column label="恢复" width="80" align="center">
+                  <template #default="{ row }">{{ row.reset_in }}s</template>
                 </el-table-column>
               </el-table>
             </div>
@@ -2306,6 +2325,15 @@ async function fetchIpBans() {
 let fileAccessLoaded = false
 const rateLimits = ref({ token_limit: 0, ip_limit: 0, window_seconds: 60, tokens: [], ips: [] })
 
+/** 令牌权限的徽标：和「我的信息 → 访问令牌」那页保持同一套说法 */
+function scopeTagOf(scope) {
+  return {
+    student: { text: '仅本人', type: 'info' },
+    committee: { text: '班委', type: 'warning' },
+    admin: { text: '管理员', type: 'danger' }
+  }[scope] || { text: scope, type: 'info' }
+}
+
 async function fetchRateLimits() {
   try {
     rateLimits.value = await getRateLimits()
@@ -3594,7 +3622,26 @@ onMounted(() => {
   margin-bottom: 4px;
 }
 
-/* 限流现状：令牌与 IP 两栏并排，窄屏堆叠 */
+/* 限流现状：和下面的封禁表单并列，不加卡片底色（不然像另一个功能） */
+.rate-block {
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px dashed var(--el-border-color-lighter);
+}
+
+.rate-title {
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.rate-dim {
+  margin-left: 4px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+/* 令牌与 IP 两栏并排，窄屏堆叠 */
 .rate-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));

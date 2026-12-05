@@ -933,13 +933,42 @@ def list_ip_bans(
 
 
 @router.get("/rate-limits", summary="令牌限流现状（仅管理员）")
-def read_rate_limits(_: User = Depends(admin_required)):
+def read_rate_limits(
+    _: User = Depends(admin_required),
+    db: Session = Depends(get_db),
+):
     """当前这一分钟内，哪些令牌 / 哪些来源 IP 已经被限流计数占了多少
 
     **这不是封禁**：令牌限速是 60 秒固定窗口，过窗自动恢复，没有「解除」这个动作，
     也不进 ip_bans 表。后台把它和封禁分开显示，免得有人以为需要手动解封。
+
+    令牌条目在这里补上「谁的、什么权限」—— 限流计数只认 id，光看一串数字
+    没法判断该找谁。
     """
-    return token_guard.snapshot()
+    data = token_guard.snapshot()
+    token_ids = [
+        int(row["key"]) for row in data["tokens"] if str(row["key"]).isdigit()
+    ]
+    rows = (
+        db.query(AccessToken).filter(AccessToken.id.in_(token_ids)).all()
+        if token_ids else []
+    )
+    by_id = {row.id: row for row in rows}
+    user_ids = {row.user_id for row in rows}
+    users = (
+        db.query(User).filter(User.id.in_(user_ids)).all() if user_ids else []
+    )
+    by_user = {user.id: user for user in users}
+
+    for row in data["tokens"]:
+        key = str(row["key"])
+        token = by_id.get(int(key)) if key.isdigit() else None
+        owner = by_user.get(token.user_id) if token else None
+        row["token_name"] = token.name if token else ""
+        row["scope"] = (token.scope or "student") if token else ""
+        row["user_no"] = owner.student_no if owner else ""
+        row["user_name"] = account_name(db, owner) if owner else ""
+    return data
 
 
 @router.post("/rate-limits/reset", summary="清零令牌限流计数（仅管理员）")
