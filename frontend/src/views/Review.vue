@@ -151,6 +151,9 @@
             v-model:range="leaveRange"
             @search="fetchLeaveList"
           />
+          <!-- 班委替同学提：团学活动一请就是十几个，让每个人自己交一遍太费事。
+               紧跟在「重置」后面、与它同尺寸，筛选器仍在原来的位置 -->
+          <el-button type="primary" @click="openProxyDialog">代理请假</el-button>
           <el-radio-group v-model="leaveStatus" size="small" @change="fetchLeaveList">
             <!-- 四档：待处理（= 待受理 + 已受理，红点数的那一档）/ 待补正 / 已办结（通过 + 驳回）/
                  全部。具体是哪个状态看行上的 tag，不靠筛选按钮一个个摆出来；默认「全部」，
@@ -160,10 +163,6 @@
             <el-radio-button value="closed">已办结</el-radio-button>
             <el-radio-button value="">全部</el-radio-button>
           </el-radio-group>
-          <!-- 班委替同学提：团学活动一请就是十几个，让每个人自己交一遍太费事 -->
-          <el-button type="primary" size="small" @click="openProxyDialog">
-            代理请假
-          </el-button>
         </div>
 
         <el-table v-show="!loadError" :data="leaveList" stripe border style="width: 100%; margin-top: 12px;">
@@ -228,7 +227,7 @@
                   证明材料
                 </el-button>
                 <el-button
-                  v-else-if="userStore.isAdmin"
+                  v-else-if="userStore.isAdmin && row.status !== 'rejected'"
                   size="small"
                   link
                   type="warning"
@@ -238,7 +237,7 @@
                   补证明
                 </el-button>
                 <span v-else style="color: var(--el-text-color-disabled); font-size: 12px;">
-                  未上传证明
+                  {{ row.status === 'rejected' ? '已驳回' : '未上传证明' }}
                 </span>
                 <el-button size="small" link type="info" @click="showBatchMembers(row)">
                   成员 {{ row.count }}
@@ -312,7 +311,7 @@
               <!-- 证明是选填的，学生可以先交申请；管理员看到缺证明时补录。
                    已批准的单子也允许补，后端不限制状态 -->
               <el-button
-                v-else-if="userStore.isAdmin"
+                v-else-if="userStore.isAdmin && row.status !== 'rejected'"
                 size="small"
                 link
                 type="warning"
