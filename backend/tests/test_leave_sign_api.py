@@ -440,15 +440,28 @@ def test_the_signature_survives_touching_the_original(sp):
         "原图没了，历史单据上的签字跟着消失（存副本的意义就在这儿）"
 
 
-def test_download_is_not_written_to_the_access_log(sp):
-    """下载**不写** file_access_logs（用户口径：学生和管理员下到的是同一份文件）"""
+def test_download_is_written_to_the_access_log_with_the_action(sp):
+    """审批表也写下发行：谁取的、是下载还是在线查看，日志里分得开
+
+    以前口径是「不写」，结果访问日志里只剩证明材料，谁把表拿走了反而查不到。
+    现在学生和管理员各留一条，action 靠 URL 上的 download 参数区分。
+    """
     lid = submit(sp.applicant_client)
     approve(sp.b, lid)
 
     before = log_count(sp.b)
     assert sp.applicant_client.get(f"/api/leaves/{lid}/pdf").status_code == 200
-    assert sp.b.client.get(f"/api/leaves/{lid}/pdf").status_code == 200
-    assert log_count(sp.b) == before, "访问日志里多出了请假表的记录"
+    assert sp.b.client.get(
+        f"/api/leaves/{lid}/pdf", params={"download": True},
+    ).status_code == 200
+    assert log_count(sp.b) == before + 2, "两次取表各该有一条访问记录"
+
+    rows = sp.b.rows(
+        "select user_no, action from file_access_logs"
+        " where source = 'leave_table' and file_id = ? order by id", lid,
+    )
+    assert [r[0] for r in rows] == [APPLICANT, ADMIN]
+    assert [r[1] for r in rows] == ["view", "download"]
 
 
 # ---------- 水印与溯源 ----------
@@ -482,7 +495,9 @@ def test_the_watermark_points_at_this_table_not_a_same_numbered_notice(sp):
     approve(sp.b, lid)
     # 先确认真的撞号了，不然这条用例在空转
     assert lid == sp.b.rows("SELECT id FROM announcements")[0][0] == 1
-    pdf = sp.applicant_client.get(f"/api/leaves/{lid}/pdf").content
+    pdf = sp.applicant_client.get(
+        f"/api/leaves/{lid}/pdf", params={"download": True},
+    ).content
 
     r = sp.b.client.post(
         "/api/admin/file-access-logs/extract",
@@ -496,8 +511,42 @@ def test_the_watermark_points_at_this_table_not_a_same_numbered_notice(sp):
     assert data["file_id"] == lid
     assert data["user_no"] == APPLICANT
     assert "丙" in data["file_title"], "标题里该有申请人姓名"
-    assert data["log_matched"] is False
-    assert "访问日志" in data["message"], "得说清「不写日志是按设计的」，别让人当成日志丢了"
+    assert data["log_matched"] is True, "审批表现在也写下发行，溯源该能核上"
+    assert data["action"] == "download"
+    assert "已核对到这次下发记录" in data["message"]
+
+
+def test_previewing_the_table_is_logged_as_view(sp):
+    """下载和在线查看分开记：不带 download 参数就是 view。
+
+    用户口径：区分开就行，不必严格要求 —— 溯源核对不筛 action，
+    核到 view 一样说明「这份确实是本实例下发的」。
+    """
+    lid = submit(sp.applicant_client)
+    approve(sp.b, lid)
+    pdf = sp.applicant_client.get(f"/api/leaves/{lid}/pdf").content
+
+    rows = sp.b.rows(
+        "select action from file_access_logs where source = 'leave_table' and file_id = ?",
+        lid,
+    )
+    assert [r[0] for r in rows] == ["view"], rows
+
+    data = sp.b.client.post(
+        "/api/admin/file-access-logs/extract",
+        files={"file": ("x.pdf", pdf, "application/pdf")},
+    ).json()
+    assert data["log_matched"] is True and data["action"] == "view"
+
+    # 再下载一次：多一条 download。用新下的这份去溯源，动作跟着变成「下载」
+    downloaded = sp.applicant_client.get(
+        f"/api/leaves/{lid}/pdf", params={"download": True},
+    ).content
+    data = sp.b.client.post(
+        "/api/admin/file-access-logs/extract",
+        files={"file": ("x.pdf", downloaded, "application/pdf")},
+    ).json()
+    assert data["action"] == "download"
 
 
 def test_the_pdf_proof_carries_a_watermark(sp):

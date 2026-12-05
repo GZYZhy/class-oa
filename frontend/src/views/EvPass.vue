@@ -124,15 +124,6 @@
                 <el-tag v-else-if="row.status === 'revoked'" type="info" size="small">已撤销</el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="经办班委签字" width="130" align="center">
-              <template #default="{ row }">
-                <!-- 签不签是管理员批准那一步定的，没签字时申请表上就没有那一行 -->
-                <span v-if="row.status === 'approved' && row.sign_name" style="color: #67c23a;">
-                  {{ row.sign_name }} 已签
-                </span>
-                <span v-else style="color: var(--el-text-color-secondary);">—</span>
-              </template>
-            </el-table-column>
             <el-table-column label="操作" min-width="340" align="center">
               <template #default="{ row }">
                 <el-button type="primary" link size="small" @click="viewLicense(row)">行驶证</el-button>

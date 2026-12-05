@@ -26,6 +26,7 @@ _BLANK_IF_NONE = (
     "reject_reason", "correction_reason",
     "advisor_opinion", "advisor_sign_no", "advisor_sign_name",
     "college_opinion", "college_sign_no", "college_sign_name",
+    "batch_no", "proxy_by_no", "proxy_by_name",
 )
 
 
@@ -44,6 +45,11 @@ class LeaveRequestResponse(BaseModel):
     destination: str = ""
     destination_phone: str = ""
     proof_original_name: Optional[str] = None
+    # 代理请假（班委代提）：批号非空就说明这条不是本人交的 —— 本人不能改/撤，
+    # 证明材料也不对本人开放。前端据此在「我的记录」里打「代理」标记
+    batch_no: str = ""
+    proxy_by_no: str = ""
+    proxy_by_name: str = ""
     status: str = Field(
         ...,
         description="pending 待受理 / accepted 已受理 / correcting 待补正 / approved 已通过 / "
