@@ -1355,10 +1355,13 @@
     </el-tabs>
 
     <!-- ============ 某个学生的访问令牌 ============ -->
+    <!-- append-to-body 不能少：学生列表是可滚动的容器，对话框留在里面会被
+         父级高度约束、滚出视口就看不见了（和本页其他弹窗同一处理） -->
     <el-dialog
       v-model="tokenDialog.visible"
+      append-to-body
       :title="`${tokenDialog.studentName} 的访问令牌`"
-      width="680px"
+      :width="isMobile ? '92%' : '680px'"
     >
       <p class="extract-hint" style="margin-bottom: 8px;">
         明文签完就取不回来了，这里只有前缀。最后使用时间一小时才刷新一次，所以按粗粒度显示。
