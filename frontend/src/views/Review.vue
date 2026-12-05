@@ -146,14 +146,17 @@
       <el-tab-pane name="leave">
         <template #label>请假申请<span v-if="tabBadge('leave')" class="tab-badge">{{ tabBadge('leave') }}</span></template>
         <div class="tab-toolbar">
-          <ReviewSearch
-            v-model:keyword="leaveKeyword"
-            v-model:range="leaveRange"
-            @search="fetchLeaveList"
-          />
-          <!-- 班委替同学提：团学活动一请就是十几个，让每个人自己交一遍太费事。
-               紧跟在「重置」后面、与它同尺寸，筛选器仍在原来的位置 -->
-          <el-button type="primary" @click="openProxyDialog">代理请假</el-button>
+          <!-- 搜索与「代理请假」包成一组：工具栏是 space-between，多塞一个子元素
+               会把三样东西扯到左中右三处（按钮离搜索一大截、筛选器被挤出视口） -->
+          <div class="toolbar-left">
+            <ReviewSearch
+              v-model:keyword="leaveKeyword"
+              v-model:range="leaveRange"
+              @search="fetchLeaveList"
+            />
+            <!-- 紧跟在「重置」后面、与它同尺寸；筛选器仍在最右原来的位置 -->
+            <el-button type="primary" @click="openProxyDialog">代理请假</el-button>
+          </div>
           <el-radio-group v-model="leaveStatus" size="small" @change="fetchLeaveList">
             <!-- 四档：待处理（= 待受理 + 已受理，红点数的那一档）/ 待补正 / 已办结（通过 + 驳回）/
                  全部。具体是哪个状态看行上的 tag，不靠筛选按钮一个个摆出来；默认「全部」，
@@ -1432,7 +1435,7 @@
       title="代理请假"
       :width="isMobile ? '94%' : '640px'"
     >
-      <el-form label-width="90px">
+      <el-form :label-width="isMobile ? '72px' : '90px'">
         <el-form-item label="同学">
           <el-select
             v-model="proxyDialog.nos"
@@ -1462,6 +1465,19 @@
             </el-button>
             <el-button size="small" @click="proxyDialog.nos = []">清空</el-button>
           </div>
+          <!-- 选了谁要看得见：一键选一群之后，总得能核对、能去掉不合适的那几个 -->
+          <div v-if="proxyDialog.nos.length" class="proxy-picked">
+            <el-tag
+              v-for="no in proxyDialog.nos"
+              :key="no"
+              size="small"
+              closable
+              @close="removeProxyNo(no)"
+            >
+              {{ nameOf(no) }}
+            </el-tag>
+            <span class="proxy-count">已选 {{ proxyDialog.nos.length }} 人</span>
+          </div>
         </el-form-item>
         <el-form-item label="类型">
           <el-select v-model="proxyDialog.leave_type" style="width: 120px;">
@@ -1470,21 +1486,25 @@
             <el-option label="公假" value="公假" />
           </el-select>
         </el-form-item>
-        <el-form-item label="请假时间">
+        <!-- 和单人请假一个口径：只到「时」。value-format 里的 00 是字面量，
+             选完分钟会落到整点，后端也不收带分钟的时间 -->
+        <el-form-item label="请假时间" class="proxy-time">
           <el-date-picker
             v-model="proxyDialog.start_at"
             type="datetime"
-            value-format="YYYY-MM-DD HH:mm:ss"
+            format="YYYY-MM-DD HH:00"
+            value-format="YYYY-MM-DD HH:00"
             placeholder="开始"
-            style="width: 200px;"
+            class="proxy-time-picker"
           />
-          <span style="margin: 0 8px;">至</span>
+          <span class="proxy-time-sep">至</span>
           <el-date-picker
             v-model="proxyDialog.end_at"
             type="datetime"
-            value-format="YYYY-MM-DD HH:mm:ss"
+            format="YYYY-MM-DD HH:00"
+            value-format="YYYY-MM-DD HH:00"
             placeholder="结束"
-            style="width: 200px;"
+            class="proxy-time-picker"
           />
         </el-form-item>
         <el-form-item label="事由">
@@ -1902,18 +1922,41 @@ const proxyDialog = reactive({
   proof: null
 })
 
+/** 职务类字段：空、「无」都算「没有职务」 */
+function nameOf(no) {
+  const hit = students.value.find((item) => item.student_no === no)
+  return hit ? hit.name : no
+}
+
+function removeProxyNo(no) {
+  proxyDialog.nos = proxyDialog.nos.filter((item) => item !== no)
+}
+
+function hasPosition(value) {
+  const text = String(value || '').trim()
+  return text !== '' && text !== '无'
+}
+
 function pickQuick(group) {
   const hit = students.value
     .filter((item) => {
-      if (group.key === 'committee') return !!item.class_position
+      // 「无」在库里有值但不是职务：不排除它，点一下「班委」就是全班
+      if (group.key === 'committee') return hasPosition(item.class_position)
       if (group.key === 'league') return item.political_status === '共青团员'
-      if (group.key === 'union') return !!item.league_position
+      if (group.key === 'union') return hasPosition(item.league_position)
       if (group.key === 'male') return item.gender === '男'
       if (group.key === 'female') return item.gender === '女'
       return false
     })
     .map((item) => item.student_no)
-  // 叠加而不是覆盖：先点「团员」再点「男生」，要的是两类人的并集
+  if (!hit.length) return
+  // 已经全选着就再点一次取消这一组：一键选一群之后总得有条反悔的路
+  const allIn = hit.every((no) => proxyDialog.nos.includes(no))
+  if (allIn) {
+    proxyDialog.nos = proxyDialog.nos.filter((no) => !hit.includes(no))
+    return
+  }
+  // 否则取并集：先点「团员」再点「男生」，要的是两类人
   proxyDialog.nos = Array.from(new Set([...proxyDialog.nos, ...hit]))
 }
 
@@ -3145,13 +3188,51 @@ onMounted(handleTabChange)
 </script>
 
 <style scoped>
-/* 代理请假的快捷选择：跟在多选框下面，一行放不下自动换行 */
-.proxy-quick {
+/* 已选名单：标签铺开、人多时自动换行，右边挂个总人数 */
+.proxy-picked {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
+  margin-top: 8px;
+}
+
+.proxy-count {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+/* 代理请假的快捷选择：窄屏也不折行 —— 折行会把「清空」挤到下一行，
+   和「快捷」两个字断开，看着像两个东西。放不下就横向滚 */
+.proxy-quick {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  gap: 6px;
   margin-top: 6px;
+  padding-bottom: 2px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.proxy-quick > span {
+  flex: none;
+}
+
+/* 起止时间两个选择器平分剩余宽度，不换行 */
+.proxy-time :deep(.el-form-item__content) {
+  flex-wrap: nowrap;
+}
+
+.proxy-time-picker {
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto !important;
+}
+
+.proxy-time-sep {
+  flex: none;
   font-size: 12px;
   color: var(--el-text-color-secondary);
 }
@@ -3251,6 +3332,13 @@ onMounted(handleTabChange)
 }
 
 /* 左边是搜索（提交人 / 提交日期），右边是状态筛选；窄屏时换行而不是挤在一起 */
+.toolbar-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .tab-toolbar {
   display: flex;
   justify-content: space-between;
