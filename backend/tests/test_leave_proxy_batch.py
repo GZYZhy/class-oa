@@ -1,0 +1,198 @@
+"""代理请假：班委一次替多名同学提，审核一批一起办
+
+口径：
+· 一批共用一份时间段、事由与证明材料（证明材料选填、可后补、只存一份）
+· 审核页聚成一行；审批只能整批受理、整批通过或驳回，**不支持退回补正**
+· 被代理人不能自己改或撤，但批准后各有自己的一条、各收一条通知、各能下自己的表
+· 代提的班委和管理员可以把整批打成 zip
+
+cd backend && python -m pytest tests/test_leave_proxy_batch.py -q
+"""
+import io
+import zipfile
+from datetime import datetime, timedelta
+
+import httpx
+import pytest
+
+PW = "initpass123"
+ADMIN = ("2024000001", "甲", "010001")
+COMMITTEE = ("2024000002", "乙", "010002")
+FIRST = ("2024000003", "丙", "010003")
+SECOND = ("2024000004", "丁", "010004")
+
+PDF = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< >>\n%%EOF\n"
+
+
+@pytest.fixture
+def b(backend):
+    inst = backend(db="leave-proxy.db", BOOTSTRAP_PASSWORD=PW)
+    assert inst.login(password=PW).status_code == 200
+    for no, name, tail in (ADMIN, COMMITTEE, FIRST, SECOND):
+        assert inst.client.post("/api/students", json={
+            "student_no": no, "name": name, "id_card": f"11010120060101{tail}",
+        }).status_code == 200
+    assert inst.client.post(
+        "/api/setup/finish", json={"admin_student_no": ADMIN[0]},
+    ).status_code == 200
+    inst.logout()
+    assert inst.login(ADMIN[0], ADMIN[2]).status_code == 200
+    assert inst.client.put(
+        f"/api/admin/users/{COMMITTEE[0]}/role", json={"role": "committee"},
+    ).status_code == 200
+    return inst
+
+
+def as_user(b, who):
+    no, _name, tail = who
+    c = httpx.Client(base_url=str(b.client.base_url), timeout=15)
+    assert c.post("/api/auth/login", json={"student_no": no, "password": tail}).status_code == 200
+    return c
+
+
+def submit_batch(client, nos, proof=None):
+    now = datetime.now()
+    data = {
+        "student_nos": str([no for no, *_ in nos]).replace("'", '"'),
+        "leave_type": "事假",
+        "start_at": (now - timedelta(hours=2)).strftime("%Y-%m-%d %H:%M:%S"),
+        "end_at": (now + timedelta(hours=6)).strftime("%Y-%m-%d %H:%M:%S"),
+        "reason": "学院统一安排参赛",
+    }
+    files = {"proof": ("证明.pdf", proof, "application/pdf")} if proof else None
+    return client.post("/api/leaves/proxy-batch", data=data, files=files)
+
+
+def test_committee_submits_a_batch_and_it_shows_as_one_row(b):
+    c = as_user(b, COMMITTEE)
+    r = submit_batch(c, [FIRST, SECOND], proof=PDF)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["count"] == 2
+    batch_no = body["batch_no"]
+    # 一批共用一份证明材料：只落盘一次，三个人指向同一个文件名
+    proofs = b.rows(
+        "select proof_file from leave_requests where batch_no = ?", batch_no
+    )
+    assert len(proofs) == 2 and len({row[0] for row in proofs}) == 1, proofs
+
+    # 审核页：一批一行
+    items = c.get("/api/leaves/batches", params={"status": "open"}).json()["items"]
+    row = next(item for item in items if item["batch_no"] == batch_no)
+    assert row["count"] == 2
+    assert row["proxy_by_no"] == COMMITTEE[0]
+    assert {m["student_no"] for m in row["members"]} == {FIRST[0], SECOND[0]}
+    c.close()
+
+
+def test_only_committee_can_proxy(b):
+    student = as_user(b, FIRST)
+    assert submit_batch(student, [SECOND]).status_code == 403
+    student.close()
+
+
+def test_bad_selection_is_rejected(b):
+    c = as_user(b, COMMITTEE)
+    assert submit_batch(c, []).status_code in (400, 422)
+    bad = submit_batch(c, [("2999000001", "无此人")])
+    assert bad.status_code == 400 and "查不到" in bad.json()["detail"]
+    c.close()
+
+
+def test_the_proxy_student_cannot_edit_or_cancel_it(b):
+    """被代理的人只能看，改和撤都得找代提的人 —— 那是一条别人替他写的申请"""
+    c = as_user(b, COMMITTEE)
+    batch_no = submit_batch(c, [FIRST]).json()["batch_no"]
+    c.close()
+
+    mine = as_user(b, FIRST)
+    leave_id = b.rows("select id from leave_requests where batch_no = ?", batch_no)[0][0]
+    now = datetime.now()
+    put = mine.put(f"/api/leaves/{leave_id}", data={
+        "leave_type": "事假",
+        "start_at": (now - timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S"),
+        "end_at": (now + timedelta(hours=3)).strftime("%Y-%m-%d %H:%M:%S"),
+        "reason": "想自己改一下",
+    })
+    assert put.status_code == 403, put.text
+    assert mine.delete(f"/api/leaves/{leave_id}").status_code == 403
+    mine.close()
+
+
+def test_single_hand_approval_is_refused_for_a_batch(b):
+    c = as_user(b, COMMITTEE)
+    batch_no = submit_batch(c, [FIRST, SECOND]).json()["batch_no"]
+    c.close()
+    leave_id = b.rows("select id from leave_requests where batch_no = ?", batch_no)[0][0]
+
+    assert b.client.post(f"/api/leaves/{leave_id}/accept").status_code == 400
+    assert b.client.post(
+        f"/api/leaves/{leave_id}/correcting", json={"reason": "补材料"},
+    ).status_code == 400
+
+
+def test_whole_batch_flows_through_and_notifies_each_student(b):
+    c = as_user(b, COMMITTEE)
+    batch_no = submit_batch(c, [FIRST, SECOND]).json()["batch_no"]
+    c.close()
+
+    # 没受理就直接批：整批不干
+    assert b.client.post(f"/api/leaves/batches/{batch_no}/approve").status_code == 400
+
+    r = b.client.post(f"/api/leaves/batches/{batch_no}/accept")
+    assert r.status_code == 200, (r.status_code, r.text)
+    statuses = b.rows(
+        "select status from leave_requests where batch_no = ?", batch_no
+    )
+    assert {row[0] for row in statuses} == {"accepted"}
+
+    approved = b.client.post(f"/api/leaves/batches/{batch_no}/approve")
+    assert approved.status_code == 200, approved.text
+    statuses = b.rows("select status from leave_requests where batch_no = ?", batch_no)
+    assert {row[0] for row in statuses} == {"approved"}
+
+    # 每人各收一条「已通过」，不是一批只发一条
+    topics = b.rows(
+        "select topic from inbox_messages where title = '请假申请已通过' and topic like 'leave:%'"
+    )
+    ids = {
+        str(row[0]) for row in b.rows(
+            "select id from leave_requests where batch_no = ?", batch_no
+        )
+    }
+    assert {t[0].split(":")[1] for t in topics} >= ids
+
+    # 学生本人各能下自己的表；班委能整批打成 zip
+    student = as_user(b, FIRST)
+    first_id = b.rows(
+        "select id from leave_requests where batch_no = ? and student_no = ?",
+        batch_no, FIRST[0],
+    )[0][0]
+    own = student.get(f"/api/leaves/{first_id}/pdf")
+    assert own.status_code == 200 and own.content[:4] == b"%PDF"
+    student.close()
+
+    c = as_user(b, COMMITTEE)
+    bundle = c.get(f"/api/leaves/batches/{batch_no}/pdf/zip")
+    assert bundle.status_code == 200, bundle.text
+    with zipfile.ZipFile(io.BytesIO(bundle.content)) as zf:
+        names = zf.namelist()
+        assert len(names) == 2 and all(name.endswith(".pdf") for name in names)
+    c.close()
+
+
+def test_whole_batch_can_be_rejected_with_one_reason(b):
+    c = as_user(b, COMMITTEE)
+    batch_no = submit_batch(c, [FIRST, SECOND]).json()["batch_no"]
+    c.close()
+
+    r = b.client.post(f"/api/leaves/batches/{batch_no}/accept")
+    assert r.status_code == 200, (r.status_code, r.text)
+    r = b.client.post(
+        f"/api/leaves/batches/{batch_no}/reject", json={"reason": "时间与考试冲突"},
+    )
+    assert r.status_code == 200, r.text
+    rows = b.rows(
+        "select status, reject_reason from leave_requests where batch_no = ?", batch_no
+    )
+    assert all(row[0] == "rejected" and row[1] == "时间与考试冲突" for row in rows)

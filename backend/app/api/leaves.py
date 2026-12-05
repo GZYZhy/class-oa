@@ -2,8 +2,12 @@
 通过后申请人本人和管理员都能下载生成好的 PDF 请假审批表（带不可见溯源水印）
 """
 
+import json
 import os
+import shutil
 import uuid
+import zipfile
+from io import BytesIO
 from datetime import date, datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -307,6 +311,11 @@ async def update_leave(
     leave = db.query(LeaveRequest).filter(LeaveRequest.id == leave_id).first()
     if not leave or leave.student_id != student.id:
         raise HTTPException(status_code=404, detail="请假记录不存在")
+    if leave.batch_no:
+        raise HTTPException(
+            status_code=403,
+            detail="这条是班委代你提交的，要改请联系代提的人或管理员",
+        )
     if leave.status not in (STATUS_PENDING, STATUS_CORRECTING):
         raise HTTPException(
             status_code=400,
@@ -368,6 +377,11 @@ def delete_leave(
     leave = db.query(LeaveRequest).filter(LeaveRequest.id == leave_id).first()
     if not leave or leave.student_id != student.id:
         raise HTTPException(status_code=404, detail="请假记录不存在")
+    if leave.batch_no:
+        raise HTTPException(
+            status_code=403,
+            detail="这条是班委代你提交的，不能自己撤销，请联系代提的人或管理员",
+        )
     if leave.status != STATUS_PENDING:
         raise HTTPException(status_code=400, detail="该申请已进入受理流程，不能撤销")
 
@@ -430,6 +444,429 @@ def my_proof(
 
 # ---------- 管理员端 ----------
 
+# ---------- 代理请假：班委一次替多名同学提 ----------
+#
+# 为什么不在原有单条接口上加个「多人」参数：批量有自己的规矩 —— 一批共用一份
+# 时间段、事由和证明材料，审核页聚成一行，审批一起受理、一起通过或驳回，且
+# **不支持退回补正**（补正是针对单个人的材料，一批里没法挑一个人出来补）。
+# 这些规矩叠在单人流程上会把原来的分支搅乱，所以另起一组接口。
+
+# 一次最多替多少人提：够覆盖一个班，又不至于一屏勾不完
+MAX_PROXY_STUDENTS = 60
+
+
+def _batch_rows(db: Session, batch_no: str) -> list[LeaveRequest]:
+    return (
+        db.query(LeaveRequest)
+        .filter(LeaveRequest.batch_no == batch_no)
+        .order_by(LeaveRequest.id)
+        .all()
+    )
+
+
+def _require_batch(db: Session, batch_no: str) -> list[LeaveRequest]:
+    rows = _batch_rows(db, batch_no)
+    if not rows:
+        raise HTTPException(status_code=404, detail="批次不存在")
+    return rows
+
+
+def _batch_member(row: LeaveRequest) -> dict:
+    return {
+        "id": row.id,
+        "student_no": row.student_no,
+        "student_name": row.student_name,
+        "status": row.status,
+        "has_proof": bool(row.proof_file),
+    }
+
+
+def _require_proxy_single(leave: LeaveRequest) -> None:
+    """单条审批接口碰到代理批里的记录时，一律让人去批次上操作
+
+    一批要一起受理、一起批。允许单条动手就会出现「同批三个人状态各不相同」，
+    审核页那行汇总也不知道该显示哪个状态。
+    """
+    if leave.batch_no:
+        raise HTTPException(
+            status_code=400, detail="这是班委代提的一批请假，请在批次上一起处理",
+        )
+
+
+@router.post("/proxy-batch", summary="代理请假（班委及以上，一次替多名同学）")
+async def submit_proxy_batch(
+    background: BackgroundTasks,
+    student_nos: str = Form(..., description="学号 JSON 数组"),
+    leave_type: str = Form(..., description="病假/事假/公假"),
+    start_at: datetime = Form(..., description="开始时间，精确到小时"),
+    end_at: datetime = Form(..., description="结束时间，精确到小时"),
+    reason: str = Form(..., description="请假事由（一批共用）"),
+    travel_mode: str = Form(""),
+    travel_detail: str = Form(""),
+    destination: str = Form(""),
+    destination_phone: str = Form(""),
+    proof: UploadFile | None = File(
+        None, description="辅助证明（图片或 PDF，选填；一批共用一份，可后由管理员补录）",
+    ),
+    user: User = Depends(committee_required),
+    db: Session = Depends(get_db),
+    ip: str = Depends(get_client_ip),
+):
+    """班委替多名同学一次性提请假：同一套时间、事由与证明材料
+
+    证明材料**选填、一批共用一份**（可后补）。被代理人不能自己改或撤（这是别人
+    代提的），审核也只在批次上做。批准之后每个人照常收到通知、办件中心里各有自己
+    的一条、也能各自下载自己的审批表；代提的班委和管理员可以把整批打成 zip。
+    """
+    _check_fields(leave_type, start_at, end_at, reason)
+
+    try:
+        raw_nos = json.loads(student_nos)
+    except (json.JSONDecodeError, TypeError):
+        raise HTTPException(status_code=400, detail="学号列表格式不对")
+    if not isinstance(raw_nos, list):
+        raise HTTPException(status_code=400, detail="学号列表格式不对")
+
+    # 去重但保留顺序：同一个人被勾两次不该出现两条一样的请假
+    nos: list[str] = []
+    for item in raw_nos:
+        no = str(item or "").strip()
+        if no and no not in nos:
+            nos.append(no)
+    if not nos:
+        raise HTTPException(status_code=400, detail="请至少选择一名同学")
+    if len(nos) > MAX_PROXY_STUDENTS:
+        raise HTTPException(
+            status_code=400, detail=f"一次最多替 {MAX_PROXY_STUDENTS} 名同学请假",
+        )
+
+    students = {
+        row.student_no: row
+        for row in db.query(Student).filter(Student.student_no.in_(nos)).all()
+    }
+    missing = [no for no in nos if no not in students]
+    if missing:
+        raise HTTPException(
+            status_code=400, detail=f"这些学号查不到：{'、'.join(missing[:5])}",
+        )
+
+    # 证明材料一批只落盘一份，所有成员指向同一个文件名。
+    # 共享而不是每人复制：一份材料几十上百 KB，二十人就是几 MB 的重复，
+    # 而且材料改了要改二十处。生命周期跟着批次走（批里不能单独删）。
+    proof_name = None
+    proof_original_name = None
+    if proof is not None and proof.filename:
+        proof_name = await _save_proof(proof)
+        proof_original_name = proof.filename
+
+    batch_no = uuid.uuid4().hex[:12]
+    proxy_name = display_name(db, user)
+    created: list[LeaveRequest] = []
+    for no in nos:
+        student = students[no]
+        leave = LeaveRequest(
+            student_id=student.id,
+            student_no=student.student_no,
+            student_name=student.name,
+            leave_type=leave_type,
+            start_at=start_at,
+            end_at=end_at,
+            reason=reason.strip(),
+            travel_mode=travel_mode.strip(),
+            travel_detail=travel_detail.strip(),
+            destination=destination.strip(),
+            destination_phone=destination_phone.strip(),
+            proof_file=proof_name,
+            proof_original_name=proof_original_name,
+            status="pending",
+            batch_no=batch_no,
+            proxy_by_no=user.student_no,
+            proxy_by_name=proxy_name,
+        )
+        db.add(leave)
+        created.append(leave)
+
+    log_operation(
+        db, user, "代理请假",
+        target=f"{len(created)} 名同学",
+        detail=(
+            f"批号 {batch_no}；{leave_type}：{start_at:%Y-%m-%d %H时} ~ "
+            f"{end_at:%Y-%m-%d %H时}"
+            + ("" if proof_name else "（未附证明，可后补）")
+        ),
+        ip=ip,
+    )
+    db.commit()
+    for leave in created:
+        db.refresh(leave)
+
+    # 审批人：一条汇总，别一次刷 N 条待办
+    notify(
+        db, background, recipients(db, roles=APPROVER_ROLES),
+        "有新的代理请假待审核",
+        f"{proxy_name} 替 {len(created)} 名同学提交了{leave_type}，等待你审核",
+        level="timeSensitive", page="/review?tab=leave",
+        topic=f"leave:{created[0].id}",
+    )
+    # 被代理人：逐个告诉 —— 「有人替我请了假」是影响本人权益的事，必须知情
+    for leave in created:
+        notify(
+            db, background, recipients(db, only_no=leave.student_no),
+            "班委替你提交了请假申请",
+            f"{proxy_name} 代你提交了{leave_type}（{start_at:%m-%d %H时} 起），等待审核",
+            level="timeSensitive", page="/leave?tab=record",
+            topic=f"leave:{leave.id}",
+        )
+
+    return {
+        "batch_no": batch_no,
+        "count": len(created),
+        "items": [_to_response(row) for row in created],
+    }
+
+
+@router.get("/batches", summary="请假批次（审核页用，一批一行）")
+def list_leave_batches(
+    status: str | None = Query(
+        None,
+        description="与单人列表同口径：pending/accepted/correcting/approved/rejected/revoked，"
+                    "open = 待处理，closed = 已办结",
+    ),
+    keyword: str | None = Query(None, description="按提交人姓名或学号模糊搜索"),
+    start: date | None = Query(None),
+    end: date | None = Query(None),
+    _: User = Depends(committee_required),
+    db: Session = Depends(get_db),
+):
+    """审核页用的聚合视图：**一批一行**，单人申请也各占一行（count=1）
+
+    为什么不在 /leaves 上加个 group 参数：那个接口被「我的请假」「工作台」等好几处
+    在用，改它的返回形状会牵连一片；审核页要的是另一种形状，单独给一条路更省事。
+    """
+    query = db.query(LeaveRequest)
+    if status == "open":
+        query = query.filter(LeaveRequest.status.in_(ADMIN_TODO))
+    elif status == "closed":
+        query = query.filter(LeaveRequest.status.in_(CLOSED))
+    elif status:
+        query = query.filter(LeaveRequest.status == status)
+
+    person_match = keyword_like(keyword, LeaveRequest.student_name, LeaveRequest.student_no)
+    if person_match is not None:
+        query = query.filter(person_match)
+    query = created_between(query, LeaveRequest.created_at, start, end)
+
+    rows = query.order_by(desc(LeaveRequest.id)).all()
+
+    # 按批号归组：空批号的每条自成一组（单人申请）
+    groups: dict[str, list[LeaveRequest]] = {}
+    for row in rows:
+        key = row.batch_no or f"s:{row.id}"
+        groups.setdefault(key, []).append(row)
+
+    items = []
+    for key, members in groups.items():
+        first = members[0]
+        items.append({
+            "key": key,
+            "batch_no": first.batch_no or "",
+            "count": len(members),
+            "status": first.status,
+            "leave_type": first.leave_type,
+            "start_at": first.start_at,
+            "end_at": first.end_at,
+            "reason": first.reason,
+            "created_at": first.created_at,
+            "proxy_by_no": first.proxy_by_no or "",
+            "proxy_by_name": first.proxy_by_name or "",
+            "has_proof": bool(first.proof_file),
+            "ids": [row.id for row in members],
+            "members": [_batch_member(row) for row in members],
+        })
+    items.sort(key=lambda item: max(item["ids"]), reverse=True)
+    return {"items": items}
+
+
+@router.post("/batches/{batch_no}/accept", summary="受理整批代理请假（管理员）")
+def accept_batch(
+    batch_no: str,
+    user: User = Depends(admin_required),
+    db: Session = Depends(get_db),
+    ip: str = Depends(get_client_ip),
+):
+    rows = _require_batch(db, batch_no)
+    changed = 0
+    for leave in rows:
+        if accept(leave):
+            changed += 1
+    if changed:
+        log_operation(
+            db, user, "受理代理请假",
+            target=f"{len(rows)} 名同学",
+            detail=f"批号 {batch_no}，其中 {changed} 条新受理",
+            ip=ip,
+        )
+        db.commit()
+    return {"message": f"已受理 {len(rows)} 条", "count": len(rows)}
+
+
+@router.post("/batches/{batch_no}/approve", summary="通过整批代理请假（管理员）")
+def approve_batch(
+    batch_no: str,
+    background: BackgroundTasks,
+    payload: LeaveAdvisorSignature | None = None,
+    user: User = Depends(admin_required),
+    db: Session = Depends(get_db),
+    ip: str = Depends(get_client_ip),
+):
+    """一批一起通过：班导师意见与签字（选填）对这一批每个人都生效
+
+    状态不齐就整批不批 —— 只批一半会让审核页那一行不知道该显什么。
+    """
+    rows = _require_batch(db, batch_no)
+    wrong = [row for row in rows if row.status != "accepted"]
+    if wrong:
+        raise HTTPException(
+            status_code=400, detail="这批里还有没受理的（或已经办结的），请先整批受理",
+        )
+
+    snapshots: list[Path] = []
+    notified: list[tuple[int, str, str]] = []
+    try:
+        for leave in rows:
+            snapshot = _save_advisor_signature(db, leave, payload)
+            if snapshot:
+                snapshots.append(snapshot)
+            snapshot = _save_college_signature(db, leave, payload)
+            if snapshot:
+                snapshots.append(snapshot)
+            leave.status = "approved"
+            leave.reviewed_at = datetime.now()
+            leave.reviewer_no = user.student_no
+            leave.reviewer_name = display_name(db, user)
+            notified.append((leave.id, leave.student_no, leave.leave_type))
+        log_operation(
+            db, user, "通过代理请假（整批）",
+            target=f"{len(rows)} 名同学",
+            detail=(
+                f"批号 {batch_no}；班导师签字：{rows[0].advisor_sign_name or '暂不签字'}"
+                f"；辅导员签字：{rows[0].college_sign_name or '暂不签字'}"
+            ),
+            ip=ip,
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        for path in snapshots:
+            path.unlink(missing_ok=True)
+        raise
+
+    # 逐个通知：每个人办件中心里是各自的一条，通知也该是各自的一条
+    for leave_id, student_no, leave_type in notified:
+        settle_topic(db, f"leave:{leave_id}")
+        notify(
+            db, background, recipients(db, only_no=student_no),
+            "请假申请已通过",
+            f"你的{leave_type}已通过审核（由班委代提）",
+            level="timeSensitive", page="/leave?tab=record",
+            topic=f"leave:{leave_id}",
+        )
+    return {"message": f"已通过 {len(rows)} 条", "count": len(rows)}
+
+
+@router.post("/batches/{batch_no}/reject", summary="驳回整批代理请假（管理员）")
+def reject_batch(
+    batch_no: str,
+    payload: LeaveRejectRequest,
+    background: BackgroundTasks,
+    user: User = Depends(admin_required),
+    db: Session = Depends(get_db),
+    ip: str = Depends(get_client_ip),
+):
+    """一批一起驳回：理由对每个人都一样
+
+    代理请假**不支持退回补正**：补正是针对某一个人的材料，一批里挑不出谁该补。
+    """
+    rows = _require_batch(db, batch_no)
+    wrong = [row for row in rows if row.status != "accepted"]
+    if wrong:
+        raise HTTPException(
+            status_code=400, detail="这批里还有没受理的（或已经办结的），请先整批受理",
+        )
+
+    reason = payload.reason.strip()
+    for leave in rows:
+        leave.status = "rejected"
+        leave.reject_reason = reason
+        leave.reviewed_at = datetime.now()
+        leave.reviewer_no = user.student_no
+        leave.reviewer_name = display_name(db, user)
+    log_operation(
+        db, user, "驳回代理请假（整批）",
+        target=f"{len(rows)} 名同学",
+        detail=f"批号 {batch_no}；理由：{reason}",
+        ip=ip,
+    )
+    db.commit()
+
+    for leave in rows:
+        settle_topic(db, f"leave:{leave.id}")
+        notify(
+            db, background, recipients(db, only_no=leave.student_no),
+            "请假申请被驳回",
+            f"理由：{clip(reason)}",
+            level="timeSensitive", page="/leave?tab=record",
+            topic=f"leave:{leave.id}",
+        )
+    return {"message": f"已驳回 {len(rows)} 条", "count": len(rows)}
+
+
+@router.get("/batches/{batch_no}/pdf/zip", summary="打包下载整批请假审批表（班委或管理员）")
+def download_batch_zip(
+    batch_no: str,
+    user: User = Depends(committee_required),
+    db: Session = Depends(get_db),
+):
+    """把整批已经通过的审批表打成一个 zip
+
+    包里的每一份都是**下载人**的水印 —— 谁把包拿出去，水印就指向谁。
+    只要有一份没通过就整批不给：混着未通过的批次打出来没有意义。
+    """
+    rows = _require_batch(db, batch_no)
+    for row in rows:
+        if row.status == STATUS_REVOKED:
+            raise HTTPException(status_code=400, detail="这批里有已撤销的申请，不再提供审批表")
+        if row.status != "approved":
+            raise HTTPException(status_code=400, detail="整批通过之后才能打包下载")
+
+    buf = BytesIO()
+    used: set[str] = set()
+    packed = 0
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as bundle:
+        for row in rows:
+            pdf_bytes = _build_leave_pdf(db, row, user.student_no)
+            arcname = f"{row.student_name}_请假审批表_{row.start_at:%Y%m%d}.pdf"
+            if arcname in used:
+                stem = arcname[: -len(".pdf")]
+                index = 2
+                while f"{stem}({index}).pdf" in used:
+                    index += 1
+                arcname = f"{stem}({index}).pdf"
+            used.add(arcname)
+            bundle.writestr(arcname, pdf_bytes)
+            packed += 1
+
+    filename = f"请假审批表_{rows[0].created_at:%Y%m%d}_{packed}人.zip"
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": "attachment; filename*=utf-8''" + quote(filename),
+            "Cache-Control": "no-store",
+        },
+    )
+
+
 @router.get("", response_model=list[LeaveRequestResponse], summary="请假申请列表（班委及以上可见）")
 def list_leaves(
     status: str | None = Query(
@@ -471,6 +908,33 @@ def list_leaves(
     return [_to_response(r) for r in rows]
 
 
+def _build_leave_pdf(db: Session, leave: LeaveRequest, downloader_no: str) -> bytes:
+    """生成一份请假审批表（含不可见水印），单人下载与批量打包共用
+
+    两处签字图：申请人自己的（两处都印）与班导师的（行 9）。缺图不报错，
+    表照常出 —— 少一个签字不该让申请人拿不到表。
+    """
+    student = db.query(Student).filter(Student.id == leave.student_id).first()
+    if not student:
+        raise HTTPException(status_code=404, detail="学生信息不存在")
+    advisor_sign = LEAVE_DIR / leave.advisor_sign_file if leave.advisor_sign_file else None
+    college_sign = LEAVE_DIR / leave.college_sign_file if leave.college_sign_file else None
+    pdf_bytes = generate_leave_pdf(
+        student, leave,
+        applicant_sign=sign_photo_path(student),
+        advisor_sign=advisor_sign,
+        college_sign=college_sign,
+    )
+    # 不可见溯源水印。**不加访问日志**：学生和管理员下的是同一份文件，
+    # 记下来只是一堆噪音，凭水印就够了。打水印失败不阻断 —— 申请人等着要表
+    try:
+        token = make_watermark_token(leave.id, downloader_no, source=TOKEN_SOURCE_LEAVE)
+        pdf_bytes = add_invisible_watermark(pdf_bytes, token)
+    except Exception as exc:  # noqa: BLE001 —— 故意兜住所有异常，就是要不阻断
+        print(f"[请假表] 下水印失败（不影响下载）：{exc}", flush=True)
+    return pdf_bytes
+
+
 @router.get("/{leave_id}/pdf", summary="下载请假审批表 PDF（申请人本人或管理员）")
 def download_pdf(
     leave_id: int,
@@ -496,29 +960,7 @@ def download_pdf(
     if leave.status != "approved":
         raise HTTPException(status_code=400, detail="仅审核通过的申请可生成请假表")
 
-    student = db.query(Student).filter(Student.id == leave.student_id).first()
-    if not student:
-        raise HTTPException(status_code=404, detail="学生信息不存在")
-
-    # 两处签字图：申请人自己的（两处都印）与班导师的（在行 9）。缺图不报错，
-    # 表照常出 —— 少一个签字不该让申请人拿不到表
-    advisor_sign = LEAVE_DIR / leave.advisor_sign_file if leave.advisor_sign_file else None
-    college_sign = LEAVE_DIR / leave.college_sign_file if leave.college_sign_file else None
-    pdf_bytes = generate_leave_pdf(
-        student, leave,
-        applicant_sign=sign_photo_path(student),
-        advisor_sign=advisor_sign,
-        college_sign=college_sign,
-    )
-
-    # 不可见溯源水印（复用公告/导出那套）。**不加访问日志**：学生和管理员下的是
-    # 同一份文件，记下来只是一堆噪音，凭水印就够了。
-    # 打水印失败不阻断下载 —— 申请人等着要表，不能因为这一步炸了就空手出去
-    try:
-        token = make_watermark_token(leave.id, user.student_no, source=TOKEN_SOURCE_LEAVE)
-        pdf_bytes = add_invisible_watermark(pdf_bytes, token)
-    except Exception as exc:  # noqa: BLE001 —— 故意兜住所有异常，就是要不阻断
-        print(f"[请假表] 下水印失败（不影响下载）：{exc}", flush=True)
+    pdf_bytes = _build_leave_pdf(db, leave, user.student_no)
 
     filename = f"{leave.student_name}_请假审批表_{leave.start_at:%Y%m%d}.pdf"
     # 申请人把表下走了，这件对他就算办完了 —— 「已通过」那条自动算已读。
@@ -559,11 +1001,19 @@ async def upload_proof(
 
     old_proof = leave.proof_file
     new_proof = await _save_proof(proof)
-    leave.proof_file = new_proof
-    leave.proof_original_name = proof.filename
+    # 代理批共用一份证明材料：补录也要整批生效，否则同批的人手里会是两份不同的纸。
+    # 旧文件在所有成员都换成新的之后才删 —— 只换一条而删旧文件，同批其他人就指向了空
+    targets = _batch_rows(db, leave.batch_no) if leave.batch_no else [leave]
+    for row in targets:
+        row.proof_file = new_proof
+        row.proof_original_name = proof.filename
     log_operation(
         db, user, "补录请假证明",
-        target=f"{leave.student_no} {leave.student_name}",
+        target=(
+            f"{len(targets)} 名同学（批号 {leave.batch_no}）"
+            if leave.batch_no
+            else f"{leave.student_no} {leave.student_name}"
+        ),
         detail="替换了原有证明" if old_proof else "补充了证明",
         ip=ip,
     )
@@ -637,6 +1087,7 @@ def accept_leave(
     leave = db.query(LeaveRequest).filter(LeaveRequest.id == leave_id).first()
     if not leave:
         raise HTTPException(status_code=404, detail="请假记录不存在")
+    _require_proxy_single(leave)
     if accept(leave):
         log_operation(
             db, user, "受理请假申请",
@@ -665,6 +1116,7 @@ def unaccept_leave(
     leave = db.query(LeaveRequest).filter(LeaveRequest.id == leave_id).first()
     if not leave:
         raise HTTPException(status_code=404, detail="请假记录不存在")
+    _require_proxy_single(leave)
     if not unaccept(leave):
         raise HTTPException(status_code=400, detail="该申请不在「已受理」状态，撤回不了")
     log_operation(
@@ -697,6 +1149,11 @@ def correcting_leave(
     leave = db.query(LeaveRequest).filter(LeaveRequest.id == leave_id).first()
     if not leave:
         raise HTTPException(status_code=404, detail="请假记录不存在")
+    if leave.batch_no:
+        raise HTTPException(
+            status_code=400,
+            detail="代理请假不支持退回补正，请整批通过或驳回",
+        )
     if not correct(leave, payload.reason):
         raise HTTPException(status_code=400, detail="只有已受理的申请才能退回补正")
     log_operation(
@@ -750,6 +1207,7 @@ def approve_leave(
         raise HTTPException(status_code=404, detail="请假记录不存在")
     # 得先受理过；已办结的也不能再批一次（在已批准的单子上再点「通过」会重新快照
     # 签字、覆盖掉当初那张，外加把已发出的通知再来一遍）。两条都在这一句里
+    _require_proxy_single(leave)
     require_accepted(leave)
 
     # 先把两份签字副本落盘再改状态：复制失败时这条还是 accepted，管理员能重试。
@@ -940,6 +1398,7 @@ def reject_leave(
     leave = db.query(LeaveRequest).filter(LeaveRequest.id == leave_id).first()
     if not leave:
         raise HTTPException(status_code=404, detail="请假记录不存在")
+    _require_proxy_single(leave)
     require_accepted(leave)
 
     leave.status = "rejected"

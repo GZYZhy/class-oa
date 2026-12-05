@@ -1,6 +1,6 @@
 # API 参考
 
-> 版本 3.7.0，共 355 个接口。
+> 版本 3.7.0，共 361 个接口。
 > 本文由 `scripts/gen_api_docs.py` 从 FastAPI 的 OpenAPI 描述自动生成，接口变动后重新运行该脚本即可。
 
 ## 通用约定
@@ -26,7 +26,7 @@
 - 资料下载（5）
 - 关于班级（1）
 - 修改申请（6）
-- 请假申请（18）
+- 请假申请（24）
 - 考勤记录（17）
 - 签到（15）
 - 意见反馈（8）
@@ -1426,6 +1426,122 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 - `200` `LeaveRequestResponse` — 成功
   - 字段：`id`、`student_id`、`student_no`、`student_name`、`leave_type`、`start_at`、`end_at`、`reason`、`travel_mode`、`travel_detail`、`destination`、`destination_phone`、`proof_original_name`、`status`、`reviewer_name`、`reject_reason`、`correction_reason`、`created_at`、`reviewed_at`、`advisor_opinion`、`advisor_sign_no`、`advisor_sign_name`、`has_advisor_sign`、`college_opinion`、`college_sign_no`、`college_sign_name`、`has_college_sign`
+
+### 代理请假（班委及以上，一次替多名同学）
+
+`POST /api/leaves/proxy-batch`
+
+班委替多名同学一次性提请假：同一套时间、事由与证明材料 证明材料**选填、一批共用一份**（可后补）。被代理人不能自己改或撤（这是别人 代提的），审核也只在批次上做。批准之后每个人照常收到通知、办件中心里各有自己 的一条、也能各自下载自己的审批表；代提的班委和管理员可以把整批打成 zip。
+
+**请求体**（`multipart/form-data`，文件上传）
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `student_nos` | string | 是 | 学号 JSON 数组 |
+| `leave_type` | string | 是 | 病假/事假/公假 |
+| `start_at` | string（日期时间） | 是 | 开始时间，精确到小时 |
+| `end_at` | string（日期时间） | 是 | 结束时间，精确到小时 |
+| `reason` | string | 是 | 请假事由（一批共用） |
+| `travel_mode` | string | 否 |  |
+| `travel_detail` | string | 否 |  |
+| `destination` | string | 否 |  |
+| `destination_phone` | string | 否 |  |
+| `proof` | string，可空 | 否 | 辅助证明（图片或 PDF，选填；一批共用一份，可后由管理员补录） |
+
+**响应**
+
+- `200` — 成功
+
+### 请假批次（审核页用，一批一行）
+
+`GET /api/leaves/batches`
+
+审核页用的聚合视图：**一批一行**，单人申请也各占一行（count=1） 为什么不在 /leaves 上加个 group 参数：那个接口被「我的请假」「工作台」等好几处 在用，改它的返回形状会牵连一片；审核页要的是另一种形状，单独给一条路更省事。
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `status` | query | 否 | string，可空 | 与单人列表同口径：pending/accepted/correcting/approved/rejected/revoked，open = 待处理，closed = 已办结 |
+| `keyword` | query | 否 | string，可空 | 按提交人姓名或学号模糊搜索 |
+| `start` | query | 否 | string，可空 |  |
+| `end` | query | 否 | string，可空 |  |
+
+**响应**
+
+- `200` — 成功
+
+### 受理整批代理请假（管理员）
+
+`POST /api/leaves/batches/{batch_no}/accept`
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `batch_no` | path | 是 | string |  |
+
+**响应**
+
+- `200` — 成功
+
+### 通过整批代理请假（管理员）
+
+`POST /api/leaves/batches/{batch_no}/approve`
+
+一批一起通过：班导师意见与签字（选填）对这一批每个人都生效 状态不齐就整批不批 —— 只批一半会让审核页那一行不知道该显什么。
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `batch_no` | path | 是 | string |  |
+
+**请求体**（`application/json`，JSON）
+
+类型：LeaveAdvisorSignature，可空
+
+**响应**
+
+- `200` — 成功
+
+### 驳回整批代理请假（管理员）
+
+`POST /api/leaves/batches/{batch_no}/reject`
+
+一批一起驳回：理由对每个人都一样 代理请假**不支持退回补正**：补正是针对某一个人的材料，一批里挑不出谁该补。
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `batch_no` | path | 是 | string |  |
+
+**请求体**（`application/json`，JSON）
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `reason` | string | 是 | 驳回理由 |
+
+**响应**
+
+- `200` — 成功
+
+### 打包下载整批请假审批表（班委或管理员）
+
+`GET /api/leaves/batches/{batch_no}/pdf/zip`
+
+把整批已经通过的审批表打成一个 zip 包里的每一份都是**下载人**的水印 —— 谁把包拿出去，水印就指向谁。 只要有一份没通过就整批不给：混着未通过的批次打出来没有意义。
+
+**参数**
+
+| 名称 | 位置 | 必填 | 类型 | 说明 |
+| --- | --- | --- | --- | --- |
+| `batch_no` | path | 是 | string |  |
+
+**响应**
+
+- `200` — 成功
 
 ### 下载请假审批表 PDF（申请人本人或管理员）
 
