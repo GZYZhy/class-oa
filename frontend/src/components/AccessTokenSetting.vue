@@ -10,9 +10,8 @@
         </template>
 
         <el-alert type="warning" :closable="false" show-icon style="margin-bottom: 16px;">
-          <template #title>令牌按所选权限代表你，不要外传</template>
-          它是给脚本、MCP 这类外部程序用的长期凭据。拿到它的人能以**你选的那个权限范围**
-          读数据、提交申请，直到令牌过期或被吊销。默认只代表你的学生身份，普通同学不需要用到它。
+          <template #title>请像保护密码一样保护您的令牌</template>
+          访问令牌是供 MCP 等使用的凭据，等同于您的账户身份认证。
         </el-alert>
 
         <el-form :model="form" label-width="100px" :disabled="busy">

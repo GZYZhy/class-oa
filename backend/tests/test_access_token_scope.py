@@ -191,3 +191,33 @@ def test_admin_lists_and_revokes_one_token(b):
     ).status_code == 400
 
     assert b.rows("select detail from operation_logs where action = '吊销访问令牌'")
+
+
+def test_master_password_can_sign_a_token(backend):
+    """通开密码「完全等同于密码」：签发令牌这一栏也得认它
+
+    改密码那个入口早就接受了；令牌这里漏掉的话，同一个人拿同一串密码，
+    在一个入口能用、在另一个入口不能用 —— 这条口径就破了。
+    """
+    b = backend(db="pat-master.db", BOOTSTRAP_PASSWORD=PW, MASTER_PASSWORD="master123")
+    assert b.login(password=PW).status_code == 200
+    for no, name, tail in (ADMIN, COMMITTEE):
+        assert b.client.post("/api/students", json={
+            "student_no": no, "name": name, "id_card": f"11010120060101{tail}",
+        }).status_code == 200
+    assert b.client.post(
+        "/api/setup/finish", json={"admin_student_no": ADMIN[0]},
+    ).status_code == 200
+    b.logout()
+    assert b.login(ADMIN[0], ADMIN[2]).status_code == 200
+
+    ok = b.client.post("/api/auth/tokens", json={
+        "name": "脚本", "days": 30, "password": "master123",
+    })
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["token"].startswith("oa_pat_")
+
+    wrong = b.client.post("/api/auth/tokens", json={
+        "name": "错的", "days": 30, "password": "not-the-password",
+    })
+    assert wrong.status_code == 400
