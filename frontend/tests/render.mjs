@@ -2430,7 +2430,8 @@ console.log('\n▶ 办件下载按钮：慢网络下显示百分比，与其他�
   // 页面层：key 区分「哪一行、哪个按钮」，按钮 loading 与百分比都用同一个 key
   const keys = {
     '/src/views/LeaveApply.vue': ['leave'],
-    '/src/views/Certificate.vue': ['cert'],
+    // 单份成品改成了预览（不带下载进度），带 key 的只剩打包下载那一个入口
+    '/src/views/Certificate.vue': ['cert-zip'],
     '/src/views/Feedback.vue': ['feedback']
   }
   for (const [p, list] of Object.entries(keys)) {
@@ -5269,6 +5270,20 @@ console.log('\n▶ 上传前压缩：证明材料、证件照、签字图与附�
   '学生本人的依据可以打包下载')
   check(/成品（PDF \/ 压缩包）/.test(certificate),
     '成品说明里写明也收压缩包')
+  // 成品默认打开预览（inline，记「查看」），下载在弹窗里带 download=true（记「下载」）
+  check(/function openResultViewer[\s\S]{0,400}?download=true/.test(certificate)
+    && /:download-url="resultViewer\.downloadUrl"/.test(certificate),
+  '成品先预览，下载走弹窗里的按钮，日志分开记')
+
+  // 统计页的办件与考勤：数据来自后端聚合，前端只画
+  const statsPage = readFileSync(`${ROOT}/src/views/Statistics.vue`, 'utf8')
+  const statsApi = readFileSync(`${ROOT}/src/api/statistics.js`, 'utf8')
+  check(/办件与考勤/.test(statsPage)
+    && /getWorkloadStatistics/.test(statsPage)
+    && /url: '\/statistics\/workload'/.test(statsApi),
+  '统计页有「办件与考勤」，数字走 /statistics/workload')
+  check(/出勤率/.test(statsPage) && /barHeight/.test(statsPage),
+  '考勤给出勤率，办件给近 6 个月柱')
 
   const review = readFileSync(`${ROOT}/src/views/Review.vue`, 'utf8')
   check(/PDF 或压缩包，单个不超过 50MB/.test(review)

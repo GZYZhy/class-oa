@@ -557,6 +557,7 @@ def _ensure_result_visible(db: Session, req: CertificateRequest, user: User) -> 
 def download_result(
     req_id: int,
     index: int,
+    download: bool = False,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
     ip: str = Depends(get_client_ip),
@@ -566,16 +567,21 @@ def download_result(
     **裸 PDF 一律盖隐写水印**（来源码 crt，file_id 指向 certificate_requests.id），
     令牌记「谁、何时、下载了哪一单」，外流后把文件传回溯源接口就能查出来。
     成品只收 PDF 与压缩包，压缩包按原字节发；包里的 PDF 在打包下载那条路上逐份盖。
+
+    `download=false`（默认）回 inline，给页面上的预览用；带 `download=true` 才是
+    下载。两种都记一条下发记录，动作分开写，免得「谁只是看了一眼」被当成下载。
     """
     req = db.query(CertificateRequest).filter(CertificateRequest.id == req_id).first()
     if not req:
         raise HTTPException(status_code=404, detail="申请不存在")
     _ensure_result_visible(db, req, user)
     item = _result_item(req, index)
-    # 谁取走了哪一份要留痕：这条记录就是这份 PDF 水印的验真凭据
+    # 谁取走了哪一份要留痕：这条记录就是这份 PDF 水印的验真凭据。
+    # 预览与下载分开记 —— 前端默认走 inline 预览，点弹窗里的下载才带 download=true
     log_user_file_access(
         db, user, source="certificate", file_id=req.id,
-        file_title=f"{req.title or '证明'}的成品：{item['name']}", ip=ip,
+        file_title=f"{req.title or '证明'}的成品：{item['name']}",
+        action="download" if download else "view", ip=ip,
     )
     # 证明到手，这件对他就算办完了 —— 「已开好」那条自动算已读（自带 commit）
     settle_topic(db, f"certificate:{req.id}", student_no=user.student_no)
@@ -587,6 +593,7 @@ def download_result(
         token=make_watermark_token(
             req.id, user.student_no, source=TOKEN_SOURCE_CERTIFICATE,
         ),
+        disposition="attachment" if download else "inline",
     )
 
 

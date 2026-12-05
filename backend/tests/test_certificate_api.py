@@ -388,6 +388,31 @@ def test_the_result_must_be_pdf_or_an_archive(cp):
     assert r.status_code == 400 and "PDF" in r.json()["detail"]
 
 
+def test_result_preview_and_download_are_logged_apart(cp):
+    """成品默认 inline 预览（记「查看」），带 download=true 才真下载（记「下载」）
+
+    学生点成品想先看一眼是不是这张 —— 预览不该被记成「下载」，日志里要能分开。
+    """
+    rid = submit(cp)
+    approve(cp, rid)
+    assert upload_result(cp, rid, name="成品.pdf").status_code == 200
+
+    preview = cp.applicant.get(f"/api/certificates/{rid}/result/0")
+    assert preview.status_code == 200, preview.text
+    assert preview.headers["content-disposition"].startswith("inline")
+
+    saved = cp.applicant.get(f"/api/certificates/{rid}/result/0?download=true")
+    assert saved.status_code == 200, saved.text
+    assert saved.headers["content-disposition"].startswith("attachment")
+
+    actions = [
+        a for (a,) in cp.b.rows(
+            "SELECT action FROM file_access_logs WHERE source = 'certificate' ORDER BY id"
+        )
+    ]
+    assert actions == ["view", "download"]
+
+
 def test_a_second_result_is_appended_not_replaced(cp):
     """再传一份是追加：正本 + 副本各留一份，不是把上一份冲掉"""
     rid = submit(cp)
@@ -414,7 +439,7 @@ def test_downloading_a_result_leaves_a_trace_the_watermark_can_be_checked_agains
     approve(cp, rid)
     assert upload_result(cp, rid, name="成品证明.pdf", data=PDF_REAL).status_code == 200
 
-    r = cp.applicant.get(f"/api/certificates/{rid}/result/0")
+    r = cp.applicant.get(f"/api/certificates/{rid}/result/0?download=true")
     assert r.status_code == 200, r.text
     rows = cp.b.rows(
         "SELECT user_no, source, file_id FROM file_access_logs WHERE source = 'certificate' AND file_id = ?",

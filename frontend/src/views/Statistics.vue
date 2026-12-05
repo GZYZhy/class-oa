@@ -19,6 +19,68 @@
       </div>
     </div>
 
+    <!-- 办件与考勤：这份数据来自三张办件表和考勤表，和学生档案那套统计互不相干 -->
+    <el-row :gutter="20" class="row">
+      <el-col :span="24">
+        <div class="page-card">
+          <h3 class="page-title">办件与考勤（近 6 个月）</h3>
+          <div v-if="!workload" class="wl-empty">暂无数据</div>
+          <template v-else>
+            <div v-for="item in workload.requests" :key="item.key" class="wl-row">
+              <div class="wl-head">
+                <span class="wl-name">{{ item.label }}</span>
+                <span class="wl-total">{{ item.total }} 件</span>
+              </div>
+              <div class="wl-tags">
+                <el-tag
+                  v-for="(count, code) in item.by_status"
+                  v-show="count"
+                  :key="code"
+                  size="small"
+                  type="info"
+                >
+                  {{ workload.status_labels[code] }} {{ count }}
+                </el-tag>
+                <span v-if="!item.total" class="wl-none">还没有申请</span>
+              </div>
+              <div class="wl-avg">
+                {{ item.avg_hours != null
+                  ? `平均 ${item.avg_hours} 小时办结（${item.done_count} 件）`
+                  : '还没有办结的单子' }}
+              </div>
+              <!-- 近 6 个月的量：按这个办件自己的峰值归一，三个办件之间不互相比较 -->
+              <div class="wl-bars">
+                <div
+                  v-for="m in item.monthly"
+                  :key="m.month"
+                  class="wl-bar-wrap"
+                  :title="`${m.month}：${m.count} 件`"
+                >
+                  <div class="wl-bar" :style="{ height: barHeight(item, m.count) + '%' }"></div>
+                  <span class="wl-bar-label">{{ m.month.slice(5) }}</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="wl-sub-title">考勤</div>
+            <el-table :data="workload.attendance" size="small" style="width: 100%;">
+              <el-table-column prop="month" label="月份" width="100" align="center" />
+              <el-table-column prop="records" label="场次" width="80" align="center" />
+              <el-table-column prop="present" label="到" width="70" align="center" />
+              <el-table-column prop="late" label="迟到" width="70" align="center" />
+              <el-table-column prop="leave" label="请假" width="70" align="center" />
+              <el-table-column prop="absent" label="无应答" width="80" align="center" />
+              <el-table-column label="出勤率" min-width="90" align="center">
+                <template #default="{ row }">
+                  {{ row.rate != null ? `${(row.rate * 100).toFixed(1)}%` : '—' }}
+                </template>
+              </el-table-column>
+            </el-table>
+          </template>
+        </div>
+      </el-col>
+    </el-row>
+
     <!-- 第一行：三个构成环 -->
     <el-row :gutter="20" class="row">
       <el-col :xs="24" :md="8">
@@ -180,6 +242,7 @@ import { useStudentStore } from '@/store/student'
 import { useUserStore } from '@/store/user'
 import { errText } from '@/utils/request'
 import { buildRoster, countMinority } from '@/utils/statGroups'
+import { getWorkloadStatistics } from '@/api/statistics'
 import Watermark from '@/components/Watermark.vue'
 import { useWatermark } from '@/composables/useWatermark'
 
@@ -190,6 +253,15 @@ const userStore = useUserStore()
 const stats = ref(null)
 const total = ref(0)
 const scoreSummary = ref({ avg: 0, max: 0, min: 0 })
+/** 办件与考勤的汇总；接口失败就置空，让那一块显示「暂无数据」而不是整页报错 */
+const workload = ref(null)
+
+/** 月度柱高：按这个办件自己的峰值归一，三个办件之间不互相比较 */
+function barHeight(item, count) {
+  const peak = Math.max(1, ...item.monthly.map((m) => m.count))
+  if (!count) return 2
+  return Math.max(8, Math.round((count / peak) * 100))
+}
 
 // 图表实例，key 为 data-chart 标识
 const chartInstances = {}
@@ -336,6 +408,10 @@ function onResize() {
 let themeObserver = null
 
 onMounted(async () => {
+  // 与档案统计并行拉：这块失败不该拖累上面的构成图
+  getWorkloadStatistics(6)
+    .then((data) => { workload.value = data })
+    .catch(() => { workload.value = null })
   stats.value = await studentStore.fetchStatistics()
   total.value = stats.value.total || 0
   scoreSummary.value = stats.value.score_summary || scoreSummary.value
@@ -357,6 +433,96 @@ onBeforeUnmount(() => {
 .statistics {
   /* 水印的定位基准：水印铺满整个统计页 */
   position: relative;
+}
+
+/* 办件与考勤：左边名称与状态，右边近 6 个月的柱 */
+.wl-row {
+  display: grid;
+  grid-template-columns: 150px 1fr 220px 160px;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px dashed var(--el-border-color-lighter);
+}
+
+.wl-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.wl-name {
+  font-weight: 600;
+}
+
+.wl-total {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.wl-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.wl-none,
+.wl-empty {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.wl-empty {
+  padding: 12px 0;
+}
+
+.wl-avg {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.wl-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  height: 56px;
+}
+
+.wl-bar-wrap {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  height: 100%;
+}
+
+.wl-bar {
+  width: 100%;
+  background: var(--el-color-primary-light-5);
+  border-radius: 3px 3px 0 0;
+  transition: height 0.2s;
+}
+
+.wl-bar-label {
+  font-size: 10px;
+  color: var(--el-text-color-secondary);
+  margin-top: 2px;
+}
+
+.wl-sub-title {
+  margin: 16px 0 8px;
+  font-weight: 600;
+}
+
+@media (max-width: 900px) {
+  .wl-row {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .wl-bars {
+    height: 40px;
+  }
 }
 
 /* 概览：自适应列宽，手机两列、宽屏一行铺满，不再靠 el-col 的断点硬切 */
