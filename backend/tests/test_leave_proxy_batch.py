@@ -99,6 +99,45 @@ def test_bad_selection_is_rejected(b):
     c.close()
 
 
+def test_times_are_cut_to_the_hour_single_and_batch(b):
+    """起止时间只记到「小时」：单人提交与代理批走同一个口径
+
+    前端的时间选择器只送 HH:00，但接口是公开的 —— 绕过表单直接带分钟进来时，
+    库里不能出现「08:37」这种表单上根本选不出来的时间（审批表按「时」打印，
+    带分钟的时间和对不上）。
+    """
+    start = datetime.now().replace(minute=37, second=12, microsecond=0)
+    end = start + timedelta(hours=4)
+    fmt = "%Y-%m-%d %H:%M:%S"
+
+    def whole(dt):
+        return dt.replace(minute=0, second=0).isoformat()
+
+    form = {
+        "leave_type": "事假",
+        "start_at": start.strftime(fmt),
+        "end_at": end.strftime(fmt),
+        "reason": "学院统一安排参赛",
+    }
+
+    # 单人提交
+    me = as_user(b, FIRST)
+    one = me.post("/api/leaves", data=form)
+    assert one.status_code == 200, one.text
+    assert (one.json()["start_at"], one.json()["end_at"]) == (whole(start), whole(end))
+    me.close()
+
+    # 代理批：一批共用同一对时间，截断方式必须一样
+    c = as_user(b, COMMITTEE)
+    batch = c.post("/api/leaves/proxy-batch", data={
+        **form, "student_nos": str([SECOND[0]]).replace("'", '"'),
+    })
+    assert batch.status_code == 200, batch.text
+    for item in batch.json()["items"]:
+        assert (item["start_at"], item["end_at"]) == (whole(start), whole(end))
+    c.close()
+
+
 def test_the_proxy_student_cannot_edit_or_cancel_it(b):
     """被代理的人只能看，改和撤都得找代提的人 —— 那是一条别人替他写的申请"""
     c = as_user(b, COMMITTEE)

@@ -5328,6 +5328,11 @@ console.log('\n▶ 上传前压缩：证明材料、证件照、签字图与附�
     '代理请假取学生时带 page_size，别把分页对象当数组')
   check(/proxyFiles/.test(reviewSrc) && /onProxyProofRemove/.test(reviewSrc),
     '证明材料用 el-upload，不是原生 file 控件')
+  // 请假时间只到「时」：代理弹窗与单人请假同一口径（后端也会把分钟截掉，
+  // 前端要是还送 HH:mm:ss，选完看着像 09:30、库里却是 09:00）
+  check(!/value-format="YYYY-MM-DD HH:mm:ss"/.test(reviewSrc)
+    && (reviewSrc.match(/value-format="YYYY-MM-DD HH:00"/g) || []).length === 2,
+  '代理请假的时间选择器只到「时」')
   check(/getLeaveBatches/.test(reviewSrc) && /toLeaveRow/.test(reviewSrc),
     '审核页改读批次接口，一批折成一行')
   check(/handleAcceptBatch/.test(reviewSrc) && /handleApproveBatch/.test(reviewSrc)

@@ -107,14 +107,28 @@ def _safe_name(original: str) -> str:
     return f"{uuid.uuid4().hex}{ext}"
 
 
-def _check_fields(leave_type: str, start_at: datetime, end_at: datetime, reason: str) -> None:
-    """提交与修改共用的字段校验（两边必须一模一样，所以抽出来一处写）"""
+def _check_fields(
+    leave_type: str, start_at: datetime, end_at: datetime, reason: str,
+) -> tuple[datetime, datetime]:
+    """提交、修改与代理批共用的字段校验（几条路必须一模一样，所以抽出来一处写）
+
+    顺带把起止时间截到整点再返回——**调用方必须拿返回值去落库**，别继续用传进来的
+    那两个参数，否则就白截了。
+    """
+    # 请假只记到「小时」：表单只让选时，审批表模板也按「年 月 日 时」打印。
+    # 前端虽然只送 HH:00，但接口是公开的，直接调 API 的人可能带着分钟进来，
+    # 落库就会出现「08:37」这种表单上根本选不出来的时间。在入口统一截断，
+    # 单人提交、本人修改、班委代提三条路走的是同一处，口径不可能不一致。
+    start_at = start_at.replace(minute=0, second=0, microsecond=0)
+    end_at = end_at.replace(minute=0, second=0, microsecond=0)
     if leave_type not in LEAVE_TYPES:
         raise HTTPException(status_code=400, detail=f"请假类型只能是：{'/'.join(LEAVE_TYPES)}")
+    # 校验在截断之后做：最终落库的就是这一对整点
     if end_at <= start_at:
         raise HTTPException(status_code=400, detail="结束时间必须晚于开始时间")
     if not reason.strip():
         raise HTTPException(status_code=400, detail="请假事由不能为空")
+    return start_at, end_at
 
 
 async def _save_proof(proof: UploadFile) -> str:
@@ -223,7 +237,7 @@ async def submit_leave(
     db: Session = Depends(get_db),
     ip: str = Depends(get_client_ip),
 ):
-    _check_fields(leave_type, start_at, end_at, reason)
+    start_at, end_at = _check_fields(leave_type, start_at, end_at, reason)
     # 证明选填：原则上应提交，但允许先交申请、后由管理员补录（包括批准之后）。
     # 浏览器没选文件时可能送来一个 filename 为空的空文件，和没传一样处理
     proof_name = None
@@ -322,7 +336,7 @@ async def update_leave(
             detail="该申请已受理，需要修改请联系班委先撤回受理",
         )
 
-    _check_fields(leave_type, start_at, end_at, reason)
+    start_at, end_at = _check_fields(leave_type, start_at, end_at, reason)
 
     old_proof = leave.proof_file
     if proof is not None:
@@ -518,7 +532,8 @@ async def submit_proxy_batch(
     代提的），审核也只在批次上做。批准之后每个人照常收到通知、办件中心里各有自己
     的一条、也能各自下载自己的审批表；代提的班委和管理员可以把整批打成 zip。
     """
-    _check_fields(leave_type, start_at, end_at, reason)
+    # 截到整点：一批人共用同一对起止时间，和单人提交同一套口径
+    start_at, end_at = _check_fields(leave_type, start_at, end_at, reason)
 
     try:
         raw_nos = json.loads(student_nos)
