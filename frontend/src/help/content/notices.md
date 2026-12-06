@@ -9,9 +9,7 @@
 （Feedly、Inoreader、Reeder 等）订阅新通知。链接里的令牌与「我的日程」
 共用同一个，在日程页重置会让两侧一起失效。
 
-![阅读 · 操作示例](media/notices.webp)
-
-![阅读 · 通知详情](media/notice-detail.webp)
+![通知列表与展开后的正文](media/notices.webp)
 
 ## 发布与编辑（班委）
 
