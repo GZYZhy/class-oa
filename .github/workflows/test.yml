@@ -29,10 +29,14 @@ permissions:
 
 jobs:
   backend:
-    name: 后端 pytest
+    name: 后端 pytest（分片 ${{ matrix.shard }}）
     runs-on: ubuntu-latest
-    # 本机全量约 8 分钟，CI 上每个用例都要起停后端进程，留足余量
-    timeout-minutes: 40
+    # 每个用例启动真实服务，分到四台独立 runner，保留全量覆盖。
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v4
 
@@ -53,7 +57,21 @@ jobs:
         # conftest 为每个用例起一个真后端进程、连一个全新临时库，
         # 不读也不写仓库 data/ 里的真实数据。
         # -x：遇到第一个失败就停，不把剩下几分钟的用例跑完
-        run: python -m pytest tests -q -x
+        run: >-
+          python -m pytest tests -q -x -p tests.sharding
+          --shard-count=4 --shard-index=${{ matrix.shard }}
+          --shard-manifest=shard-manifest.json
+          --durations=20 --junitxml=shard-results.xml
+
+      - name: 保存分片清单与测试报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-shard-${{ matrix.shard }}
+          path: |
+            backend/shard-manifest.json
+            backend/shard-results.xml
+          retention-days: 7
 
   frontend:
     name: 前端渲染测试
