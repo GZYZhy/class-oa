@@ -220,6 +220,34 @@ def test_the_pdf_license_carries_a_watermark(ep):
     assert cm_parsed["source"] == "evl" and cm_parsed["user_no"] == CM
 
 
+def test_license_preview_and_download_are_logged_apart(ep):
+    """行驶证预览记「查看」，带 download=1 才记「下载」——本人和班委两条口一致"""
+    rid = submit(ep.applicant)
+
+    preview = ep.applicant.get(f"/api/ev-passes/{rid}/license")
+    assert preview.status_code == 200, preview.text
+    assert preview.headers["content-disposition"].startswith("inline")
+
+    saved = ep.applicant.get(f"/api/ev-passes/{rid}/license?download=1")
+    assert saved.status_code == 200, saved.text
+    assert saved.headers["content-disposition"].startswith("attachment")
+
+    cm_preview = ep.cm.get(f"/api/ev-passes/{rid}/license/admin")
+    assert cm_preview.status_code == 200, cm_preview.text
+    assert cm_preview.headers["content-disposition"].startswith("inline")
+
+    cm_saved = ep.cm.get(f"/api/ev-passes/{rid}/license/admin?download=1")
+    assert cm_saved.status_code == 200, cm_saved.text
+    assert cm_saved.headers["content-disposition"].startswith("attachment")
+
+    actions = [
+        a for (a,) in ep.b.rows(
+            "SELECT action FROM file_access_logs WHERE source = 'evpass_license' ORDER BY id"
+        )
+    ]
+    assert actions == ["view", "download", "view", "download"]
+
+
 # ---------- 批准时定签字 ----------
 
 def test_approve_snapshots_the_signature_into_the_ev_pass_dir(ep):

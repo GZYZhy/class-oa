@@ -5279,8 +5279,8 @@ console.log('\n▶ 上传前压缩：证明材料、证件照、签字图与附�
   '学生本人的依据可以打包下载')
   check(/成品（PDF \/ 压缩包）/.test(certificate),
     '成品说明里写明也收压缩包')
-  // 成品默认打开预览（inline，记「查看」），下载在弹窗里带 download=true（记「下载」）
-  check(/function openResultViewer[\s\S]{0,400}?download=true/.test(certificate)
+  // 成品默认打开预览（inline，记「查看」），下载在弹窗里带 download=1（记「下载」）
+  check(/function openResultViewer[\s\S]{0,400}?download=1/.test(certificate)
     && /:download-url="resultViewer\.downloadUrl"/.test(certificate),
   '成品先预览，下载走弹窗里的按钮，日志分开记')
 

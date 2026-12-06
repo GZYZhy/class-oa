@@ -174,7 +174,7 @@
                   </el-button>
                   <template v-if="row.status === 'approved'">
                     <!-- 成品默认**打开预览**：先看一眼是不是这张，再决定要不要落盘。
-                         下载入口在预览弹窗里，那里带 download=true，日志分开记 -->
+                         下载入口在预览弹窗里，那里带 download=1，日志分开记 -->
                     <el-button
                       v-if="row.results?.length === 1"
                       type="success"
@@ -265,15 +265,16 @@
       </el-tabs>
     </div>
 
-    <!-- 附件预览弹框 -->
+    <!-- 附件预览弹框：预览记「查看」，弹窗里的下载带 download=1 再记一笔「下载」 -->
     <FileViewer
       v-model="attachmentViewerVisible"
       :file-url="attachmentFileUrl"
+      :download-url="attachmentFileUrl + '?download=1'"
       :file-name="attachmentFileName"
       title="依据/范本附件"
     />
 
-    <!-- 成品预览：预览走 inline（记「查看」），弹窗里的下载带 download=true（记「下载」） -->
+    <!-- 成品预览：预览走 inline（记「查看」），弹窗里的下载带 download=1（记「下载」） -->
     <FileViewer
       v-model="resultViewer.visible"
       :file-url="resultViewer.url"
@@ -596,7 +597,7 @@ function viewAttachment(row, index) {
   attachmentViewerVisible.value = true
 }
 
-// 成品预览：预览走 inline（后端记「查看」），弹窗里的下载带 download=true（记「下载」）
+// 成品预览：预览走 inline（后端记「查看」），弹窗里的下载带 download=1（记「下载」）
 const resultViewer = reactive({
   visible: false,
   url: '',
@@ -609,7 +610,7 @@ function openResultViewer(row, index = 0) {
   const item = row.results?.[index]
   const base = `/api/certificates/${row.id}/result/${index}`
   resultViewer.url = base
-  resultViewer.downloadUrl = `${base}?download=true`
+  resultViewer.downloadUrl = `${base}?download=1`
   resultViewer.fileName = item?.name || `证明_${row.title || ''}.pdf`
   resultViewer.visible = true
 }

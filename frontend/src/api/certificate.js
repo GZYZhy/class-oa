@@ -178,6 +178,8 @@ export function downloadCertificateAttachment(id, index, admin = false) {
   return request({
     url,
     method: 'get',
+    // download=1 让后端把这条访问记成「下载」；不带就是「查看」
+    params: { download: 1 },
     responseType: 'blob'
   })
 }
@@ -209,6 +211,8 @@ export function downloadCertificateResult(id, index = 0, onProgress) {
   return request({
     url: `/certificates/${id}/result/${index}`,
     method: 'get',
+    // download=1：访问日志记成「下载」而不是「查看」
+    params: { download: 1 },
     responseType: 'blob',
     onDownloadProgress: progressHandler(onProgress)
   })

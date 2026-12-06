@@ -43,8 +43,8 @@ export function getMyLeaveProof(id) {
   return request({
     url: `/leaves/${id}/proof`,
     method: 'get',
-    // download=true 让后端把这条访问记成「下载」；不带就是「查看」
-    params: { download: true },
+    // download=1 让后端把这条访问记成「下载」；不带就是「查看」
+    params: { download: 1 },
     responseType: 'blob'
   })
 }
@@ -66,8 +66,8 @@ export function downloadLeavePdf(id, onProgress) {
   return request({
     url: `/leaves/${id}/pdf`,
     method: 'get',
-    // download=true：访问日志记成「下载」而不是「查看」
-    params: { download: true },
+    // download=1：访问日志记成「下载」而不是「查看」
+    params: { download: 1 },
     responseType: 'blob',
     onDownloadProgress: progressHandler(onProgress)
   })
@@ -99,7 +99,7 @@ export function downloadLeaveProof(id) {
   return request({
     url: `/leaves/${id}/proof/admin`,
     method: 'get',
-    params: { download: true },
+    params: { download: 1 },
     responseType: 'blob'
   })
 }

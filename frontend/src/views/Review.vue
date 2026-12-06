@@ -1091,7 +1091,7 @@
       :title="changePhotoTitle"
     />
 
-    <!-- 请假证明材料预览弹框：预览记「查看」，弹窗里的下载带 download=true 再记一笔 -->
+    <!-- 请假证明材料预览弹框：预览记「查看」，弹窗里的下载带 download=1 再记一笔 -->
     <FileViewer
       v-model="proofViewerVisible"
       :file-url="proofFileUrl"
@@ -1101,19 +1101,21 @@
       title="请假证明材料"
     />
 
-    <!-- 电动车行驶证预览弹框 -->
+    <!-- 电动车行驶证预览弹框：预览记「查看」，下载带 download=1 记「下载」 -->
     <FileViewer
       v-model="evLicenseViewerVisible"
       :file-url="evLicenseFileUrl"
+      :download-url="evLicenseFileUrl + '?download=1'"
       :file-name="evLicenseFileName"
       :download-name="evLicenseDownloadName"
       title="电动车行驶证"
     />
 
-    <!-- 证明申请附件预览弹框 -->
+    <!-- 证明申请附件预览弹框：预览记「查看」，下载带 download=1 记「下载」 -->
     <FileViewer
       v-model="certAttachViewerVisible"
       :file-url="certAttachFileUrl"
+      :download-url="certAttachFileUrl + '?download=1'"
       :file-name="certAttachFileName"
       :download-name="certAttachDownloadName"
       title="依据/范本附件"
@@ -2267,10 +2269,10 @@ function viewLeaveProof(row) {
   // 不该因为已被别人审掉之类的缘故弹红条（显式的「受理」按钮是兜底）
   if (userStore.isAdmin) acceptLeave(row.id).then(fetchLeaveList).catch(() => {})
   // 预览用的文件路径（后端接口）。预览不带参数（记「查看」），
-  // 弹窗里的下载按钮带 download=true（另记一笔「下载」）
+  // 弹窗里的下载按钮带 download=1（另记一笔「下载」）
   const proofBase = `/api/leaves/${row.id}/proof/admin`
   proofFileUrl.value = proofBase
-  proofDownloadUrl.value = `${proofBase}?download=true`
+  proofDownloadUrl.value = `${proofBase}?download=1`
   proofFileName.value = row.proof_original_name || '证明材料'
   // 下载命名规则：姓名_请假证明_开始日期YYYYMMDD.扩展名
   // 沿用请假审批表的命名模式，保持一致
