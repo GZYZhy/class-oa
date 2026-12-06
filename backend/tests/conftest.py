@@ -155,6 +155,7 @@ def backend(tmp_path):
                 "PYTHONPATH": str(BACKEND),
                 "TEST_PORT": str(port),
                 "DATABASE_URL": f"sqlite:///{db_path}",
+                "SITE_VISITS_FILE": str(tmp_path / (db + ".visits.json")),
                 # 照片也得另起一个目录：DATABASE_URL 只管库文件，照片走的是
                 # config.BASE_DIR 下那个真实数据目录 —— 不隔离的话，测试上传的图
                 # 会落进真实数据的 photos 里，而且事后没人清得掉

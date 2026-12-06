@@ -1,11 +1,29 @@
 import os
 import secrets
 from pathlib import Path
-from pydantic import AliasChoices, Field
+from datetime import datetime
+from zoneinfo import ZoneInfo
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings
 
 # backend 目录的绝对路径
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+def parse_site_started_at(value: str) -> datetime | None:
+    """管理员填北京时间，精确到整点小时；空值表示尚未指定。"""
+    if not value or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip())
+    except ValueError:
+        raise ValueError("启用日期格式应为 YYYY-MM-DD HH:00:00")
+    if parsed.tzinfo is not None or parsed.minute or parsed.second or parsed.microsecond:
+        raise ValueError("启用日期请填写北京时间，精确到整点小时")
+    parsed = parsed.replace(tzinfo=ZoneInfo("Asia/Shanghai"))
+    if parsed > datetime.now(ZoneInfo("Asia/Shanghai")):
+        raise ValueError("启用日期不能晚于当前时间")
+    return parsed
 
 
 class Settings(BaseSettings):
@@ -15,6 +33,16 @@ class Settings(BaseSettings):
 
     # 应用信息
     app_name: str = "班级信息管理系统"
+    footer_uptime_enabled: bool = False
+    footer_visits_enabled: bool = True
+    site_started_at: str = ""
+
+    @field_validator("site_started_at")
+    @classmethod
+    def validate_site_started_at(cls, value):
+        parsed = parse_site_started_at(value)
+        return parsed.strftime("%Y-%m-%d %H:00:00") if parsed else ""
+
     # 版本号。页面上的「关于班级 → 系统版本」、/api/health、接口文档都取这一份
     app_version: str = "3.8.1"
     # 站点名称。和前端 window.__SITE__.name 是同**一个**环境变量 SITE_NAME，

@@ -28,7 +28,7 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 
-from ..config import settings
+from ..config import settings, parse_site_started_at
 from ..models.runtime_setting import RuntimeSetting
 
 # 密文项在接口里的占位符。前端看到它表示「已配置」，原样提交回来时视为不修改
@@ -42,16 +42,22 @@ class Field:
     key: str
     label: str
     group: str
-    kind: str = "text"          # text | int | secret | choice | bool
+    kind: str = "text"          # text | int | secret | choice | bool | datetime-hour
     help: str = ""
     choices: tuple[str, ...] = ()
     min: int | None = None
     max: int | None = None
 
 
-GROUPS = ("站点与链接", "首页模块", "邮件通知（SMTP）", "人机验证", "登录安全", "办件文档", "文件维护")
+GROUPS = ("站点与链接", "页脚统计", "首页模块", "邮件通知（SMTP）", "人机验证", "登录安全", "办件文档", "文件维护")
 
 FIELDS: tuple[Field, ...] = (
+    Field("footer_uptime_enabled", "显示运行时长", "页脚统计", kind="bool",
+          help="在版权下一行显示已运行天数和小时；需同时指定启用日期"),
+    Field("site_started_at", "站点启用日期（北京时间）", "页脚统计", kind="datetime-hour",
+          help="精确到小时，由管理员指定；留空不显示运行时长，不会自动猜测启用日期"),
+    Field("footer_visits_enabled", "显示并记录访问次数", "页脚统计", kind="bool",
+          help="统计近 31 天的页面打开及业务接口请求（非独立访客），按小时汇总；关闭时停止新增统计。内存累计，每分钟落盘一次"),
     Field(
         "orphan_cleanup_enabled", "自动垃圾回收", "文件维护", kind="bool",
         help="每天凌晨 2 点清理文件体检确认的孤儿文件。保护上传中的文件，引用异常的目录会跳过；执行结果记入操作日志",
@@ -238,6 +244,10 @@ def _coerce(field: Field, raw: str) -> object:
         return number
 
     text = raw.strip()
+    if field.kind == "datetime-hour":
+        parsed = parse_site_started_at(text)
+        return parsed.strftime("%Y-%m-%d %H:00:00") if parsed else ""
+
     if field.kind == "choice" and text not in field.choices:
         raise ValueError(f"{field.label}只能是 {' / '.join(field.choices)} 之一")
 
