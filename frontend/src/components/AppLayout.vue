@@ -26,10 +26,7 @@
           </button>
         </el-tooltip>
 
-        <span class="class-badge">
-          <el-icon><UserFilled /></el-icon>
-          共 {{ userStore.totalStudents }} 人
-        </span>
+        <HelpButton />
 
         <!-- 已登录：头像 + 姓名，点击跳转到账户设置 -->
         <button v-if="userStore.isLogin" type="button" class="user-box" :aria-label="`${userStore.info.name}的账户设置`" @click="router.push('/my-info?tab=account')">
@@ -147,6 +144,7 @@
 </template>
 
 <script setup>
+import HelpButton from '@/components/HelpButton.vue'
 import { ref, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -167,6 +165,23 @@ import { useIsMobile } from '@/composables/useIsMobile'
  */
 const route = useRoute()
 const router = useRouter()
+async function restoreHelpTabs(value) {
+  let labels
+  try { labels = JSON.parse(value || '[]') } catch { return }
+  if (!Array.isArray(labels)) return
+  for (const label of labels.slice(0, 3)) {
+    await nextTick()
+    const tab = Array.from(document.querySelectorAll('[role=tab]')).find(el => el.getClientRects().length && el.textContent.replace(/\d+\s*$/, '').trim() === label)
+    tab?.click()
+    await nextTick()
+  }
+}
+watch(() => route.query.helpTabs, async value => {
+  if (!value) return
+  // 路由懒加载完成后，Tab 才能恢复。
+  await nextTick()
+  setTimeout(() => restoreHelpTabs(value), 100)
+}, { immediate: true })
 const userStore = useUserStore()
 const badgeStore = useBadgeStore()
 
