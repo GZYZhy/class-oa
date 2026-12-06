@@ -30,6 +30,10 @@ for (const group of groups) {
 }
 for (const item of catalog) {
   let body = readFileSync(base + `content/${item.id}.md`, "utf8");
+  body = body.replaceAll(
+    "](media/",
+    "](https://raw.githubusercontent.com/wiki/GZYZhy/class-oa/media/",
+  );
   body += "\n\n---\n\n[返回帮助目录](Home)\n";
   writeFileSync(dest + `/${item.id}.md`, body);
 }
