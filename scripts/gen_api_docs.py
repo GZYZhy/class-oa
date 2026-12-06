@@ -202,7 +202,7 @@ def main():
         out = [f"# API · {tag}", "", f"[返回 API 总览](api) · {len(items)} 个接口。访问条件来自依赖声明，额外数据范围和状态限制见接口说明。", ""]
         for path, method, op in items:
             out += render_operation(path, method, op, routes[path, method], schemas, health if path == "/api/health" else None)
-        (CONTENT / f"{page_id}.md").write_text("\n".join(out).rstrip() + "\n")
+        (CONTENT / f"{page_id}.md").write_text(re.sub(r"\n---\s*$", "", "\n".join(out).rstrip()).rstrip() + "\n")
     (CONTENT / "api.md").write_text("\n".join(overview) + "\n")
     for p in previous:
         if p["id"] not in {g["id"] for g in generated}:

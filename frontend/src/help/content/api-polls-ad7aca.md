@@ -1727,5 +1727,3 @@ POST /api/polls/{poll_id}/unlock
 | `my_ballot.marks[].writein_order` | integer / null | 否 | — |
 
 [通用认证与错误处理](api)
-
----

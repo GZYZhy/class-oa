@@ -763,5 +763,3 @@ PATCH /api/attendance/{record_id}/items/{student_no}
 | `items[].status` | string | 是 | — |
 
 [通用认证与错误处理](api)
-
----

@@ -369,5 +369,3 @@ POST /api/export-requests/{req_id}/reject
 | `created_at` | string (date-time) | 是 | — |
 
 [通用认证与错误处理](api)
-
----

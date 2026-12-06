@@ -222,5 +222,3 @@ POST /api/change-requests/{request_id}/reject
 | `sensitive_hidden` | boolean | 否 | 默认：`false` |
 
 [通用认证与错误处理](api)
-
----
