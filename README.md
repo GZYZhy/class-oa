@@ -85,6 +85,7 @@ curl -s http://127.0.0.1:8000/api/health
 |---|---|
 | [使用手册](docs/guide.md) | 登录、首页、通知、投票、办事中心、班级管理、系统管理 |
 | [部署与运维](docs/serve.md) | 部署、初始化、反向代理、环境变量、升级回滚、备份、安全、排错 |
+| [全功能截图](docs/images/README.md) | 各模块页面、操作弹窗、天气设置与手机界面 |
 | [文档索引](docs/README.md) | 全部文档与本地开发说明 |
 | [.env.example](.env.example) | 全部环境变量与逐项说明 |
 
