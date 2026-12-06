@@ -1329,6 +1329,16 @@
                     class="ops-input"
                   />
 
+                  <el-date-picker
+                    v-else-if="f.kind === 'datetime-hour'"
+                    v-model="opsForm[f.key]"
+                    type="datetime"
+                    format="YYYY-MM-DD HH时"
+                    value-format="YYYY-MM-DD HH:00:00"
+                    time-format="HH"
+                    placeholder="选择启用日期与小时"
+                    class="ops-input"
+                  />
                   <el-input v-else v-model="opsForm[f.key]" class="ops-input" />
 
                   <span v-if="f.help" class="ops-help">{{ f.help }}</span>
@@ -2739,6 +2749,7 @@ async function handleSaveOps() {
   try {
     await saveOpsConfig(values)
     ElMessage.success('已保存，立即生效')
+    window.dispatchEvent(new Event('site-footer-settings-changed'))
     await fetchOpsConfig()
   } catch (e) {
     ElMessage.error(e?.response?.data?.detail || '保存失败')

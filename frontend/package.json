@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node tests/render.mjs && node tests/inject.mjs && node tests/maintenance.mjs && node tests/help.mjs && cd .. && node scripts/test_wiki_export.mjs",
+    "test": "node tests/render.mjs && node tests/inject.mjs && node tests/maintenance.mjs && node tests/help.mjs && node tests/footer.mjs && cd .. && node scripts/test_wiki_export.mjs",
     "prebuild": "node scripts/help.mjs",
     "predev": "node scripts/help.mjs"
   },
