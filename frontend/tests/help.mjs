@@ -1,0 +1,50 @@
+import assert from "node:assert/strict";
+import { readFileSync, existsSync } from "node:fs";
+import { createServer } from "vite";
+const server = await createServer({
+  server: { middlewareMode: true },
+  mode: "test",
+});
+try {
+  const { helpTopic, safeReturn } = await server.ssrLoadModule(
+    "/src/help/context.js",
+  );
+  assert.equal(
+    helpTopic("/my-info", ["账户设置", "通知设置"]),
+    "notifications",
+  );
+  assert.equal(
+    helpTopic("/my-info", ["基本信息", "申请修改"]),
+    "profile-apply",
+  );
+  assert.equal(helpTopic("/admin", ["天气"]), "admin-weather");
+  assert.equal(helpTopic("/review", ["证明开具"]), "review-certificate");
+  assert.equal(helpTopic("/vote", ["收集"]), "collect");
+  assert.equal(helpTopic("/certificate", ["我的申请"]), "certificate-records");
+  assert.equal(helpTopic("/share/checkin/demo"), "attendance");
+  for (const value of [
+    "//evil.example",
+    "https://evil.example",
+    "/\\evil",
+    "/help/leave",
+    null,
+  ])
+    assert.equal(safeReturn(value), "/dashboard");
+  assert.equal(
+    safeReturn("/my-info?tab=account&sub=notify"),
+    "/my-info?tab=account&sub=notify",
+  );
+  const catalog = JSON.parse(readFileSync("src/help/catalog.json", "utf8"));
+  assert.equal(new Set(catalog.map((p) => p.id)).size, catalog.length);
+  for (const item of catalog) {
+    const body = readFileSync(`src/help/content/${item.id}.md`, "utf8");
+    assert.match(body, /^# /);
+    for (const match of body.matchAll(/!\[[^\]]*\]\(media\/([^)]+)\)/g))
+      assert(existsSync("public/help-media/" + match[1]), match[1]);
+  }
+  console.log(
+    `帮助检查通过：${catalog.length} 篇正文、图片、Tab 深跳与站内安全返回`,
+  );
+} finally {
+  await server.close();
+}

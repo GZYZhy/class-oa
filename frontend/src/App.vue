@@ -93,7 +93,7 @@ onMounted(() => {
   //
   // 登录页除外：那里的 fetchMe 是必 401 的，如果它比用户登录请求晚回来，
   // 会把刚写进 store 的登录态覆盖成 null。登录页本来也不需要这个探测。
-  if (!userStore.resolved && route.name !== 'Login') userStore.fetchMe()
+  if (!userStore.resolved && !['Login', 'HelpCenter'].includes(route.name)) userStore.fetchMe()
 
   // 接住浏览器的 PWA 安装提示事件（Chrome/Edge/Android 才有，iOS 没有）
   captureInstallPrompt()

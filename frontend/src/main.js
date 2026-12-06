@@ -102,4 +102,5 @@ app.use(ElLoading)
 //      少写这一句，弹窗按钮就会退回英文的 OK / Cancel。
 provideGlobalConfig({ locale: zhCn }, app, true)
 
-app.mount('#app')
+// 等首个路由解析完成，避免公开独立页面先挂载业务布局并请求账号数据。
+router.isReady().then(() => app.mount('#app'))
