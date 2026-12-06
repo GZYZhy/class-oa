@@ -468,5 +468,269 @@
     "group": "部署与开发",
     "route": "/dashboard",
     "tabs": []
+  },
+  {
+    "id": "api-public-fbcee5",
+    "group": "API 参考",
+    "title": "公开信息",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-auth-32c808",
+    "group": "API 参考",
+    "title": "认证",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-setup-196e11",
+    "group": "API 参考",
+    "title": "初始化",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-notices-e3d7bf",
+    "group": "API 参考",
+    "title": "通知公告",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-students-7f7724",
+    "group": "API 参考",
+    "title": "学生信息",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-statistics-ca8ffc",
+    "group": "API 参考",
+    "title": "统计",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-announcements-6fd668",
+    "group": "API 参考",
+    "title": "文件公开",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-resources-33e09f",
+    "group": "API 参考",
+    "title": "资料下载",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-about-bdaad1",
+    "group": "API 参考",
+    "title": "关于班级",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-change-requests-abfd2c",
+    "group": "API 参考",
+    "title": "修改申请",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-leaves-ee5701",
+    "group": "API 参考",
+    "title": "请假申请",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-attendance-36aae1",
+    "group": "API 参考",
+    "title": "考勤记录",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-checkins-6a0e66",
+    "group": "API 参考",
+    "title": "签到",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-feedback-3ea03f",
+    "group": "API 参考",
+    "title": "意见反馈",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-badges-a019ba",
+    "group": "API 参考",
+    "title": "未读红点",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-ev-passes-1dd744",
+    "group": "API 参考",
+    "title": "电动车通行证",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-export-requests-b24779",
+    "group": "API 参考",
+    "title": "学生信息导出",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-certificates-eaa601",
+    "group": "API 参考",
+    "title": "证明开具",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-workspace-14f2b6",
+    "group": "API 参考",
+    "title": "办件空间",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-inbox-ab2bf5",
+    "group": "API 参考",
+    "title": "站内信",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-birthday-e36b1a",
+    "group": "API 参考",
+    "title": "生日关怀",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-weather-6055fe",
+    "group": "API 参考",
+    "title": "天气",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-polls-ad7aca",
+    "group": "API 参考",
+    "title": "投票",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-collections-2131de",
+    "group": "API 参考",
+    "title": "投票收集",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-grades-89336a",
+    "group": "API 参考",
+    "title": "成绩",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-schedules-1c16b9",
+    "group": "API 参考",
+    "title": "日程",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-sign-photos-d51826",
+    "group": "API 参考",
+    "title": "签字",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-archive-views-1d07a8",
+    "group": "API 参考",
+    "title": "档案查看",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-auth-cb6be3",
+    "group": "API 参考",
+    "title": "通行密钥",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-auth-71a266",
+    "group": "API 参考",
+    "title": "二次验证",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-scan-535d87",
+    "group": "API 参考",
+    "title": "扫描件",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-admin-04ca1c",
+    "group": "API 参考",
+    "title": "系统管理",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-health-fa5cbe",
+    "group": "API 参考",
+    "title": "健康检查",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
   }
 ]

@@ -15,8 +15,8 @@
   <rect width="1000" height="220" fill="#ffffff"/>
 
   <rect class="box" x="30" y="70" width="160" height="86" rx="12"/>
-  <text class="title" x="110" y="106" text-anchor="middle">git push main</text>
-  <text class="sub" x="110" y="130" text-anchor="middle">提交代码与版本标签</text>
+  <text class="title" x="110" y="106" text-anchor="middle">推送 vX.Y.Z 标签</text>
+  <text class="sub" x="110" y="130" text-anchor="middle">先核对主分支 CI</text>
 
   <line class="line" x1="190" y1="113" x2="224" y2="113"/>
 

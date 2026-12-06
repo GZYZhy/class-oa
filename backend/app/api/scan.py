@@ -81,6 +81,7 @@ def _run(data: bytes, strength: str, crop: bool) -> Response:
 @router.post(
     "/enhance",
     summary="扫描件增强：自动裁边 + 去阴影变白",
+    response_class=Response,
     responses={200: _BINARY_200},
 )
 def enhance_scan(
@@ -93,7 +94,7 @@ def enhance_scan(
     crop: bool = Query(True, description="是否自动裁边（关掉就只做白化）"),
     _user: User = Depends(get_current_user),
 ):
-    """需要登录；Cookie 会话和 Bearer 令牌都认，令牌按学生身份处理。
+    """需要登录；Cookie 会话和 Bearer 令牌均可，令牌权限取签发范围与账号角色中较低者。
 
     返回 image/jpeg 二进制而不是 JSON，前端拿 blob 直接 `URL.createObjectURL`。
     判定结果在响应头：`X-Scan-Cropped` 为 1 表示找到纸面并做了透视矫正，
@@ -105,6 +106,7 @@ def enhance_scan(
 @router.post(
     "/whiten",
     summary="扫描件提亮：只去阴影变白，不动画面几何",
+    response_class=Response,
     responses={200: _BINARY_200},
 )
 def whiten_scan(

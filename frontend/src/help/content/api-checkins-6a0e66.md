@@ -1,0 +1,767 @@
+# API · 签到
+
+[返回 API 总览](api) · 15 个接口。访问条件来自依赖声明，额外数据范围和状态限制见接口说明。
+
+## 签到列表（班委及以上）
+
+```http
+GET /api/checkins
+```
+
+**访问条件：** 班委及以上
+
+### 响应
+
+**200 · 成功**
+
+媒体类型：`application/json`；模型：`CheckinListResponse`。
+
+| 字段路径 | 类型 | 必需 | 说明 / 约束 |
+| --- | --- | --- | --- |
+| `total` | integer | 是 | — |
+| `items` | CheckinListItem[] | 是 | — |
+| `items[].id` | integer | 是 | — |
+| `items[].code` | string | 是 | — |
+| `items[].title` | string | 是 | — |
+| `items[].status` | string | 是 | — |
+| `items[].created_by_name` | string | 否 | 默认：`""` |
+| `items[].created_at` | string (date-time) / null | 否 | — |
+| `items[].start_at` | string (date-time) / null | 否 | — |
+| `items[].end_at` | string (date-time) | 是 | — |
+| `items[].notify_on_start` | boolean | 否 | 默认：`true` |
+| `items[].start_notified_at` | string (date-time) / null | 否 | — |
+| `items[].target_count` | integer | 否 | 默认：`0` |
+| `items[].signed_count` | integer | 否 | 默认：`0` |
+| `items[].link` | string | 否 | 默认：`""` |
+
+[通用认证与错误处理](api)
+
+---
+
+## 发布签到（班委及以上）
+
+```http
+POST /api/checkins
+```
+
+**访问条件：** 班委及以上
+
+### 请求体
+
+媒体类型：`application/json`；请求体必填。
+
+模型：`CheckinCreate`。表中嵌套字段的必需性以所属对象存在为前提。
+
+| 字段路径 | 类型 | 必需 | 说明 / 约束 |
+| --- | --- | --- | --- |
+| `title` | string | 是 | 标题；最短长度：`1`；最长长度：`100` |
+| `remark` | string | 否 | 备注，空串 = 没写；默认：`""`；最长长度：`500` |
+| `targets` | string[] | 是 | 范围内学生的学号；最少项数：`1`；最多项数：`500` |
+| `start_at` | string (date-time) / null | 否 | 开始时间，为空 = 发布即可签 |
+| `end_at` | string (date-time) | 是 | 截止时间 |
+| `require_photo` | boolean | 否 | 是否要求上传一张照片；默认：`false` |
+| `camera_only` | boolean | 否 | 照片是否只能现场拍摄（关闭则可从相册/文件选）；默认：`true` |
+| `notify_on_start` | boolean | 否 | 到开始时间是否提醒范围内的人；默认：`true` |
+| `location` | CheckinLocationIn / null | 否 | — |
+| `location.lat` | number | 是 | 纬度；最小值：`-90.0`；最大值：`90.0` |
+| `location.lng` | number | 是 | 经度；最小值：`-180.0`；最大值：`180.0` |
+| `location.radius_m` | integer | 否 | 允许的偏移范围（米）；默认：`500`；最小值：`100.0`；最大值：`10000.0` |
+| `location.name` | string | 否 | 地点名称，可手填；默认：`""`；最长长度：`200` |
+
+### 响应
+
+**200 · 成功**
+
+媒体类型：`application/json`；模型：`CheckinDetailResponse`。
+
+| 字段路径 | 类型 | 必需 | 说明 / 约束 |
+| --- | --- | --- | --- |
+| `id` | integer | 是 | — |
+| `code` | string | 是 | — |
+| `title` | string | 是 | — |
+| `status` | string | 是 | — |
+| `created_by_name` | string | 否 | 默认：`""` |
+| `created_at` | string (date-time) / null | 否 | — |
+| `start_at` | string (date-time) / null | 否 | — |
+| `end_at` | string (date-time) | 是 | — |
+| `notify_on_start` | boolean | 否 | 默认：`true` |
+| `start_notified_at` | string (date-time) / null | 否 | — |
+| `target_count` | integer | 否 | 默认：`0` |
+| `signed_count` | integer | 否 | 默认：`0` |
+| `link` | string | 否 | 默认：`""` |
+| `remark` | string | 否 | 默认：`""` |
+| `require_photo` | boolean | 否 | 默认：`false` |
+| `camera_only` | boolean | 否 | 默认：`true` |
+| `location` | CheckinLocationResponse / null | 否 | — |
+| `location.lat` | number | 是 | — |
+| `location.lng` | number | 是 | — |
+| `location.radius_m` | integer | 是 | — |
+| `location.name` | string | 否 | 默认：`""` |
+| `created_by_no` | string | 否 | 默认：`""` |
+| `closed_at` | string (date-time) / null | 否 | — |
+| `finalized_at` | string (date-time) / null | 否 | — |
+| `attendance_record_id` | integer / null | 否 | — |
+| `targets` | CheckinTargetResponse[] | 否 | — |
+| `targets[].student_no` | string | 是 | — |
+| `targets[].student_name` | string | 是 | — |
+| `targets[].signed_at` | string (date-time) / null | 否 | — |
+| `targets[].distance_m` | integer / null | 否 | — |
+| `targets[].on_leave` | boolean | 否 | 默认：`false` |
+| `targets[].status` | string | 否 | 默认：`""` |
+| `targets[].photo_url` | string | 否 | 默认：`""` |
+
+[通用认证与错误处理](api)
+
+---
+
+## 签到公开信息（凭链接，无需登录）
+
+```http
+GET /api/checkins/public/{code}
+```
+
+**访问条件：** 可匿名访问；登录后可附加本人状态
+
+### 路径与查询参数
+
+| 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
+| --- | --- | --- | --- | --- |
+| `code` | path | 是 | string | — |
+
+### 响应
+
+**200 · 成功**
+
+媒体类型：`application/json`；模型：`CheckinPublicResponse`。
+
+| 字段路径 | 类型 | 必需 | 说明 / 约束 |
+| --- | --- | --- | --- |
+| `code` | string | 是 | — |
+| `title` | string | 是 | — |
+| `remark` | string | 否 | 默认：`""` |
+| `status` | string | 是 | — |
+| `created_by_name` | string | 否 | 默认：`""` |
+| `created_at` | string (date-time) / null | 否 | — |
+| `start_at` | string (date-time) / null | 否 | — |
+| `end_at` | string (date-time) | 是 | — |
+| `require_photo` | boolean | 否 | 默认：`false` |
+| `camera_only` | boolean | 否 | 默认：`true` |
+| `location` | CheckinLocationResponse / null | 否 | — |
+| `location.lat` | number | 是 | — |
+| `location.lng` | number | 是 | — |
+| `location.radius_m` | integer | 是 | — |
+| `location.name` | string | 否 | 默认：`""` |
+| `target_count` | integer | 否 | 默认：`0` |
+| `link` | string | 否 | 默认：`""` |
+| `is_login` | boolean | 否 | 默认：`false` |
+| `is_target` | boolean | 否 | 默认：`false` |
+| `can_sign` | boolean | 否 | 默认：`false` |
+| `grace_until` | string (date-time) / null | 否 | — |
+| `signed_at` | string (date-time) / null | 否 | — |
+| `my_distance_m` | integer / null | 否 | — |
+| `on_leave` | boolean | 否 | 默认：`false` |
+
+[通用认证与错误处理](api)
+
+---
+
+## 暂停签到（班委及以上）
+
+```http
+POST /api/checkins/{checkin_id}/pause
+```
+
+**访问条件：** 班委及以上
+
+暂停收签到。**暂停不是结束**：恢复后照样能签；到截止时间还没恢复则照常自动结束
+
+### 路径与查询参数
+
+| 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
+| --- | --- | --- | --- | --- |
+| `checkin_id` | path | 是 | integer | — |
+
+### 响应
+
+**200 · 成功**
+
+媒体类型：`application/json`；模型：`CheckinDetailResponse`。
+
+| 字段路径 | 类型 | 必需 | 说明 / 约束 |
+| --- | --- | --- | --- |
+| `id` | integer | 是 | — |
+| `code` | string | 是 | — |
+| `title` | string | 是 | — |
+| `status` | string | 是 | — |
+| `created_by_name` | string | 否 | 默认：`""` |
+| `created_at` | string (date-time) / null | 否 | — |
+| `start_at` | string (date-time) / null | 否 | — |
+| `end_at` | string (date-time) | 是 | — |
+| `notify_on_start` | boolean | 否 | 默认：`true` |
+| `start_notified_at` | string (date-time) / null | 否 | — |
+| `target_count` | integer | 否 | 默认：`0` |
+| `signed_count` | integer | 否 | 默认：`0` |
+| `link` | string | 否 | 默认：`""` |
+| `remark` | string | 否 | 默认：`""` |
+| `require_photo` | boolean | 否 | 默认：`false` |
+| `camera_only` | boolean | 否 | 默认：`true` |
+| `location` | CheckinLocationResponse / null | 否 | — |
+| `location.lat` | number | 是 | — |
+| `location.lng` | number | 是 | — |
+| `location.radius_m` | integer | 是 | — |
+| `location.name` | string | 否 | 默认：`""` |
+| `created_by_no` | string | 否 | 默认：`""` |
+| `closed_at` | string (date-time) / null | 否 | — |
+| `finalized_at` | string (date-time) / null | 否 | — |
+| `attendance_record_id` | integer / null | 否 | — |
+| `targets` | CheckinTargetResponse[] | 否 | — |
+| `targets[].student_no` | string | 是 | — |
+| `targets[].student_name` | string | 是 | — |
+| `targets[].signed_at` | string (date-time) / null | 否 | — |
+| `targets[].distance_m` | integer / null | 否 | — |
+| `targets[].on_leave` | boolean | 否 | 默认：`false` |
+| `targets[].status` | string | 否 | 默认：`""` |
+| `targets[].photo_url` | string | 否 | 默认：`""` |
+
+[通用认证与错误处理](api)
+
+---
+
+## 恢复签到（班委及以上）
+
+```http
+POST /api/checkins/{checkin_id}/resume
+```
+
+**访问条件：** 班委及以上
+
+恢复收签到。
+
+和投票一样**不判当前状态、无条件清空**：暂停中过了截止时间的签到，
+这时候状态已经是「已结束」了，按状态判会回一句「没有暂停」；清掉没副作用。
+
+### 路径与查询参数
+
+| 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
+| --- | --- | --- | --- | --- |
+| `checkin_id` | path | 是 | integer | — |
+
+### 响应
+
+**200 · 成功**
+
+媒体类型：`application/json`；模型：`CheckinDetailResponse`。
+
+| 字段路径 | 类型 | 必需 | 说明 / 约束 |
+| --- | --- | --- | --- |
+| `id` | integer | 是 | — |
+| `code` | string | 是 | — |
+| `title` | string | 是 | — |
+| `status` | string | 是 | — |
+| `created_by_name` | string | 否 | 默认：`""` |
+| `created_at` | string (date-time) / null | 否 | — |
+| `start_at` | string (date-time) / null | 否 | — |
+| `end_at` | string (date-time) | 是 | — |
+| `notify_on_start` | boolean | 否 | 默认：`true` |
+| `start_notified_at` | string (date-time) / null | 否 | — |
+| `target_count` | integer | 否 | 默认：`0` |
+| `signed_count` | integer | 否 | 默认：`0` |
+| `link` | string | 否 | 默认：`""` |
+| `remark` | string | 否 | 默认：`""` |
+| `require_photo` | boolean | 否 | 默认：`false` |
+| `camera_only` | boolean | 否 | 默认：`true` |
+| `location` | CheckinLocationResponse / null | 否 | — |
+| `location.lat` | number | 是 | — |
+| `location.lng` | number | 是 | — |
+| `location.radius_m` | integer | 是 | — |
+| `location.name` | string | 否 | 默认：`""` |
+| `created_by_no` | string | 否 | 默认：`""` |
+| `closed_at` | string (date-time) / null | 否 | — |
+| `finalized_at` | string (date-time) / null | 否 | — |
+| `attendance_record_id` | integer / null | 否 | — |
+| `targets` | CheckinTargetResponse[] | 否 | — |
+| `targets[].student_no` | string | 是 | — |
+| `targets[].student_name` | string | 是 | — |
+| `targets[].signed_at` | string (date-time) / null | 否 | — |
+| `targets[].distance_m` | integer / null | 否 | — |
+| `targets[].on_leave` | boolean | 否 | 默认：`false` |
+| `targets[].status` | string | 否 | 默认：`""` |
+| `targets[].photo_url` | string | 否 | 默认：`""` |
+
+[通用认证与错误处理](api)
+
+---
+
+## 提前结束签到（班委及以上）
+
+```http
+POST /api/checkins/{checkin_id}/close
+```
+
+**访问条件：** 班委及以上
+
+### 路径与查询参数
+
+| 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
+| --- | --- | --- | --- | --- |
+| `checkin_id` | path | 是 | integer | — |
+
+### 响应
+
+**200 · 成功**
+
+媒体类型：`application/json`；模型：`CheckinDetailResponse`。
+
+| 字段路径 | 类型 | 必需 | 说明 / 约束 |
+| --- | --- | --- | --- |
+| `id` | integer | 是 | — |
+| `code` | string | 是 | — |
+| `title` | string | 是 | — |
+| `status` | string | 是 | — |
+| `created_by_name` | string | 否 | 默认：`""` |
+| `created_at` | string (date-time) / null | 否 | — |
+| `start_at` | string (date-time) / null | 否 | — |
+| `end_at` | string (date-time) | 是 | — |
+| `notify_on_start` | boolean | 否 | 默认：`true` |
+| `start_notified_at` | string (date-time) / null | 否 | — |
+| `target_count` | integer | 否 | 默认：`0` |
+| `signed_count` | integer | 否 | 默认：`0` |
+| `link` | string | 否 | 默认：`""` |
+| `remark` | string | 否 | 默认：`""` |
+| `require_photo` | boolean | 否 | 默认：`false` |
+| `camera_only` | boolean | 否 | 默认：`true` |
+| `location` | CheckinLocationResponse / null | 否 | — |
+| `location.lat` | number | 是 | — |
+| `location.lng` | number | 是 | — |
+| `location.radius_m` | integer | 是 | — |
+| `location.name` | string | 否 | 默认：`""` |
+| `created_by_no` | string | 否 | 默认：`""` |
+| `closed_at` | string (date-time) / null | 否 | — |
+| `finalized_at` | string (date-time) / null | 否 | — |
+| `attendance_record_id` | integer / null | 否 | — |
+| `targets` | CheckinTargetResponse[] | 否 | — |
+| `targets[].student_no` | string | 是 | — |
+| `targets[].student_name` | string | 是 | — |
+| `targets[].signed_at` | string (date-time) / null | 否 | — |
+| `targets[].distance_m` | integer / null | 否 | — |
+| `targets[].on_leave` | boolean | 否 | 默认：`false` |
+| `targets[].status` | string | 否 | 默认：`""` |
+| `targets[].photo_url` | string | 否 | 默认：`""` |
+
+[通用认证与错误处理](api)
+
+---
+
+## 延长签到截止时间 5 分钟（班委及以上）
+
+```http
+POST /api/checkins/{checkin_id}/extend
+```
+
+**访问条件：** 班委及以上
+
+截止前可反复延长，每次 5 分钟，不设上限。
+
+只能在本来的截止时间到之前操作：已经到点（哪怕还没懒结算）就不算了，
+否则会把一次已经结束的签到重新拉回进行中，和结算结果对不上。
+
+### 路径与查询参数
+
+| 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
+| --- | --- | --- | --- | --- |
+| `checkin_id` | path | 是 | integer | — |
+
+### 响应
+
+**200 · 成功**
+
+媒体类型：`application/json`；模型：`CheckinDetailResponse`。
+
+| 字段路径 | 类型 | 必需 | 说明 / 约束 |
+| --- | --- | --- | --- |
+| `id` | integer | 是 | — |
+| `code` | string | 是 | — |
+| `title` | string | 是 | — |
+| `status` | string | 是 | — |
+| `created_by_name` | string | 否 | 默认：`""` |
+| `created_at` | string (date-time) / null | 否 | — |
+| `start_at` | string (date-time) / null | 否 | — |
+| `end_at` | string (date-time) | 是 | — |
+| `notify_on_start` | boolean | 否 | 默认：`true` |
+| `start_notified_at` | string (date-time) / null | 否 | — |
+| `target_count` | integer | 否 | 默认：`0` |
+| `signed_count` | integer | 否 | 默认：`0` |
+| `link` | string | 否 | 默认：`""` |
+| `remark` | string | 否 | 默认：`""` |
+| `require_photo` | boolean | 否 | 默认：`false` |
+| `camera_only` | boolean | 否 | 默认：`true` |
+| `location` | CheckinLocationResponse / null | 否 | — |
+| `location.lat` | number | 是 | — |
+| `location.lng` | number | 是 | — |
+| `location.radius_m` | integer | 是 | — |
+| `location.name` | string | 否 | 默认：`""` |
+| `created_by_no` | string | 否 | 默认：`""` |
+| `closed_at` | string (date-time) / null | 否 | — |
+| `finalized_at` | string (date-time) / null | 否 | — |
+| `attendance_record_id` | integer / null | 否 | — |
+| `targets` | CheckinTargetResponse[] | 否 | — |
+| `targets[].student_no` | string | 是 | — |
+| `targets[].student_name` | string | 是 | — |
+| `targets[].signed_at` | string (date-time) / null | 否 | — |
+| `targets[].distance_m` | integer / null | 否 | — |
+| `targets[].on_leave` | boolean | 否 | 默认：`false` |
+| `targets[].status` | string | 否 | 默认：`""` |
+| `targets[].photo_url` | string | 否 | 默认：`""` |
+
+[通用认证与错误处理](api)
+
+---
+
+## 提醒还没签到的同学（班委及以上）
+
+```http
+POST /api/checkins/{checkin_id}/remind
+```
+
+**访问条件：** 班委及以上
+
+只给还没签到的人发站内信，已签的、范围外的人都不打扰。
+
+和发布时一样，notify 自己会 commit，必须放在这次请求的事务 commit 之后。
+
+### 路径与查询参数
+
+| 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
+| --- | --- | --- | --- | --- |
+| `checkin_id` | path | 是 | integer | — |
+
+### 响应
+
+**200 · 成功**
+
+媒体类型：`application/json`；模型：`未声明`。
+
+此响应未声明字段模型，请结合接口说明与实际响应使用；不能据此认定为空响应。
+
+[通用认证与错误处理](api)
+
+---
+
+## 签到详情（班委及以上）
+
+```http
+GET /api/checkins/{checkin_id}
+```
+
+**访问条件：** 班委及以上
+
+### 路径与查询参数
+
+| 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
+| --- | --- | --- | --- | --- |
+| `checkin_id` | path | 是 | integer | — |
+
+### 响应
+
+**200 · 成功**
+
+媒体类型：`application/json`；模型：`CheckinDetailResponse`。
+
+| 字段路径 | 类型 | 必需 | 说明 / 约束 |
+| --- | --- | --- | --- |
+| `id` | integer | 是 | — |
+| `code` | string | 是 | — |
+| `title` | string | 是 | — |
+| `status` | string | 是 | — |
+| `created_by_name` | string | 否 | 默认：`""` |
+| `created_at` | string (date-time) / null | 否 | — |
+| `start_at` | string (date-time) / null | 否 | — |
+| `end_at` | string (date-time) | 是 | — |
+| `notify_on_start` | boolean | 否 | 默认：`true` |
+| `start_notified_at` | string (date-time) / null | 否 | — |
+| `target_count` | integer | 否 | 默认：`0` |
+| `signed_count` | integer | 否 | 默认：`0` |
+| `link` | string | 否 | 默认：`""` |
+| `remark` | string | 否 | 默认：`""` |
+| `require_photo` | boolean | 否 | 默认：`false` |
+| `camera_only` | boolean | 否 | 默认：`true` |
+| `location` | CheckinLocationResponse / null | 否 | — |
+| `location.lat` | number | 是 | — |
+| `location.lng` | number | 是 | — |
+| `location.radius_m` | integer | 是 | — |
+| `location.name` | string | 否 | 默认：`""` |
+| `created_by_no` | string | 否 | 默认：`""` |
+| `closed_at` | string (date-time) / null | 否 | — |
+| `finalized_at` | string (date-time) / null | 否 | — |
+| `attendance_record_id` | integer / null | 否 | — |
+| `targets` | CheckinTargetResponse[] | 否 | — |
+| `targets[].student_no` | string | 是 | — |
+| `targets[].student_name` | string | 是 | — |
+| `targets[].signed_at` | string (date-time) / null | 否 | — |
+| `targets[].distance_m` | integer / null | 否 | — |
+| `targets[].on_leave` | boolean | 否 | 默认：`false` |
+| `targets[].status` | string | 否 | 默认：`""` |
+| `targets[].photo_url` | string | 否 | 默认：`""` |
+
+[通用认证与错误处理](api)
+
+---
+
+## 改签到标题（班委及以上）
+
+```http
+PATCH /api/checkins/{checkin_id}
+```
+
+**访问条件：** 班委及以上
+
+列表的「备注」列显示的、关键词搜索搜的，都是这里改的标题。
+
+标题不能清空：空标题在列表里认不出是哪次签到，也没法搜。
+
+### 路径与查询参数
+
+| 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
+| --- | --- | --- | --- | --- |
+| `checkin_id` | path | 是 | integer | — |
+
+### 请求体
+
+媒体类型：`application/json`；请求体必填。
+
+模型：`CheckinTitleUpdate`。表中嵌套字段的必需性以所属对象存在为前提。
+
+| 字段路径 | 类型 | 必需 | 说明 / 约束 |
+| --- | --- | --- | --- |
+| `title` | string | 是 | 签到标题，不能为空；最长长度：`100` |
+
+### 响应
+
+**200 · 成功**
+
+媒体类型：`application/json`；模型：`CheckinDetailResponse`。
+
+| 字段路径 | 类型 | 必需 | 说明 / 约束 |
+| --- | --- | --- | --- |
+| `id` | integer | 是 | — |
+| `code` | string | 是 | — |
+| `title` | string | 是 | — |
+| `status` | string | 是 | — |
+| `created_by_name` | string | 否 | 默认：`""` |
+| `created_at` | string (date-time) / null | 否 | — |
+| `start_at` | string (date-time) / null | 否 | — |
+| `end_at` | string (date-time) | 是 | — |
+| `notify_on_start` | boolean | 否 | 默认：`true` |
+| `start_notified_at` | string (date-time) / null | 否 | — |
+| `target_count` | integer | 否 | 默认：`0` |
+| `signed_count` | integer | 否 | 默认：`0` |
+| `link` | string | 否 | 默认：`""` |
+| `remark` | string | 否 | 默认：`""` |
+| `require_photo` | boolean | 否 | 默认：`false` |
+| `camera_only` | boolean | 否 | 默认：`true` |
+| `location` | CheckinLocationResponse / null | 否 | — |
+| `location.lat` | number | 是 | — |
+| `location.lng` | number | 是 | — |
+| `location.radius_m` | integer | 是 | — |
+| `location.name` | string | 否 | 默认：`""` |
+| `created_by_no` | string | 否 | 默认：`""` |
+| `closed_at` | string (date-time) / null | 否 | — |
+| `finalized_at` | string (date-time) / null | 否 | — |
+| `attendance_record_id` | integer / null | 否 | — |
+| `targets` | CheckinTargetResponse[] | 否 | — |
+| `targets[].student_no` | string | 是 | — |
+| `targets[].student_name` | string | 是 | — |
+| `targets[].signed_at` | string (date-time) / null | 否 | — |
+| `targets[].distance_m` | integer / null | 否 | — |
+| `targets[].on_leave` | boolean | 否 | 默认：`false` |
+| `targets[].status` | string | 否 | 默认：`""` |
+| `targets[].photo_url` | string | 否 | 默认：`""` |
+
+[通用认证与错误处理](api)
+
+---
+
+## 删除一次签到（班委及以上）
+
+```http
+DELETE /api/checkins/{checkin_id}
+```
+
+**访问条件：** 班委及以上
+
+删掉签到本身、签到照片，以及结算时生成的那条考勤记录。
+
+反过来，在考勤列表里删那条生成的考勤也会连这次签到一起删
+（见 attendance.delete_attendance），两边都不留指空的数据。
+
+### 路径与查询参数
+
+| 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
+| --- | --- | --- | --- | --- |
+| `checkin_id` | path | 是 | integer | — |
+
+### 响应
+
+**200 · 成功**
+
+媒体类型：`application/json`；模型：`未声明`。
+
+此响应未声明字段模型，请结合接口说明与实际响应使用；不能据此认定为空响应。
+
+[通用认证与错误处理](api)
+
+---
+
+## 打包下载签到照片（班委及以上）
+
+```http
+GET /api/checkins/{checkin_id}/photos/export
+```
+
+**访问条件：** 班委及以上
+
+把这次签到的照片打成一个 zip：学号_姓名.jpg
+
+为什么要整包下：核对材料时一张张点开太慢，手机上更是十几秒一次。
+盘上文件没了的跳过（签到照片会被清理，库里的 photo_file 可能指着旧名字）；
+一个都没剩下就明说，别给一个空压缩包让人以为下载失败。
+
+### 路径与查询参数
+
+| 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
+| --- | --- | --- | --- | --- |
+| `checkin_id` | path | 是 | integer | — |
+
+### 响应
+
+**200 · 成功**
+
+媒体类型：`application/json`；模型：`未声明`。
+
+此响应未声明字段模型，请结合接口说明与实际响应使用；不能据此认定为空响应。
+
+[通用认证与错误处理](api)
+
+---
+
+## 查看签到照片（班委及以上）
+
+```http
+GET /api/checkins/{checkin_id}/targets/{student_no}/photo
+```
+
+**访问条件：** 班委及以上
+
+### 路径与查询参数
+
+| 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
+| --- | --- | --- | --- | --- |
+| `checkin_id` | path | 是 | integer | — |
+| `student_no` | path | 是 | string | — |
+
+### 响应
+
+**200 · 成功**
+
+媒体类型：`application/json`；模型：`未声明`。
+
+此响应未声明字段模型，请结合接口说明与实际响应使用；不能据此认定为空响应。
+
+[通用认证与错误处理](api)
+
+---
+
+## 先上传签到照片（需登录且在范围内）
+
+```http
+POST /api/checkins/public/{code}/photo
+```
+
+**访问条件：** 需登录；需绑定学生档案
+
+选中照片就传上来，不等点「签到」。
+
+**不能**把文件声明成 `File(...)` 参数：FastAPI 会先收完整个请求体才进函数，
+那样记下的是「传完」时间。这里一进函数就先取时间，作为上传开始时间签进
+令牌；截止前开始传的，哪怕传完已经过点，签到接口也会认。
+
+### 路径与查询参数
+
+| 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
+| --- | --- | --- | --- | --- |
+| `code` | path | 是 | string | — |
+
+### 响应
+
+**200 · 成功**
+
+媒体类型：`application/json`；模型：`未声明`。
+
+此响应未声明字段模型，请结合接口说明与实际响应使用；不能据此认定为空响应。
+
+[通用认证与错误处理](api)
+
+---
+
+## 学生签到（需登录且在范围内）
+
+```http
+POST /api/checkins/public/{code}/sign
+```
+
+**访问条件：** 需登录；需绑定学生档案
+
+### 路径与查询参数
+
+| 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
+| --- | --- | --- | --- | --- |
+| `code` | path | 是 | string | — |
+
+### 请求体
+
+媒体类型：`application/x-www-form-urlencoded`；请求体可省略。
+
+模型：`Body_sign_checkin_api_checkins_public__code__sign_post`。表中嵌套字段的必需性以所属对象存在为前提。
+
+| 字段路径 | 类型 | 必需 | 说明 / 约束 |
+| --- | --- | --- | --- |
+| `lat` | number / null | 否 | GCJ-02 纬度 |
+| `lng` | number / null | 否 | GCJ-02 经度 |
+| `photo_token` | string / null | 否 | 先上传照片拿到的令牌 |
+
+### 响应
+
+**200 · 成功**
+
+媒体类型：`application/json`；模型：`CheckinPublicResponse`。
+
+| 字段路径 | 类型 | 必需 | 说明 / 约束 |
+| --- | --- | --- | --- |
+| `code` | string | 是 | — |
+| `title` | string | 是 | — |
+| `remark` | string | 否 | 默认：`""` |
+| `status` | string | 是 | — |
+| `created_by_name` | string | 否 | 默认：`""` |
+| `created_at` | string (date-time) / null | 否 | — |
+| `start_at` | string (date-time) / null | 否 | — |
+| `end_at` | string (date-time) | 是 | — |
+| `require_photo` | boolean | 否 | 默认：`false` |
+| `camera_only` | boolean | 否 | 默认：`true` |
+| `location` | CheckinLocationResponse / null | 否 | — |
+| `location.lat` | number | 是 | — |
+| `location.lng` | number | 是 | — |
+| `location.radius_m` | integer | 是 | — |
+| `location.name` | string | 否 | 默认：`""` |
+| `target_count` | integer | 否 | 默认：`0` |
+| `link` | string | 否 | 默认：`""` |
+| `is_login` | boolean | 否 | 默认：`false` |
+| `is_target` | boolean | 否 | 默认：`false` |
+| `can_sign` | boolean | 否 | 默认：`false` |
+| `grace_until` | string (date-time) / null | 否 | — |
+| `signed_at` | string (date-time) / null | 否 | — |
+| `my_distance_m` | integer / null | 否 | — |
+| `on_leave` | boolean | 否 | 默认：`false` |
+
+[通用认证与错误处理](api)
+
+---
