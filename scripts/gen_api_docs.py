@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""从 FastAPI 的 OpenAPI 描述生成 docs/api.md
+"""从 FastAPI 的 OpenAPI 描述生成共享帮助文档 content/api.md
 
 用法（仓库根目录）：
 
@@ -22,7 +22,7 @@ from fastapi import FastAPI  # noqa: E402
 from app.api import api_router  # noqa: E402
 from app.config import settings  # noqa: E402
 
-OUT = ROOT / "docs" / "api.md"
+OUT = ROOT / "frontend" / "src" / "help" / "content" / "api.md"
 
 # 全局都会出现的错误码，不在每个接口下面重复占篇幅
 _COMMON_RESPONSES = {
