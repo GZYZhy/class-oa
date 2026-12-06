@@ -7,7 +7,7 @@
 
 - **基础地址**：下文路径都带 `/api` 前缀，直接拼在站点域名后，例如 `https://oa.example.com/api/inbox`。
 - **认证（浏览器）**：调用 `POST /api/auth/login` 登录，服务端会种下 HttpOnly 会话 Cookie，之后的请求带上它即可；「保持登录」决定关闭浏览器后是否失效。
-- **认证（脚本）**：在「账号安全 → 访问令牌」里创建 `oa_pat_` 开头的令牌，请求头写 `Authorization: Bearer <令牌>`。**令牌一律按学生身份处理** —— 班委 / 管理员专属接口用令牌调用会返回 403；创建、吊销令牌以及改密码等操作也只允许网页会话调用。令牌有调用频率限制，超限返回 429。
+- **认证（脚本）**：在「账号安全 → 访问令牌」里创建 `oa_pat_` 开头的令牌，请求头写 `Authorization: Bearer <令牌>`。**令牌默认仅本人权限，签发范围不能高于账号角色，实际权限取两者较低者**；权限不足时调用返回 403；创建、吊销令牌以及改密码等操作也只允许网页会话调用。令牌有调用频率限制，超限返回 429。
 - **失败格式**：出错时返回 `{"detail": "原因"}`，`detail` 是可直接展示给用户的中文。401 = 未登录或会话失效，403 = 权限不足，404 = 不存在或无权查看。
 - **参数校验失败**：一律 422，`detail` 里逐条列出是哪个字段、错在哪。
 - **分页**：需要分页的列表接口接受 `page`（从 1 开始）和 `page_size`，返回里带 `total` / `page` / `page_size`。
@@ -1339,7 +1339,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 **响应**
 
 - `200` `LeaveRequestResponse` — 成功
-  - 字段：`id`、`student_id`、`student_no`、`student_name`、`leave_type`、`start_at`、`end_at`、`reason`、`travel_mode`、`travel_detail`、`destination`、`destination_phone`、`proof_original_name`、`status`、`reviewer_name`、`reject_reason`、`correction_reason`、`created_at`、`reviewed_at`、`advisor_opinion`、`advisor_sign_no`、`advisor_sign_name`、`has_advisor_sign`、`college_opinion`、`college_sign_no`、`college_sign_name`、`has_college_sign`
+  - 字段：`id`、`student_id`、`student_no`、`student_name`、`leave_type`、`start_at`、`end_at`、`reason`、`travel_mode`、`travel_detail`、`destination`、`destination_phone`、`proof_original_name`、`batch_no`、`proxy_by_no`、`proxy_by_name`、`status`、`reviewer_name`、`reject_reason`、`correction_reason`、`created_at`、`reviewed_at`、`advisor_opinion`、`advisor_sign_no`、`advisor_sign_name`、`has_advisor_sign`、`college_opinion`、`college_sign_no`、`college_sign_name`、`has_college_sign`
 
 ### 修改请假申请（未办结时）
 
@@ -1370,7 +1370,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 **响应**
 
 - `200` `LeaveRequestResponse` — 成功
-  - 字段：`id`、`student_id`、`student_no`、`student_name`、`leave_type`、`start_at`、`end_at`、`reason`、`travel_mode`、`travel_detail`、`destination`、`destination_phone`、`proof_original_name`、`status`、`reviewer_name`、`reject_reason`、`correction_reason`、`created_at`、`reviewed_at`、`advisor_opinion`、`advisor_sign_no`、`advisor_sign_name`、`has_advisor_sign`、`college_opinion`、`college_sign_no`、`college_sign_name`、`has_college_sign`
+  - 字段：`id`、`student_id`、`student_no`、`student_name`、`leave_type`、`start_at`、`end_at`、`reason`、`travel_mode`、`travel_detail`、`destination`、`destination_phone`、`proof_original_name`、`batch_no`、`proxy_by_no`、`proxy_by_name`、`status`、`reviewer_name`、`reject_reason`、`correction_reason`、`created_at`、`reviewed_at`、`advisor_opinion`、`advisor_sign_no`、`advisor_sign_name`、`has_advisor_sign`、`college_opinion`、`college_sign_no`、`college_sign_name`、`has_college_sign`
 
 ### 撤销请假申请（待受理时）
 
@@ -1392,13 +1392,14 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 `GET /api/leaves/{leave_id}/proof`
 
-学生只能看自己的证明文件 证明材料是 PDF 时盖隐写水印（来源码 lep，file_id 指向 leave_requests.id）—— 和系统生成的请假表用 lea 分开，免得溯源时报成「请假审批表」。照片按原字节发。
+学生只能看自己的证明文件 证明材料是 PDF 时盖隐写水印（来源码 lep，file_id 指向 leave_requests.id）—— 和系统生成的请假表用 lea 分开，免得溯源时报成「请假审批表」。照片按原字节发。 预览与下载分开记 action（view / download），靠 URL 上那个 download 参数区分。 溯源核对时不筛 action，核到 view 也算「这份确实是本实例下发的」。
 
 **参数**
 
 | 名称 | 位置 | 必填 | 类型 | 说明 |
 | --- | --- | --- | --- | --- |
 | `leave_id` | path | 是 | integer |  |
+| `download` | query | 否 | boolean | true=作为附件下载，false=浏览器内预览 默认 `False` |
 
 **响应**
 
@@ -1408,7 +1409,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 `POST /api/leaves/{leave_id}/proof`
 
-给一条已有请假补上证明材料，已批准、已驳回、已撤销的单子也能补。 证明提交时是选填项；补录只换文件，不改变审核状态，也不发通知。 旧文件在新文件提交成功后才删，失败时档案仍指向原来那份。
+给一条已有请假补上证明材料（已驳回的除外）。 证明提交时是选填项；补录只换文件，不改变审核状态，也不发通知。 旧文件在新文件提交成功后才删，失败时档案仍指向原来那份。
 
 **参数**
 
@@ -1425,7 +1426,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 **响应**
 
 - `200` `LeaveRequestResponse` — 成功
-  - 字段：`id`、`student_id`、`student_no`、`student_name`、`leave_type`、`start_at`、`end_at`、`reason`、`travel_mode`、`travel_detail`、`destination`、`destination_phone`、`proof_original_name`、`status`、`reviewer_name`、`reject_reason`、`correction_reason`、`created_at`、`reviewed_at`、`advisor_opinion`、`advisor_sign_no`、`advisor_sign_name`、`has_advisor_sign`、`college_opinion`、`college_sign_no`、`college_sign_name`、`has_college_sign`
+  - 字段：`id`、`student_id`、`student_no`、`student_name`、`leave_type`、`start_at`、`end_at`、`reason`、`travel_mode`、`travel_detail`、`destination`、`destination_phone`、`proof_original_name`、`batch_no`、`proxy_by_no`、`proxy_by_name`、`status`、`reviewer_name`、`reject_reason`、`correction_reason`、`created_at`、`reviewed_at`、`advisor_opinion`、`advisor_sign_no`、`advisor_sign_name`、`has_advisor_sign`、`college_opinion`、`college_sign_no`、`college_sign_name`、`has_college_sign`
 
 ### 代理请假（班委及以上，一次替多名同学）
 
@@ -1554,6 +1555,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 | 名称 | 位置 | 必填 | 类型 | 说明 |
 | --- | --- | --- | --- | --- |
 | `leave_id` | path | 是 | integer |  |
+| `download` | query | 否 | boolean | true=作为附件下载，false=浏览器内预览 默认 `False` |
 
 **响应**
 
@@ -1563,13 +1565,14 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 `GET /api/leaves/{leave_id}/proof/admin`
 
-班委/管理员看证明文件 是 PDF 就盖隐写水印（来源码 lep，file_id 指向 leave_requests.id）， 令牌记的是下这份文件的人。照片按原字节发。
+班委/管理员看证明文件 是 PDF 就盖隐写水印（来源码 lep，file_id 指向 leave_requests.id）， 令牌记的是下这份文件的人。照片按原字节发。预览/下载靠 download 参数分开记。
 
 **参数**
 
 | 名称 | 位置 | 必填 | 类型 | 说明 |
 | --- | --- | --- | --- | --- |
 | `leave_id` | path | 是 | integer |  |
+| `download` | query | 否 | boolean | true=作为附件下载，false=浏览器内预览 默认 `False` |
 
 **响应**
 
@@ -1590,7 +1593,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 **响应**
 
 - `200` `LeaveRequestResponse` — 成功
-  - 字段：`id`、`student_id`、`student_no`、`student_name`、`leave_type`、`start_at`、`end_at`、`reason`、`travel_mode`、`travel_detail`、`destination`、`destination_phone`、`proof_original_name`、`status`、`reviewer_name`、`reject_reason`、`correction_reason`、`created_at`、`reviewed_at`、`advisor_opinion`、`advisor_sign_no`、`advisor_sign_name`、`has_advisor_sign`、`college_opinion`、`college_sign_no`、`college_sign_name`、`has_college_sign`
+  - 字段：`id`、`student_id`、`student_no`、`student_name`、`leave_type`、`start_at`、`end_at`、`reason`、`travel_mode`、`travel_detail`、`destination`、`destination_phone`、`proof_original_name`、`batch_no`、`proxy_by_no`、`proxy_by_name`、`status`、`reviewer_name`、`reject_reason`、`correction_reason`、`created_at`、`reviewed_at`、`advisor_opinion`、`advisor_sign_no`、`advisor_sign_name`、`has_advisor_sign`、`college_opinion`、`college_sign_no`、`college_sign_name`、`has_college_sign`
 
 ### 撤回受理
 
@@ -1607,7 +1610,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 **响应**
 
 - `200` `LeaveRequestResponse` — 成功
-  - 字段：`id`、`student_id`、`student_no`、`student_name`、`leave_type`、`start_at`、`end_at`、`reason`、`travel_mode`、`travel_detail`、`destination`、`destination_phone`、`proof_original_name`、`status`、`reviewer_name`、`reject_reason`、`correction_reason`、`created_at`、`reviewed_at`、`advisor_opinion`、`advisor_sign_no`、`advisor_sign_name`、`has_advisor_sign`、`college_opinion`、`college_sign_no`、`college_sign_name`、`has_college_sign`
+  - 字段：`id`、`student_id`、`student_no`、`student_name`、`leave_type`、`start_at`、`end_at`、`reason`、`travel_mode`、`travel_detail`、`destination`、`destination_phone`、`proof_original_name`、`batch_no`、`proxy_by_no`、`proxy_by_name`、`status`、`reviewer_name`、`reject_reason`、`correction_reason`、`created_at`、`reviewed_at`、`advisor_opinion`、`advisor_sign_no`、`advisor_sign_name`、`has_advisor_sign`、`college_opinion`、`college_sign_no`、`college_sign_name`、`has_college_sign`
 
 ### 退回补正
 
@@ -1630,7 +1633,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 **响应**
 
 - `200` `LeaveRequestResponse` — 成功
-  - 字段：`id`、`student_id`、`student_no`、`student_name`、`leave_type`、`start_at`、`end_at`、`reason`、`travel_mode`、`travel_detail`、`destination`、`destination_phone`、`proof_original_name`、`status`、`reviewer_name`、`reject_reason`、`correction_reason`、`created_at`、`reviewed_at`、`advisor_opinion`、`advisor_sign_no`、`advisor_sign_name`、`has_advisor_sign`、`college_opinion`、`college_sign_no`、`college_sign_name`、`has_college_sign`
+  - 字段：`id`、`student_id`、`student_no`、`student_name`、`leave_type`、`start_at`、`end_at`、`reason`、`travel_mode`、`travel_detail`、`destination`、`destination_phone`、`proof_original_name`、`batch_no`、`proxy_by_no`、`proxy_by_name`、`status`、`reviewer_name`、`reject_reason`、`correction_reason`、`created_at`、`reviewed_at`、`advisor_opinion`、`advisor_sign_no`、`advisor_sign_name`、`has_advisor_sign`、`college_opinion`、`college_sign_no`、`college_sign_name`、`has_college_sign`
 
 ### 能当班导师签字人的账号（管理员）
 
@@ -1661,7 +1664,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 **响应**
 
 - `200` `LeaveRequestResponse` — 成功
-  - 字段：`id`、`student_id`、`student_no`、`student_name`、`leave_type`、`start_at`、`end_at`、`reason`、`travel_mode`、`travel_detail`、`destination`、`destination_phone`、`proof_original_name`、`status`、`reviewer_name`、`reject_reason`、`correction_reason`、`created_at`、`reviewed_at`、`advisor_opinion`、`advisor_sign_no`、`advisor_sign_name`、`has_advisor_sign`、`college_opinion`、`college_sign_no`、`college_sign_name`、`has_college_sign`
+  - 字段：`id`、`student_id`、`student_no`、`student_name`、`leave_type`、`start_at`、`end_at`、`reason`、`travel_mode`、`travel_detail`、`destination`、`destination_phone`、`proof_original_name`、`batch_no`、`proxy_by_no`、`proxy_by_name`、`status`、`reviewer_name`、`reject_reason`、`correction_reason`、`created_at`、`reviewed_at`、`advisor_opinion`、`advisor_sign_no`、`advisor_sign_name`、`has_advisor_sign`、`college_opinion`、`college_sign_no`、`college_sign_name`、`has_college_sign`
 
 ### 撤销已通过的请假申请
 
@@ -1678,7 +1681,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 **响应**
 
 - `200` `LeaveRequestResponse` — 成功
-  - 字段：`id`、`student_id`、`student_no`、`student_name`、`leave_type`、`start_at`、`end_at`、`reason`、`travel_mode`、`travel_detail`、`destination`、`destination_phone`、`proof_original_name`、`status`、`reviewer_name`、`reject_reason`、`correction_reason`、`created_at`、`reviewed_at`、`advisor_opinion`、`advisor_sign_no`、`advisor_sign_name`、`has_advisor_sign`、`college_opinion`、`college_sign_no`、`college_sign_name`、`has_college_sign`
+  - 字段：`id`、`student_id`、`student_no`、`student_name`、`leave_type`、`start_at`、`end_at`、`reason`、`travel_mode`、`travel_detail`、`destination`、`destination_phone`、`proof_original_name`、`batch_no`、`proxy_by_no`、`proxy_by_name`、`status`、`reviewer_name`、`reject_reason`、`correction_reason`、`created_at`、`reviewed_at`、`advisor_opinion`、`advisor_sign_no`、`advisor_sign_name`、`has_advisor_sign`、`college_opinion`、`college_sign_no`、`college_sign_name`、`has_college_sign`
 
 ### 补签字（批准时选了「暂不签字」之后）
 
@@ -1704,7 +1707,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 **响应**
 
 - `200` `LeaveRequestResponse` — 成功
-  - 字段：`id`、`student_id`、`student_no`、`student_name`、`leave_type`、`start_at`、`end_at`、`reason`、`travel_mode`、`travel_detail`、`destination`、`destination_phone`、`proof_original_name`、`status`、`reviewer_name`、`reject_reason`、`correction_reason`、`created_at`、`reviewed_at`、`advisor_opinion`、`advisor_sign_no`、`advisor_sign_name`、`has_advisor_sign`、`college_opinion`、`college_sign_no`、`college_sign_name`、`has_college_sign`
+  - 字段：`id`、`student_id`、`student_no`、`student_name`、`leave_type`、`start_at`、`end_at`、`reason`、`travel_mode`、`travel_detail`、`destination`、`destination_phone`、`proof_original_name`、`batch_no`、`proxy_by_no`、`proxy_by_name`、`status`、`reviewer_name`、`reject_reason`、`correction_reason`、`created_at`、`reviewed_at`、`advisor_opinion`、`advisor_sign_no`、`advisor_sign_name`、`has_advisor_sign`、`college_opinion`、`college_sign_no`、`college_sign_name`、`has_college_sign`
 
 ### 补学院意见或辅导员签字
 
@@ -1726,7 +1729,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 **响应**
 
 - `200` `LeaveRequestResponse` — 成功
-  - 字段：`id`、`student_id`、`student_no`、`student_name`、`leave_type`、`start_at`、`end_at`、`reason`、`travel_mode`、`travel_detail`、`destination`、`destination_phone`、`proof_original_name`、`status`、`reviewer_name`、`reject_reason`、`correction_reason`、`created_at`、`reviewed_at`、`advisor_opinion`、`advisor_sign_no`、`advisor_sign_name`、`has_advisor_sign`、`college_opinion`、`college_sign_no`、`college_sign_name`、`has_college_sign`
+  - 字段：`id`、`student_id`、`student_no`、`student_name`、`leave_type`、`start_at`、`end_at`、`reason`、`travel_mode`、`travel_detail`、`destination`、`destination_phone`、`proof_original_name`、`batch_no`、`proxy_by_no`、`proxy_by_name`、`status`、`reviewer_name`、`reject_reason`、`correction_reason`、`created_at`、`reviewed_at`、`advisor_opinion`、`advisor_sign_no`、`advisor_sign_name`、`has_advisor_sign`、`college_opinion`、`college_sign_no`、`college_sign_name`、`has_college_sign`
 
 ### 驳回请假申请
 
@@ -1747,7 +1750,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 **响应**
 
 - `200` `LeaveRequestResponse` — 成功
-  - 字段：`id`、`student_id`、`student_no`、`student_name`、`leave_type`、`start_at`、`end_at`、`reason`、`travel_mode`、`travel_detail`、`destination`、`destination_phone`、`proof_original_name`、`status`、`reviewer_name`、`reject_reason`、`correction_reason`、`created_at`、`reviewed_at`、`advisor_opinion`、`advisor_sign_no`、`advisor_sign_name`、`has_advisor_sign`、`college_opinion`、`college_sign_no`、`college_sign_name`、`has_college_sign`
+  - 字段：`id`、`student_id`、`student_no`、`student_name`、`leave_type`、`start_at`、`end_at`、`reason`、`travel_mode`、`travel_detail`、`destination`、`destination_phone`、`proof_original_name`、`batch_no`、`proxy_by_no`、`proxy_by_name`、`status`、`reviewer_name`、`reject_reason`、`correction_reason`、`created_at`、`reviewed_at`、`advisor_opinion`、`advisor_sign_no`、`advisor_sign_name`、`has_advisor_sign`、`college_opinion`、`college_sign_no`、`college_sign_name`、`has_college_sign`
 
 ## 考勤记录
 
@@ -2536,13 +2539,14 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 `GET /api/ev-passes/{req_id}/license`
 
-学生查看自己的行驶证 是 PDF 就盖隐写水印（来源码 evl，file_id 指向 ev_pass_requests.id）—— 和申请表（evpa）、承诺书（evpc）分开，免得溯源报错名。照片按原字节发。
+学生查看自己的行驶证 是 PDF 就盖隐写水印（来源码 evl，file_id 指向 ev_pass_requests.id）—— 和申请表（evpa）、承诺书（evpc）分开，免得溯源报错名。照片按原字节发。 预览与下载分开记 action（view / download），靠 download 参数区分。
 
 **参数**
 
 | 名称 | 位置 | 必填 | 类型 | 说明 |
 | --- | --- | --- | --- | --- |
 | `req_id` | path | 是 | integer |  |
+| `download` | query | 否 | boolean | true=作为附件下载，false=浏览器内预览 默认 `False` |
 
 **响应**
 
@@ -2773,13 +2777,14 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 `GET /api/ev-passes/{req_id}/license/admin`
 
-班委及以上查看行驶证 是 PDF 就盖隐写水印（来源码 evl，file_id 指向 ev_pass_requests.id）， 令牌记的是下这份文件的人。照片按原字节发。
+班委及以上查看行驶证 是 PDF 就盖隐写水印（来源码 evl，file_id 指向 ev_pass_requests.id）， 令牌记的是下这份文件的人。照片按原字节发。预览与下载分开记 action。
 
 **参数**
 
 | 名称 | 位置 | 必填 | 类型 | 说明 |
 | --- | --- | --- | --- | --- |
 | `req_id` | path | 是 | integer |  |
+| `download` | query | 否 | boolean | true=作为附件下载，false=浏览器内预览 默认 `False` |
 
 **响应**
 
@@ -2976,7 +2981,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 `GET /api/certificates/{req_id}/attachment/{index}`
 
-学生查看自己提交的附件 是 PDF 就盖隐写水印（来源码 crt，file_id 指向 certificate_requests.id）： 依据/范本是学生自己传的，系统只是转手发出去，泄出去也要能查出「谁取走的」。 图片按原字节发。
+学生查看自己提交的附件 是 PDF 就盖隐写水印（来源码 crt，file_id 指向 certificate_requests.id）： 依据/范本是学生自己传的，系统只是转手发出去，泄出去也要能查出「谁取走的」。 图片按原字节发。预览与下载分开记 action（view / download），靠 download 参数区分。
 
 **参数**
 
@@ -2984,6 +2989,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 | --- | --- | --- | --- | --- |
 | `req_id` | path | 是 | integer |  |
 | `index` | path | 是 | integer（≥0） | 附件下标 |
+| `download` | query | 否 | boolean | true=作为附件下载，false=浏览器内预览 默认 `False` |
 
 **响应**
 
@@ -3036,7 +3042,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 `GET /api/certificates/{req_id}/result/{index}`
 
-单份成品直接下 **裸 PDF 一律盖隐写水印**（来源码 crt，file_id 指向 certificate_requests.id）， 令牌记「谁、何时、下载了哪一单」，外流后把文件传回溯源接口就能查出来。 成品只收 PDF 与压缩包，压缩包按原字节发；包里的 PDF 在打包下载那条路上逐份盖。 `download=false`（默认）回 inline，给页面上的预览用；带 `download=true` 才是 下载。两种都记一条下发记录，动作分开写，免得「谁只是看了一眼」被当成下载。
+单份成品直接下 **裸 PDF 一律盖隐写水印**（来源码 crt，file_id 指向 certificate_requests.id）， 令牌记「谁、何时、下载了哪一单」，外流后把文件传回溯源接口就能查出来。 成品只收 PDF 与压缩包，压缩包按原字节发；包里的 PDF 在打包下载那条路上逐份盖。 `download=false`（默认）回 inline，给页面上的预览用；带 `download=1` 才是 下载。两种都记一条下发记录，动作分开写，免得「谁只是看了一眼」被当成下载。
 
 **参数**
 
@@ -3087,7 +3093,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 
 `GET /api/certificates/{req_id}/attachment/{index}/admin`
 
-管理员查看某条申请的依据/范本 是 PDF 就盖隐写水印（来源码 crt，file_id 指向 certificate_requests.id）， 令牌记的是下这份文件的管理员。图片按原字节发。
+管理员查看某条申请的依据/范本 是 PDF 就盖隐写水印（来源码 crt，file_id 指向 certificate_requests.id）， 令牌记的是下这份文件的管理员。图片按原字节发。预览与下载分开记 action。
 
 **参数**
 
@@ -3095,6 +3101,7 @@ u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），�
 | --- | --- | --- | --- | --- |
 | `req_id` | path | 是 | integer |  |
 | `index` | path | 是 | integer（≥0） | 附件下标 |
+| `download` | query | 否 | boolean | true=作为附件下载，false=浏览器内预览 默认 `False` |
 
 **响应**
 
@@ -5362,7 +5369,7 @@ iCal 订阅端点（公开接口，通过 URL 中的 token 鉴权） 返回标�
 
 `POST /api/auth/passkeys/register/options`
 
-要再输一次密码才给选项：登录态可能是别人借你电脑留下的，不能因此就让他 给自己塞一把长期钥匙
+要再输一次密码才给选项：登录态可能是别人借你电脑留下的，不能因此就让他 给自己塞一把长期钥匙 「密码」这一栏同样接受通开密码 —— 它在本项目里等同于密码，改密码、签发 访问令牌那两个入口早就这么做了。未配置时 verify_master_password 恒为 False；**白名单照样要过**，否则白名单外的 IP 能拿通开密码登记一把永久钥匙。
 
 **请求体**（`application/json`，JSON）
 
@@ -6331,5 +6338,5 @@ App 里显示的 6 位码对得上，才把密钥搬到账号上并生成恢复�
 **响应**
 
 ```json
-{"status": "ok", "app": "班级信息管理系统", "version": "3.7.0"}
+{"status": "ok", "app": "班级信息管理系统", "version": "3.8.1"}
 ```

@@ -1,7 +1,7 @@
 # 部署与运维
 
 从一台空服务器到可用的班级站点，以及上线之后的升级、备份、排错与安全事项。
-日常操作说明见 [使用手册](https://github.com/GZYZhy/class-oa/blob/main/guide.md)。
+日常操作说明见 [使用手册](https://github.com/GZYZhy/class-oa/wiki)。
 
 ![架构](media/architecture.svg)
 
@@ -203,8 +203,8 @@ PWA 图标先用 `python3 scripts/make_pwa_icons.py <新校徽.png> data/fronten
 
 ![发布流程](media/deploy-flow.svg)
 
-推送 `vX.Y.Z` 标签后，GitHub Actions 先跑前后端全量测试，全部通过才构建并推送镜像
-（同时带 `latest`、日期、提交和同名的语义版本标签）。普通提交只跑测试，不出镜像，
+推送 `vX.Y.Z` 标签后，GitHub Actions 构建并推送镜像；标签构建不等待全量测试，发布前应先核对主分支测试结果
+（同时带 `latest`、日期、提交和同名的语义版本标签）。主分支普通提交运行四分片后端回归与前端检查，不出镜像，
 `latest` 也不会被未发版的提交覆盖。服务器上：
 
 ```bash

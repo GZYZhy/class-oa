@@ -12,7 +12,6 @@ on:
     # 纯文档改动不影响测试结果，不占这十几分钟
     paths-ignore:
       - "**.md"
-      - "docs/**"
       - ".env.example"
       - ".gitignore"
   pull_request:

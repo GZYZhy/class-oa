@@ -1,114 +1,99 @@
 <h1 align="center">班级信息管理系统</h1>
 
 <p align="center">
-  面向班级、年级、院系等基层单位的轻量信息管理系统：名单、考勤、成绩、通知、投票、收集、办件、消息推送。<br>
-  为弱网与手机端优化，一条命令部署，同一组镜像可以服务多个单位。
+  名单、日程、通知、投票、收集与办件，让班级日常事务有处可查、有序办理。
 </p>
-
-![首页](docs/images/home-dashboard.png)
-
-## 为什么是它
-
-- **一个站点覆盖日常**：学生名册、课堂点名与抽签、考勤、成绩、通知公告、
-  投票表决、投票收集、请假与证明、数据导出、操作日志，都在同一套权限体系里。
-- **弱网与手机优先**：首屏资源按需加载，图片进入视口才下载，表格在手机上可滑动；
-  页面可以「添加到主屏幕」，接近原生应用。
-- **隐私内置**：照片与附件经鉴权接口下发；名单与审批页盖有「姓名@班级 日期」水印；
-  隐私数据不进镜像，全部落在可备份的数据卷里。
-- **登录方式可叠**：密码、通行密钥（指纹 / 面容 / Windows Hello）、
-  可选二次验证（邮箱验证码 / TOTP），另备一次性恢复码。
-- **可复制**：同一组镜像、换一份配置就是另一个单位的站点，互不影响。
-
-## 功能
-
-| 模块 | 说明 |
-|---|---|
-| 学生信息 | 筛选、排序、详情、备注、批量导入 Excel 与照片 |
-| 考勤 | 点名自动跳过已批准请假，结果可改、可备注（按备注搜索）、可导出；支持 Excel 导入和全勤名单 |
-| 分类统计 | 性别、民族、政治面貌、宿舍、贫困生、高考分数段 |
-| 成绩 | Excel 录入、预览核对、逐格改分、按考试名搜索，学生只看自己的 |
-| 日程 | 周视图、重复日程、课表导入、iCal 订阅与提醒；支持关联通知、投票、收集、签到和资料 |
-| 通知公告 | Markdown 正文、附件、已读名单、RSS 订阅；文件公开按标题或文号片段搜索 |
-| 投票表决 | 问卷或选票模式；问卷多题、单选 / 多选 / 确认题，选票支持候选人、同意/不同意/弃权、另选他人和 PDF 导出；记名 / 不记名、定向范围、复用旧卷、共同管理、满员通知和结果发布 |
-| 投票收集 | 单选/多选/确认题/短文本/长文本/图片/评分，每人多份、竞争名额、匿名、撤回、复用旧卷与范围、Excel 导出；支持共同管理和满员通知 |
-| 办事中心 | 请假、电动车通行证、证明开具、意见反馈，带受理与补正 |
-| 数据导出 | 名单 Excel 或带水印的个人信息表 PDF，管理员审批 |
-| 消息 | 站内信必达；浏览器通知、Bark、邮件、Webhook 可选 |
-| 系统管理 | 账号与角色、IP 封禁、操作日志、文件访问溯源、数据体检、资料分类排序 |
 
 <p align="center">
-  <img src="docs/images/roster.png" width="49%" alt="学生名单">
-  &nbsp;
-  <img src="docs/images/vote-list.png" width="49%" alt="投票收集">
-</p>
-<p align="center">
-  <img src="docs/images/leave.png" width="49%" alt="请假申请">
-  &nbsp;
-  <img src="docs/images/schedule.png" width="49%" alt="我的日程">
+  <a href="https://github.com/GZYZhy/class-oa/wiki"><strong>完整文档</strong></a> ·
+  <a href="https://github.com/GZYZhy/class-oa/wiki/deployment">部署与运维</a> ·
+  <a href="https://github.com/GZYZhy/class-oa/wiki/api">API 参考</a> ·
+  <a href="#快速开始">快速开始</a>
 </p>
 
-## 适用范围与定制
+![系统首页：近期事项、今日日程与天气](frontend/public/help-media/home-dashboard.webp)
 
-系统不只为单个班级设计。班级、年级、院系这类基层单位共用同一套结构——
-成员名册、按角色的权限、通知与投票、办件审批、数据导出；同一组镜像可以部署多份实例，
-分别服务不同单位，数据彼此隔离。
+<p align="center"><sub>截图来自独立演示环境，姓名、学号与业务记录均为虚构数据。</sub></p>
 
-办件的业务差异很大：请假、证明、电动车通行证、意见反馈只是内置的几类，
-不同单位往往有自己的表单、审批链和产出材料。**新增或修改办件需要改代码**，不是配置能完成的。
-如需有偿个性化定制办件，或进行其他定制化开发，请联系开发者：
-[hanyu-zh@foxmail.com](mailto:hanyu-zh@foxmail.com)。
+## 一套系统，处理日常班务
+
+面向班级、年级、院系等基层单位。学生查看自己的信息、参与事务与提交申请；班委整理班务；管理员维护账号、权限与审批。同一组镜像可部署多份实例，分别配置品牌与数据。
+
+| 日常协作 | 资料与记录 | 办理与管理 |
+|---|---|---|
+| 通知公告、附件、已读提醒与 RSS | 学生名单、照片、备注与分类统计 | 请假、通行证补办、证明开具与反馈 |
+| 问卷投票、电子选票、结果发布 | 点名、定位 / 拍照签到、考勤导入导出 | 受理、补正、审批、代理请假与成品领取 |
+| 材料收集、报名、多份答卷与附件 | 成绩录入、通过制、单科统计 | 导出审批、档案与签字查看授权 |
+| 周日程、课表导入、关联事项与订阅 | 文件公开、资料下载与分享外链 | 账号、日志、材料校验、体检与运行时配置 |
+
+- **适配手机与弱网**：页面按需加载，表格支持窄屏浏览；帮助截图展开时才加载，手机可添加到主屏幕。
+- **按权限办理**：学生只查看本人成绩与申请；班委的敏感字段、材料和管理操作按权限限制，关键记录带水印与日志。
+- **多种登录方式**：密码、通行密钥，以及可选的邮件 / 身份验证器二次验证与恢复码。
+- **消息集中查看**：站内消息记录通知与办理进度，浏览器通知、Bark、邮件和 Webhook 按需配置。
+- **帮助跟着页面走**：顶栏“帮助”按当前菜单和 Tab 打开对应说明，帮助站公开访问，支持搜索、高亮与返回原页。
+
+<table>
+  <tr>
+    <td width="50%"><img src="frontend/public/help-media/roster.webp" alt="学生信息与筛选"><p align="center">学生信息</p></td>
+    <td width="50%"><img src="frontend/public/help-media/vote-list.webp" alt="投票与收集列表"><p align="center">投票与收集</p></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="frontend/public/help-media/service-center.webp" alt="四类办件的服务入口"><p align="center">办事中心</p></td>
+    <td width="50%"><img src="frontend/public/help-media/schedule.webp" alt="按周查看课程与活动"><p align="center">我的日程</p></td>
+  </tr>
+</table>
 
 ## 快速开始
 
-镜像公开托管在 GHCR，服务器上只需要 `docker-compose.yml` 与 `.env`：
+服务器准备 Docker 与 Compose v2。镜像托管在 GHCR，配置后即可启动：
 
 ```bash
 git clone https://github.com/GZYZhy/class-oa.git
 cd class-oa
-
 cp .env.example .env
-# 至少填写：SITE_NAME、PUBLIC_BASE_URL、BOOTSTRAP_PASSWORD
+# 至少填写 SITE_NAME、PUBLIC_BASE_URL、BOOTSTRAP_PASSWORD
 
 docker compose up -d
 curl -s http://127.0.0.1:8000/api/health
 ```
 
-首次启动后用 `admin` + `BOOTSTRAP_PASSWORD` 登录，按引导导入学生并指定一名管理员，
-临时账号会当场删除。完成后清空 `BOOTSTRAP_PASSWORD` 并重启后端。
+首次使用 `admin` 与 `BOOTSTRAP_PASSWORD` 登录，按引导导入学生并指定管理员，临时账号随后删除。完成初始化后清空 `BOOTSTRAP_PASSWORD` 并重启后端。
 
-前端默认监听 `8080`，后端只绑定 `127.0.0.1:8000`。建议在前面放一层 HTTPS 反向代理，
-完整步骤见 [部署与运维](https://github.com/GZYZhy/class-oa/wiki/deployment)。
+前端默认监听 `8080`，后端绑定 `127.0.0.1:8000`。正式部署请配置 HTTPS，环境变量、数据库选择、反向代理、升级回滚与备份步骤见 [部署与运维](https://github.com/GZYZhy/class-oa/wiki/deployment)。
 
-## 文档
+## 文档与帮助
 
-| 文档 | 内容 |
+完整文档统一在 **[GitHub Wiki](https://github.com/GZYZhy/class-oa/wiki)** 管理，与系统内置 `/#/help` 共用同一组详细文档源。
+
+| 从哪里开始 | 内容 |
 |---|---|
-| [使用手册](https://github.com/GZYZhy/class-oa/wiki) | 登录、首页、通知、投票、办事中心、班级管理、系统管理 |
-| [部署与运维](https://github.com/GZYZhy/class-oa/wiki/deployment) | 部署、初始化、反向代理、环境变量、升级回滚、备份、安全、排错 |
-| [全功能截图](docs/images/README.md) | 各模块页面、操作弹窗、天气设置与手机界面 |
-| [文档索引](docs/README.md) | 全部文档与本地开发说明 |
-| [.env.example](.env.example) | 全部环境变量与逐项说明 |
+| [使用指南与功能目录](https://github.com/GZYZhy/class-oa/wiki) | 按菜单与 Tab 查找图文操作说明 |
+| [请假](https://github.com/GZYZhy/class-oa/wiki/leave) · [通行证](https://github.com/GZYZhy/class-oa/wiki/ev-pass) · [证明](https://github.com/GZYZhy/class-oa/wiki/certificate) · [反馈](https://github.com/GZYZhy/class-oa/wiki/feedback) | 各办件独立说明，包含材料、办理状态、成品和常见问题 |
+| [部署与运维](https://github.com/GZYZhy/class-oa/wiki/deployment) | 环境、初始化、数据库、升级、备份、安全与排错 |
+| [API 参考](https://github.com/GZYZhy/class-oa/wiki/api) | 接口、参数、认证方式、响应字段与错误说明 |
+| [文档维护流程](https://github.com/GZYZhy/class-oa/wiki/README) | 新功能如何同步正文、截图、Tab 映射、搜索和 Wiki |
 
-## 技术栈
+## 开发与验证
 
-- **前端**：Vue 3、Element Plus（按需引入）、Vite
-- **后端**：FastAPI、SQLAlchemy 2.0、SQLite（可选 MySQL）
-- **部署**：Docker Compose，nginx 托管静态资源并反代 `/api`
-- **发布**：推送版本标签后 GitHub Actions 先跑测试再构建镜像并推送 GHCR，服务器 `pull` 即更新
-
-## 测试
+Vue 3 / Element Plus / Vite 前端，FastAPI / SQLAlchemy 后端，支持 SQLite 与 MySQL，使用 Docker Compose 和 Nginx 部署。
 
 ```bash
-./runTest.sh
+# 前端开发
+cd frontend
+npm ci
+npm run dev
 ```
 
-后端用 pytest 为每个用例启动真实后端进程与临时数据库；前端用 Vite 的 SSR 管道
-真实渲染组件并断言页面文案。两套测试都不会读写 `data/` 里的真实数据。
-CI 在提交到 `main` 或发起合并请求时跑同一套测试；推送 `vX.Y.Z` 标签时先过测试再构建镜像。
+后端开发与接口说明见 Wiki。日常在本地执行改动相关的小测试；主分支 CI 将完整后端回归分为四个独立作业，并核对分片没有遗漏或重复，前端另行检查。不要为了修改文档在本地运行全量后端测试。
 
-## License
+普通提交只检查，不发布镜像；推送版本标签时触发镜像构建，标签构建不等待全量测试，发版前需核对相应提交的检查结果。服务器拉取镜像并重建容器后，新版程序和内置帮助才会生效。
 
-以 [Apache License 2.0](LICENSE) 为基础授权，并附加限制：仅允许**非商业**使用；
-数据安全由使用者自行保证；软件按“现状”提供，不保证无缺陷；数据的合法性由使用者
-自行负责。超越上述范围的使用，须事先取得著作权人的书面授权。完整条款见
-[附加条款](ADDITIONAL-TERMS.md)。
+## 适用范围与定制
+
+内置请假、证明、通行证和反馈四类事项。不同单位若有自己的表单、审批链或成品材料，新增或修改办件需要开发，不能只靠配置完成。
+
+如需个性化办件或其他定制开发，请联系 [hanyu-zh@foxmail.com](mailto:hanyu-zh@foxmail.com)。
+
+## 许可
+
+以 [Apache License 2.0](LICENSE) 为基础授权，并附加限制：仅允许**非商业**使用；使用者负责数据安全与合法性，软件按“现状”提供。完整条款见 [附加条款](ADDITIONAL-TERMS.md)。

@@ -461,5 +461,12 @@
     "group": "部署与开发",
     "route": "/dashboard",
     "tabs": []
+  },
+  {
+    "id": "README",
+    "title": "文档维护与同步流程",
+    "group": "部署与开发",
+    "route": "/dashboard",
+    "tabs": []
   }
 ]
