@@ -19,3 +19,28 @@
 前端构建检查所有 Markdown 导入；浏览器核对无登录访问、菜单/Tab 映射、搜索聚合、高亮、图片首次展开加载、深浅色、手机宽度与返回入口。后端全量仅在 CI 四分片执行，不在本地运行。
 
 帮助站复用站点品牌配置、SiteFooter 与全局卡片样式，校徽背景沿用 app-emblem。主题使用全站 useTheme 单例与 cookie；跨标签页通过 BroadcastChannel 同步，不支持时在重新聚焦后读取偏好。
+
+## 新功能上线时怎样更新
+
+两个仓库并列放置：`Program/class-oa` 是程序与详细文档源，`Program/class-oa.wiki` 是 Wiki 生成结果。
+
+1. 在 `content/` 找到对应主题，和功能一起更新步骤、字段、权限、状态、异常处理及截图。新增办件应有独立主题，区分本人申请、记录和审批端办理。
+2. 新增帮助页时创建 Markdown，并在 `catalog.json` 添加唯一 `id`、中文标题、菜单分组、业务 `route` 与完整 `tabs` 标签数组。已有 Tab 改名时也要同步这里；正文文件名必须与 `id` 相同。
+3. 截图放入 `frontend/public/help-media/`，使用虚构数据。Markdown 写 `![图片说明](media/文件名.webp)`。
+4. 在 `frontend/` 运行 `node tests/help.mjs` 检查主题、图片与已有 Tab 映射，再运行 `npm run build` 生成最新搜索索引并检查构建。在浏览器实际点到新 Tab，验证帮助按钮和返回入口；新映射应补充到帮助测试中。开发中修改正文后，重启 `npm run dev` 可更新搜索索引。
+5. 将代码、正文、目录、截图及生成的搜索索引一起提交到主仓库，使用如 `feat：新增……并完善帮助文档` 的标题。推送 `main` 后，Wiki 同步工作流读取同一组源文件更新 Wiki。系统内帮助随前端发布生效，因此还需正常构建、发布前端；只推送文档不会让已部署容器自动更新。
+6. 到 Actions 确认「同步帮助文档到 Wiki」成功。如果提示无 Wiki 写权限，由仓库维护者配置本仓库专用 `WIKI_TOKEN` 后重跑。首次同步成功前，也可按下方手动导出。
+
+手动导出时，从 `class-oa/` 执行：
+
+```bash
+# 确保 Wiki 工作区没有未提交修改；先拉取远端，避免覆盖网页或 CI 的更新。
+git -C ../class-oa.wiki pull --ff-only
+node scripts/export_wiki.mjs ../class-oa.wiki
+git -C ../class-oa.wiki diff --stat
+git -C ../class-oa.wiki add .
+git -C ../class-oa.wiki commit -m 'docs：同步详细帮助文档'
+git -C ../class-oa.wiki push origin master
+```
+
+有内容差异时才需要提交。Wiki 自动同步正常后，日常只修改和推送主仓库；本地 Wiki 需要查看或手动发布时再 `pull --ff-only`。不要同时在 GitHub Wiki 网页和源文件中维护两套正文。
