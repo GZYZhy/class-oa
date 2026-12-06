@@ -290,3 +290,29 @@ def test_automatic_orphan_cleanup_is_opt_in(b):
     assert _field(b, 'orphan_cleanup_enabled')['value'] == 'true'
     assert _save(b, {'orphan_cleanup_enabled': 'false'}).status_code == 200
     assert _field(b, 'orphan_cleanup_enabled')['value'] == 'false'
+
+
+def test_footer_config_overrides_env_and_counter_can_stop(b):
+    data = _config(b)
+    fields = {field['key']: field for field in data['fields']}
+    assert fields['site_started_at']['kind'] == 'datetime-hour'
+    assert _save(b, {'footer_uptime_enabled': 'true', 'site_started_at': '2020-09-01 08:00:00', 'footer_visits_enabled': 'true'}).status_code == 200
+    assert _field(b, 'site_started_at')['source'] == 'database'
+    stats = b.client.get('/api/public/footer').json()
+    assert stats['uptime_enabled'] and stats['visits_enabled']
+    assert stats['started_at'] > 0
+    count = stats['visits']
+    # 查询统计和健康探针不产生自增；真实页面打开产生一次计数。
+    assert b.client.get('/api/public/footer').json()['visits'] == count
+    b.client.get('/api/health')
+    assert b.client.get('/api/public/footer').json()['visits'] == count
+    assert b.client.post('/api/public/footer/visit').json()['visits'] == count + 1
+    assert _save(b, {'footer_uptime_enabled': 'false', 'footer_visits_enabled': 'false'}).status_code == 200
+    disabled = b.client.post('/api/public/footer/visit').json()
+    assert not disabled['uptime_enabled'] and disabled['visits'] is None
+    assert _save(b, {'site_started_at': '2020-09-01 08:30:00'}).status_code == 400
+    # 清除覆盖恢复 env/default；关闭不会清空过去的数据。
+    assert _save(b, {'site_started_at': '', 'footer_uptime_enabled': '', 'footer_visits_enabled': ''}).status_code == 200
+    restored = b.client.get('/api/public/footer').json()
+    assert not restored['uptime_enabled'] and restored['started_at'] is None
+    assert restored['visits_enabled'] and restored['visits'] >= count + 1

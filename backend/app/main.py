@@ -1,4 +1,5 @@
 from pathlib import Path
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -35,6 +36,7 @@ from .services import (
     purge_file_access_logs,
     seed_from_catalog,
 )
+from .services.site_stats_service import visits, VisitCounterMiddleware
 from .services.birthday_service import ensure_settings
 from .services.about_service import ensure_settings as ensure_about_settings
 from .services.scheduler import start as start_birthday_scheduler
@@ -377,7 +379,18 @@ start_schedule_notifier()
 # 巡检依赖 start_notified_at 去重，重启/重复巡检不会补发。
 start_poll_start_notifier()
 
+
+@asynccontextmanager
+async def lifespan(app):
+    visits.start()
+    try:
+        yield
+    finally:
+        visits.stop()
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title=settings.app_name,
     version=settings.app_version,
     description="班级学生信息管理系统，支持分类查询、统计检索",
@@ -392,6 +405,7 @@ app = FastAPI(
 # 缓存默认值。和注册顺序无关（别的中间件都不碰这个头），放最前只是好读。
 # 原来这句 no-store 写在前端 nginx 里，但 add_header 是追加不是覆盖，
 # 会把「照片缓存一年」这类后端特意设的策略顶掉 —— 搬迁的完整理由见中间件的注释。
+app.add_middleware(VisitCounterMiddleware)
 app.add_middleware(DefaultCacheControlMiddleware)
 
 # CORS 中间件
