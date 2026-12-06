@@ -1,0 +1,465 @@
+[
+  {
+    "id": "login",
+    "group": "开始使用",
+    "title": "登录与账号",
+    "route": "/login",
+    "tabs": []
+  },
+  {
+    "id": "dashboard",
+    "group": "开始使用",
+    "title": "首页与天气",
+    "route": "/dashboard",
+    "tabs": []
+  },
+  {
+    "id": "profile",
+    "group": "我的信息",
+    "title": "我的档案",
+    "route": "/my-info",
+    "tabs": [
+      "基本信息",
+      "我的档案"
+    ]
+  },
+  {
+    "id": "profile-apply",
+    "group": "我的信息",
+    "title": "申请修改资料",
+    "route": "/my-info",
+    "tabs": [
+      "基本信息",
+      "申请修改"
+    ]
+  },
+  {
+    "id": "profile-records",
+    "group": "我的信息",
+    "title": "资料修改申请记录",
+    "route": "/my-info",
+    "tabs": [
+      "基本信息",
+      "申请记录"
+    ]
+  },
+  {
+    "id": "my-grades",
+    "group": "我的信息",
+    "title": "我的成绩",
+    "route": "/my-info",
+    "tabs": [
+      "我的成绩"
+    ]
+  },
+  {
+    "id": "my-attendance",
+    "group": "我的信息",
+    "title": "考勤情况",
+    "route": "/my-info",
+    "tabs": [
+      "考勤情况"
+    ]
+  },
+  {
+    "id": "security",
+    "group": "我的信息",
+    "title": "账号安全",
+    "route": "/my-info",
+    "tabs": [
+      "账户设置",
+      "账号安全"
+    ]
+  },
+  {
+    "id": "notifications",
+    "group": "我的信息",
+    "title": "通知设置与天气提醒",
+    "route": "/my-info",
+    "tabs": [
+      "账户设置",
+      "通知设置"
+    ]
+  },
+  {
+    "id": "my-logs",
+    "group": "我的信息",
+    "title": "我的日志",
+    "route": "/my-info",
+    "tabs": [
+      "账户设置",
+      "我的日志"
+    ]
+  },
+  {
+    "id": "workspace",
+    "group": "我的信息",
+    "title": "我申请的办件",
+    "route": "/my-info",
+    "tabs": [
+      "办件空间",
+      "我申请的"
+    ]
+  },
+  {
+    "id": "workspace-reviewed",
+    "group": "我的信息",
+    "title": "我审批的办件",
+    "route": "/my-info",
+    "tabs": [
+      "办件空间",
+      "我审批的"
+    ]
+  },
+  {
+    "id": "inbox",
+    "group": "我的",
+    "title": "我的消息",
+    "route": "/inbox",
+    "tabs": []
+  },
+  {
+    "id": "schedule",
+    "group": "我的",
+    "title": "我的日程",
+    "route": "/schedule",
+    "tabs": []
+  },
+  {
+    "id": "notices",
+    "group": "班级事务",
+    "title": "通知公告",
+    "route": "/notices",
+    "tabs": []
+  },
+  {
+    "id": "vote",
+    "group": "班级事务",
+    "title": "投票表决",
+    "route": "/vote",
+    "tabs": [
+      "投票"
+    ]
+  },
+  {
+    "id": "collect",
+    "group": "班级事务",
+    "title": "材料收集",
+    "route": "/vote",
+    "tabs": [
+      "收集"
+    ]
+  },
+  {
+    "id": "announcements",
+    "group": "班级事务",
+    "title": "文件公开",
+    "route": "/announcements",
+    "tabs": []
+  },
+  {
+    "id": "downloads",
+    "group": "我的",
+    "title": "资料下载与分享",
+    "route": "/downloads",
+    "tabs": []
+  },
+  {
+    "id": "service",
+    "group": "办事中心",
+    "title": "办事中心导览",
+    "route": "/service",
+    "tabs": []
+  },
+  {
+    "id": "leave",
+    "group": "办事中心",
+    "title": "请假申请：提交与材料",
+    "route": "/leave",
+    "tabs": []
+  },
+  {
+    "id": "leave-records",
+    "group": "办事中心",
+    "title": "请假申请：记录与办理进度",
+    "route": "/leave",
+    "tabs": [
+      "我的记录"
+    ]
+  },
+  {
+    "id": "ev-pass",
+    "group": "办事中心",
+    "title": "电动车通行证补办：提交与材料",
+    "route": "/ev-pass",
+    "tabs": []
+  },
+  {
+    "id": "ev-pass-records",
+    "group": "办事中心",
+    "title": "电动车通行证补办：记录与办理进度",
+    "route": "/ev-pass",
+    "tabs": [
+      "我的申请"
+    ]
+  },
+  {
+    "id": "certificate",
+    "group": "办事中心",
+    "title": "证明开具：提交与材料",
+    "route": "/certificate",
+    "tabs": []
+  },
+  {
+    "id": "certificate-records",
+    "group": "办事中心",
+    "title": "证明开具：记录与办理进度",
+    "route": "/certificate",
+    "tabs": [
+      "我的申请"
+    ]
+  },
+  {
+    "id": "feedback",
+    "group": "办事中心",
+    "title": "意见反馈：提交与材料",
+    "route": "/feedback",
+    "tabs": []
+  },
+  {
+    "id": "feedback-records",
+    "group": "办事中心",
+    "title": "意见反馈：记录与办理进度",
+    "route": "/feedback",
+    "tabs": [
+      "我的反馈"
+    ]
+  },
+  {
+    "id": "review-change",
+    "group": "审核审批",
+    "title": "信息修改申请办理",
+    "route": "/review",
+    "tabs": [
+      "信息修改申请"
+    ]
+  },
+  {
+    "id": "review-leave",
+    "group": "审核审批",
+    "title": "请假申请办理",
+    "route": "/review",
+    "tabs": [
+      "请假申请"
+    ]
+  },
+  {
+    "id": "review-evpass",
+    "group": "审核审批",
+    "title": "电动车通行证办理",
+    "route": "/review",
+    "tabs": [
+      "电动车通行证"
+    ]
+  },
+  {
+    "id": "review-certificate",
+    "group": "审核审批",
+    "title": "证明开具办理",
+    "route": "/review",
+    "tabs": [
+      "证明开具"
+    ]
+  },
+  {
+    "id": "review-signphoto",
+    "group": "审核审批",
+    "title": "签字查看申请办理",
+    "route": "/review",
+    "tabs": [
+      "签字查看申请"
+    ]
+  },
+  {
+    "id": "review-archive",
+    "group": "审核审批",
+    "title": "档案查看申请办理",
+    "route": "/review",
+    "tabs": [
+      "档案查看申请"
+    ]
+  },
+  {
+    "id": "review-export",
+    "group": "审核审批",
+    "title": "导出申请办理",
+    "route": "/review",
+    "tabs": [
+      "导出申请"
+    ]
+  },
+  {
+    "id": "review-feedback",
+    "group": "审核审批",
+    "title": "意见反馈办理",
+    "route": "/review",
+    "tabs": [
+      "意见反馈"
+    ]
+  },
+  {
+    "id": "students",
+    "group": "班级管理",
+    "title": "学生信息",
+    "route": "/students",
+    "tabs": []
+  },
+  {
+    "id": "statistics",
+    "group": "班级管理",
+    "title": "分类统计",
+    "route": "/statistics",
+    "tabs": []
+  },
+  {
+    "id": "attendance",
+    "group": "班级管理",
+    "title": "点名、签到与考勤",
+    "route": "/attendance",
+    "tabs": []
+  },
+  {
+    "id": "grades",
+    "group": "班级管理",
+    "title": "成绩管理",
+    "route": "/grades",
+    "tabs": []
+  },
+  {
+    "id": "admin-users",
+    "group": "系统管理",
+    "title": "账号管理",
+    "route": "/admin",
+    "tabs": [
+      "账号管理"
+    ]
+  },
+  {
+    "id": "admin-logs",
+    "group": "系统管理",
+    "title": "操作日志",
+    "route": "/admin",
+    "tabs": [
+      "操作日志"
+    ]
+  },
+  {
+    "id": "admin-file-access",
+    "group": "系统管理",
+    "title": "文件访问日志",
+    "route": "/admin",
+    "tabs": [
+      "文件访问日志"
+    ]
+  },
+  {
+    "id": "admin-bans",
+    "group": "系统管理",
+    "title": "IP 封禁",
+    "route": "/admin",
+    "tabs": [
+      "IP 封禁"
+    ]
+  },
+  {
+    "id": "admin-resources",
+    "group": "系统管理",
+    "title": "资料下载管理",
+    "route": "/admin",
+    "tabs": [
+      "资料下载管理"
+    ]
+  },
+  {
+    "id": "admin-birthday",
+    "group": "系统管理",
+    "title": "生日关怀",
+    "route": "/admin",
+    "tabs": [
+      "生日关怀"
+    ]
+  },
+  {
+    "id": "admin-about",
+    "group": "系统管理",
+    "title": "关于班级",
+    "route": "/admin",
+    "tabs": [
+      "关于班级"
+    ]
+  },
+  {
+    "id": "admin-weather",
+    "group": "系统管理",
+    "title": "天气",
+    "route": "/admin",
+    "tabs": [
+      "天气"
+    ]
+  },
+  {
+    "id": "admin-schedule-batches",
+    "group": "系统管理",
+    "title": "日程批次",
+    "route": "/admin",
+    "tabs": [
+      "日程批次"
+    ]
+  },
+  {
+    "id": "admin-health",
+    "group": "系统管理",
+    "title": "数据体检",
+    "route": "/admin",
+    "tabs": [
+      "数据体检"
+    ]
+  },
+  {
+    "id": "admin-ops",
+    "group": "系统管理",
+    "title": "运维",
+    "route": "/admin",
+    "tabs": [
+      "运维"
+    ]
+  },
+  {
+    "id": "faq",
+    "group": "开始使用",
+    "title": "常见问题",
+    "route": "/dashboard",
+    "tabs": []
+  },
+  {
+    "id": "about",
+    "group": "我的",
+    "title": "关于班级",
+    "route": "/about",
+    "tabs": []
+  },
+  {
+    "id": "deployment",
+    "title": "部署与运维",
+    "group": "部署与开发",
+    "route": "/dashboard",
+    "tabs": []
+  },
+  {
+    "id": "api",
+    "title": "API 参考",
+    "group": "部署与开发",
+    "route": "/dashboard",
+    "tabs": []
+  }
+]

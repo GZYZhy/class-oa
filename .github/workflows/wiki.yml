@@ -1,0 +1,42 @@
+name: 同步帮助文档到 Wiki
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'frontend/src/help/content/**'
+      - 'frontend/src/help/catalog.json'
+      - 'frontend/public/help-media/**'
+      - 'scripts/export_wiki.mjs'
+      - '.github/workflows/wiki.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: wiki-sync
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: 检出 Wiki
+        env:
+          GH_TOKEN: ${{ secrets.WIKI_TOKEN || github.token }}
+        run: |
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" clone "https://github.com/${GITHUB_REPOSITORY}.wiki.git" /tmp/wiki
+      - name: 从共享详细文档生成 Wiki
+        run: node scripts/export_wiki.mjs /tmp/wiki
+      - name: 提交 Wiki 更新
+        env:
+          GH_TOKEN: ${{ secrets.WIKI_TOKEN || github.token }}
+        run: |
+          cd /tmp/wiki
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add .
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m 'docs：同步系统详细帮助文档'
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" push
