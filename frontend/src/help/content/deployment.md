@@ -10,7 +10,7 @@
 | 项 | 要求 |
 |---|---|
 | 系统 | Linux（x86_64 / arm64 均可） |
-| Docker | 24 以上，含 Compose v2（`docker compose`） |
+| Docker | 使用维护中的 Docker Engine 与 Compose v2；需支持 `env_file.required`、`healthcheck.start_interval`，先运行 `docker compose config -q` 校验 |
 | 资源 | 1 核 1 GB 即可起步；磁盘按照片与附件量预留，建议 ≥ 5 GB |
 | 网络 | 能访问 `ghcr.io` 拉取镜像；对外提供 HTTPS |
 | 时区 | 容器内固定 `Asia/Shanghai` |
@@ -22,7 +22,7 @@ ghcr.io/gzyzhy/class-oa-backend:latest
 ghcr.io/gzyzhy/class-oa-frontend:latest
 ```
 
-前端与后端是两个镜像；每次发布同时提供 `latest` 与语义版本标签（如 `1.13.2`），
+前端与后端是两个镜像；每次发布同时提供 `latest` 与语义版本标签（如 `3.8.1`），
 线上默认跟随 `latest`。
 
 ## 2. 目录结构
@@ -38,8 +38,7 @@ class-oa/
     └── frontend/        # 可选的自定义 nginx 配置
 ```
 
-`data/` 会在容器启动时自动创建。**它是唯一的持久化位置**：换镜像、重建容器都不会动它，
-备份与迁移也只需要打包这个目录。
+`data/` 是默认数据卷位置，重建容器时保留。完整备份还必须包含 `.env`、实际使用的 Compose 文件及自定义配置；使用外部 MySQL 时另备数据库。不要把包含机密的备份提交到 Git。
 
 ## 3. 五分钟部署
 
@@ -77,6 +76,7 @@ BOOTSTRAP_PASSWORD=<一串足够长的随机字符>
 ### 3.3 启动
 
 ```bash
+docker compose config -q
 docker compose up -d
 docker compose ps
 curl -s http://127.0.0.1:8000/api/health
@@ -85,7 +85,7 @@ curl -s http://127.0.0.1:8000/api/health
 健康检查应返回：
 
 ```json
-{"status":"ok","app":"班级信息管理系统","version":"1.13.2"}
+{"status":"ok","app":"班级信息管理系统","version":"3.8.1"}
 ```
 
 `version` 是当前实际运行的版本号，排查「以为更新了其实没更新」时先看它。
@@ -123,7 +123,7 @@ server {
     ssl_certificate     /path/fullchain.pem;
     ssl_certificate_key /path/privkey.pem;
 
-    client_max_body_size 70m;     # 与容器默认上传上限一致
+    client_max_body_size 170m;    # 请求总大小；同时核对容器与业务单文件限制
 
     location / {
         proxy_pass http://127.0.0.1:8080;
@@ -157,6 +157,7 @@ server {
 
 - 宝塔面板的「全局缓存」最容易踩：关掉它，或至少排除 `/api/`；
 - 静态资源（带 hash 的文件）可以长缓存；
+- 帮助图片位于 `/help-media/`，使用压缩 WebP 与懒加载，允许缓存但每次复用前验证更新；不要给这些固定文件名设置一年不可变缓存。
 - `/sw.js`、`/index.html`、`/site-config.js`、`/manifest.webmanifest` 必须 `no-cache`。
   镜像内置的 nginx 配置已经处理，若在宿主机再加一层缓存，请同样排除这几个路径。
 
@@ -183,16 +184,16 @@ server {
 | `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | 浏览器推送签名 |
 | `BARK_SERVER` | Bark 推送服务地址 |
 
-上表里有几项**不用再改这里**：`PUBLIC_BASE_URL`、`BARK_SERVER`、`VAPID_SUBJECT`、
+上表中以下项也可通过后台修改：`PUBLIC_BASE_URL`、`BARK_SERVER`、`VAPID_SUBJECT`、
 `SMTP_*`、`CAPTCHA_MODE`、`TURNSTILE_*`、`LOGIN_BAN_*` 以及电动车办件文档的三项，都可以在
 「系统管理 → 运维」里直接改，保存即生效。后台保存过的项以数据库为准，这里只作为初始值；
-把后台那一项清空保存，就回落到这里。机密与安全边界（通开密码、密钥、可信代理网段、
+使用后台对应的「清除」操作可移除覆盖值、回落到环境变量；普通文本保存空值不等于清除覆盖。机密与安全边界（通开密码、密钥、可信代理网段、
 `DATABASE_URL`、`SITE_*` 品牌）仍然只能配在这里。
 
 品牌变量改完后必须**重建前端容器**才生效：
 
 ```bash
-docker compose up -d frontend     # 不是 restart
+docker compose up -d --force-recreate frontend
 ```
 
 换校徽或主屏图标：把图放进 `data/frontend/branding/`，再 `docker compose restart frontend`。
@@ -220,13 +221,13 @@ curl -s http://127.0.0.1:8000/api/health
 所以可能没有更新说明链接。不会自动下载或重启。查不到（校园网拦截 GitHub）只显示
 「暂时查不到」，不影响升级流程。
 
-升级前先备份 `data/`（见下一节）。需要回滚时，把版本标签写进 `.env`：
+升级前备份数据库、文件和配置（见下一节）。需要回滚时，把版本标签写进 `.env`：
 
 ```bash
-IMAGE_TAG=1.13.2
+IMAGE_TAG=3.8.1
 ```
 
-再 `docker compose up -d`。数据卷原地保留，不会被旧镜像改动。
+然后执行 `docker compose pull && docker compose up -d`。数据卷虽然保留，但后端启动会执行建表或迁移，旧版本未必能读取新结构。回滚前确认兼容性；不兼容时停服务，恢复升级前同一时点的数据库、文件与配置，再运行对应版本。不要让旧镜像直接试写唯一一份新数据库。
 
 后端更新期间返回 502 时，前端容器会提供维护页，每 60 秒重试并返回原页面，也可点击「立即重试」。页面沿用站点名称与校徽。
 
@@ -237,7 +238,7 @@ IMAGE_TAG=1.13.2
 ```bash
 # 先停后端，保证 SQLite 与文件处于一致状态
 docker compose stop backend
-tar czf class-oa-data-$(date +%F).tgz data
+tar czf class-oa-backup-$(date +%F-%H%M%S).tgz data .env docker-compose.yml
 docker compose start backend
 ```
 
@@ -245,8 +246,9 @@ docker compose start backend
 
 ```bash
 docker compose down
-rm -rf data
-tar xzf class-oa-data-YYYY-MM-DD.tgz
+mv data data-before-restore-$(date +%F-%H%M%S)
+# 先另存现有 .env 和 docker-compose.yml，再从已核对的备份恢复
+tar xzf class-oa-backup-YYYY-MM-DD-HHMMSS.tgz
 docker compose up -d
 ```
 
@@ -257,7 +259,7 @@ docker compose up -d
 ### 7.2 MySQL
 
 `DATABASE_URL` 指向 MySQL 时，数据库**不在** `data/` 里，要单独备份；`data/` 仍要备份
-（照片、附件、密钥都在里面）。
+（照片、附件、密钥都在里面）。备份数据库时暂停后端写入，使数据库与附件处于同一时点；数据库凭据不要直接写入命令行历史。恢复到新环境后核对连接、账号、权限、数据行与附件可读性，确认后再恢复访问。
 
 ## 8. 安全
 
@@ -287,15 +289,16 @@ docker compose up -d
 
 ### 8.4 隐私
 
-- 照片、资料、公告附件全部经鉴权接口下发，不挂公开静态目录。
+- 学生照片、办件材料等由后端按身份及数据范围授权。通知公告与公开文件、有效的分享链接可能允许游客访问，不能把所有附件视为私密资料；发布前核对内容与分享范围。
+- `/#/help` 及 Wiki 公开可读，仅使用虚构演示数据；禁止把真实学生信息、令牌和服务密钥放进文档或截图。
 - 隐私数据不进入镜像：构建时排除 `data/`，运行时用数据卷挂载。
-- 数据库与密钥只存在 `data/backend/`，备份与迁移时注意保管。
+- 默认 SQLite 与自动生成的密钥在 `data/backend/`；环境变量中的密钥保存在 `.env`，MySQL 数据在外部数据库。备份时一并保管。
 
 ## 9. 通知渠道
 
 | 渠道 | 需要的配置 |
 |---|---|
-| 站内信 | 无，开箱即用，唯一必达 |
+| 站内信 | 无需外部服务；持久保存在站内，用户仍需访问系统查看 |
 | 邮件 | `SMTP_HOST` / `SMTP_USER` / `SMTP_PASSWORD` / `SMTP_SECURITY` |
 | Bark | 用户在页面上填设备 ID；`BARK_SERVER` 可改自建服务 |
 | 浏览器推送 | `PUBLIC_BASE_URL` + VAPID 私钥（首次自动生成） |
@@ -327,11 +330,11 @@ DATABASE_URL=mysql+pymysql://user:password@host:3306/dbname
 
 - 驱动名 `+pymysql` 不能省；
 - 库要自己建，字符集必须是 `utf8mb4`；
-- 需要 MySQL 8.0.13+；
+- 使用兼容项目 SQL 与驱动的 MySQL 版本，上线前在目标版本验证建表、迁移、中文排序和备份恢复；
 - 容器内的 `localhost` 指容器自己，宿主机要写 `host.docker.internal`（Linux 需加
   `extra_hosts: ["host.docker.internal:host-gateway"]`），MySQL 也是容器就写服务名。
 
-只支持全新安装，不自动搬数据。切换后看启动日志第一行，确认实际连的是哪个库。
+只支持全新安装，不自动搬数据。仅修改连接串不会搬迁原 SQLite 的业务记录。切换前备份并准备迁移方案；核对健康状态和测试数据，确认连接到了目标库。
 
 ## 12. 故障排查
 
@@ -368,23 +371,17 @@ for i in 1 2 3 4 5; do docker compose pull && break; sleep 5; done
 容器已固定 `TZ=Asia/Shanghai`；宿主机与反向代理也应是同一时区。
 
 **忘记管理员密码**
-用 `MASTER_PASSWORD` 登录后到「账号管理」重置；用完后清空并重启。
+用 `MASTER_PASSWORD` 登录后到「账号管理」重置；用完后清空，并重建后端容器使环境变量生效。
 
 **数据目录权限错误**
 容器内通常以 root 运行，`data/` 属主为 root 属正常；若手工改过属主导致无法写入，
 恢复为可读写并重启。
 
-## 13. 数据重置
+## 13. 旧数据清理脚本的适用范围
 
-把系统退回「刚导入完名单」的状态（毕业交接、换届时用）：
+`scripts/reset_data.py` 是历史维护工具，并非覆盖所有模块的「全系统重置」。它会清理日志、请假、反馈、资料修改申请、通知、公开文件、推送订阅、成绩等列出的表，并重置密码；保留学生、账号角色、Bark 绑定、冻结状态与 IP 封禁。
 
-```bash
-python3 scripts/reset_data.py
-```
-
-需要仓库源码与 Python 环境。**不可逆**，执行前先备份 `data/`。
-脚本保留学生、账号角色、Bark 绑定、冻结状态与 IP 封禁；清空通知、办件、日志、
-推送订阅，并把密码重置为初始值。执行后重启后端，清掉内存里的登录失败计数。
+当前脚本的清理清单不包含全部证明、通行证、投票、收集、日程等新模块。不要用它承诺毕业交接后已完整移除业务或隐私数据。若确实需要退回空系统，应先备份，停服务，在独立的新数据目录与新数据库中初始化，验证后再切换；旧数据按实际保留要求处理。
 
 ## 14. 从源码构建（可选）
 
@@ -395,3 +392,28 @@ python3 scripts/reset_data.py
 ```
 
 需要本机 Docker 与已登录的 GHCR 账号。构建完成后服务器照常 `pull` 即可。
+
+## 15. 当前运维入口
+
+### 配置与服务检查
+
+- 「系统管理 → 运维」管理运行时配置，包括公开地址、SMTP、人机验证、登录安全、一言、办件文档与自动文件回收。保存后本进程即时生效；其他进程最长约一分钟刷新。
+- 「系统管理 → 天气」单独维护天气地点、数据源和广播条件。Open-Meteo 与和风天气按后台配置使用；和风天气需填写有效的 API Host 和密钥。配置后先用页面检查实际预报，再启用广播。
+- 品牌、前端地图 Key、`HEAD_INJECT` 在前端容器启动时注入。修改 `.env` 后重建前端；会话、安全边界、数据库连接等后端环境变量变化则重建后端。`restart` 不会读取新的容器环境变量。
+- 运维检查异常时先看服务日志和接口错误，避免在没有备份时直接删库或删文件。导出日志分享前去掉个人信息、Cookie 与令牌。
+
+### 文件体检与自动回收
+
+文件体检用于核对数据库引用与磁盘文件，区分缺失文件、孤儿文件及暂时不能判断的目录。缺失文件不能靠回收恢复，应检查备份。自动回收默认关闭，开启后每天凌晨 2 点处理确认的孤儿文件；有上传保护和引用异常跳过规则，执行结果写入操作日志。
+
+先完成备份、检查体检结果，再决定是否开启。不要直接依据磁盘目录的修改时间批量删除附件；替换配置或迁移前也应保留原数据。
+
+## 16. 帮助、Wiki 与发布验证
+
+用户帮助、API 和运维说明的正文统一存放于 `frontend/src/help/content/`，维护流程见 [文档维护与同步流程](README)。
+
+1. 修改接口后运行 `python3 scripts/gen_api_docs.py`，自动更新 API 总览、分模块页面、帮助目录与搜索索引；不导入应用启动模块，不运行数据库迁移。
+2. 修改正文与图片后构建前端，帮助站随前端镜像更新。GitHub Wiki 由 `wiki.yml` 从同一份源文档同步，Wiki 更新成功不代表服务器上的前端已经更新。
+3. 主分支回归由 CI 分成四个后端任务执行，并核对分片集合完整性；前端单独运行渲染与帮助检查。本地仅做相关检查，避免运行全量耗时回归。
+4. 发版前核对 CI；推送版本标签生成镜像后，在服务器拉取并重建。核对 `/api/health` 版本、匿名帮助、登录、对应 Tab 的帮助跳转与一项真实授权业务流程。
+5. 站点缓存或 Service Worker 造成页面版本不一致时，先刷新；核对 `/site-config.js` 与 HTML 的缓存策略，必要时更新应用缓存。自定义 nginx 模板也要合并新的路径与缓存规则。

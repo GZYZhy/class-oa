@@ -39,7 +39,18 @@ try {
   for (const item of catalog) {
     const body = readFileSync(`src/help/content/${item.id}.md`, "utf8");
     assert.match(body, /^# /);
-    for (const match of body.replace(/```[\s\S]*?```/g, "").replace(/`[^`]*`/g, "").matchAll(/!\[[^\]]*\]\(media\/([^)]+)\)/g))
+    for (const match of body.matchAll(
+      /(?<!!)\[[^\]]+\]\(([\w-]+)(?:\.md)?\)/g,
+    )) {
+      assert(
+        catalog.some((p) => p.id === match[1]),
+        `失效的帮助链接：${item.id} → ${match[1]}`,
+      );
+    }
+    for (const match of body
+      .replace(/```[\s\S]*?```/g, "")
+      .replace(/`[^`]*`/g, "")
+      .matchAll(/!\[[^\]]*\]\(media\/([^)]+)\)/g))
       assert(existsSync("public/help-media/" + match[1]), match[1]);
   }
   console.log(

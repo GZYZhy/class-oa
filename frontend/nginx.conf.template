@@ -215,6 +215,13 @@ server {
         add_header Cache-Control "public, immutable";
     }
 
+    # 帮助图片文件名不带构建哈希：复用缓存前验证，文档更新后能及时获取新图。
+    location ^~ /help-media/ {
+        try_files $uri =404;
+        add_header Cache-Control "public, no-cache";
+        include /etc/nginx/security-headers.conf;
+    }
+
     # 前端静态资源缓存（js/css/图片字体等）
     location ~* \.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|ttf|eot)$ {
         expires 1y;

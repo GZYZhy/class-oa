@@ -1,321 +1,215 @@
 #!/usr/bin/env python3
-"""从 FastAPI 的 OpenAPI 描述生成共享帮助文档 content/api.md
-
-用法（仓库根目录）：
-
-    python scripts/gen_api_docs.py
-
-接口改了之后重跑一遍即可，文档里的路径、参数、字段全都取自代码本身，不会手抄走样。
-
-**不 import app.main**：它在 import 时就会启动生日/日程两个后台线程（还会连一次库），
-而生成文档不该有任何副作用。api_router 是纯声明，单独挂到一个空 app 上就能出 schema。
-"""
-
+"""从路由与 OpenAPI 一次生成 API 分页、目录和搜索索引，不导入 app.main 或连接数据库。"""
+import ast
+import inspect
+import hashlib
+import json
+import re
+import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "backend"))
-
 from fastapi import FastAPI  # noqa: E402
-
+from fastapi.routing import APIRoute  # noqa: E402
 from app.api import api_router  # noqa: E402
+from app.api import deps  # noqa: E402
 from app.config import settings  # noqa: E402
 
-OUT = ROOT / "frontend" / "src" / "help" / "content" / "api.md"
-
-# 全局都会出现的错误码，不在每个接口下面重复占篇幅
-_COMMON_RESPONSES = {
-    "422": "参数校验失败（字段缺失 / 类型不对 / 超出范围）",
-}
-
-# FastAPI 自带的英文描述换成中文；没有 schema 的接口只剩这一行，能看懂最重要
-_RESPONSE_TEXT = {"Successful Response": "成功"}
-
-_METHOD_ORDER = ["get", "post", "put", "patch", "delete"]
+CONTENT = ROOT / "frontend/src/help/content"
+CATALOG = CONTENT.parent / "catalog.json"
+METHODS = ("get", "post", "put", "patch", "delete", "head", "options")
 
 
-def _ref_name(schema: dict) -> str | None:
-    ref = schema.get("$ref")
-    return ref.rsplit("/", 1)[-1] if ref else None
+def cell(value):
+    """描述可包含表格分隔符和多段落，不能破坏生成的 Markdown 表格。"""
+    return str(value).replace("|", "&#124;").replace("\r", "").replace("\n", "<br>")
 
 
-def _num(value) -> str:
-    """1.0 显示成 1：Pydantic 的约束有时是浮点，直接打进文档很别扭"""
-    if isinstance(value, float) and value.is_integer():
-        return str(int(value))
-    return str(value)
+def resolve(schema, schemas):
+    return schemas.get(schema["$ref"].rsplit("/", 1)[-1], {}) if "$ref" in schema else schema
 
 
-def _type_of(schema: dict | None) -> str:
-    """把一个 JSON Schema 说成人话：string / integer / object / string[] / X，可空……"""
+def type_name(schema):
     if not schema:
-        return "—"
-
-    name = _ref_name(schema)
-    if name:
-        return name
-
-    if "anyOf" in schema:
-        parts = [s for s in schema["anyOf"]]
-        nullable = any(s.get("type") == "null" for s in parts)
-        rest = [s for s in parts if s.get("type") != "null"]
-        text = " / ".join(_type_of(s) for s in rest) or "—"
-        return f"{text}，可空" if nullable else text
-
-    if "enum" in schema:
-        values = " / ".join(str(v) for v in schema["enum"])
-        return f"{schema.get('type', 'string')}（{values}）"
-
-    kind = schema.get("type")
-    if kind == "array":
-        return f"{_type_of(schema.get('items'))}[]"
-    if kind == "string" and schema.get("format") == "date-time":
-        return "string（日期时间）"
-
-    extras = []
-    if "minimum" in schema:
-        extras.append(f"≥{_num(schema['minimum'])}")
-    if "maximum" in schema:
-        extras.append(f"≤{_num(schema['maximum'])}")
-    if "default" in schema and schema["default"] not in (None, "", []):
-        extras.append(f"默认 {_num(schema['default'])}")
-    suffix = f"（{'，'.join(extras)}）" if extras and kind in ("integer", "number") else ""
-    return f"{kind or '—'}{suffix}"
-
-
-def _properties(schema: dict) -> tuple[dict, set]:
-    """取对象的字段表和必填集合；不是对象就返回空"""
-    if not schema:
-        return {}, set()
+        return "未声明"
     if "$ref" in schema:
-        return {}, set()  # 调用方已经解析过 $ref 了
-    return schema.get("properties", {}), set(schema.get("required", []))
-
-
-def _nested_lines(schema: dict, schemas: dict, indent: int = 1) -> list[str]:
-    """把嵌套对象/数组里的字段摊成缩进列表（最多三层，够看清结构了）
-
-    indent=1 就是两个空格 —— Markdown 里四个空格会被当成代码块，排版正好坏掉。
-    """
-    if indent > 3 or not schema:
-        return []
-    name = _ref_name(schema)
-    if name:
-        schema = schemas.get(name, {})
-
-    kind = schema.get("type")
+        return schema["$ref"].rsplit("/", 1)[-1]
+    for union in ("anyOf", "oneOf", "allOf"):
+        if union in schema:
+            return " / ".join(type_name(s) for s in schema[union])
+    kind = schema.get("type", "object" if "properties" in schema else "未声明")
     if kind == "array":
-        inner = schema.get("items") or {}
-        inner = schemas.get(_ref_name(inner), {}) if _ref_name(inner) else inner
-        return _nested_lines(inner, schemas, indent)
-
-    props, required = _properties(schema)
-    lines = []
-    for field, prop in props.items():
-        mark = "（必填）" if field in required else ""
-        lines.append(f"{'  ' * indent}- `{field}`：{_type_of(prop)}{mark}")
-        lines.extend(_nested_lines(prop, schemas, indent + 1))
-    return lines
+        return type_name(schema.get("items", {})) + "[]"
+    return kind + (f" ({schema['format']})" if schema.get("format") else "")
 
 
-def _resolve(schema: dict | None, schemas: dict) -> dict:
-    if not schema:
-        return {}
-    name = _ref_name(schema)
-    return schemas.get(name, {}) if name else schema
+def notes(schema):
+    parts = [schema.get("description", "")]
+    if "enum" in schema:
+        parts.append("可选：" + "、".join(f"`{v}`" for v in schema["enum"]))
+    if "default" in schema:
+        parts.append("默认：`" + json.dumps(schema["default"], ensure_ascii=False) + "`")
+    for key, label in (("minimum", "最小值"), ("maximum", "最大值"), ("exclusiveMinimum", "须大于"), ("exclusiveMaximum", "须小于"), ("minLength", "最短长度"), ("maxLength", "最长长度"), ("minItems", "最少项数"), ("maxItems", "最多项数"), ("pattern", "格式")):
+        if key in schema:
+            parts.append(f"{label}：`{schema[key]}`")
+    return "；".join(p for p in parts if p) or "—"
 
 
-def _params_table(params: list[dict], schemas: dict) -> list[str]:
-    if not params:
+def field_rows(schema, schemas, prefix="", seen=(), depth=0):
+    """展示完整字段路径；截断循环引用，避免同名模型无限展开。"""
+    ref = schema.get("$ref")
+    if ref in seen or depth > 4:
         return []
-    lines = [
-        "**参数**",
-        "",
-        "| 名称 | 位置 | 必填 | 类型 | 说明 |",
-        "| --- | --- | --- | --- | --- |",
-    ]
-    for p in params:
-        schema = p.get("schema", {})
-        note = p.get("description", "")
-        if schema.get("default") not in (None, "", []):
-            note = (note + " " if note else "") + f"默认 `{_num(schema['default'])}`"
-        lines.append(
-            f"| `{p['name']}` | {p.get('in', '')} | {'是' if p.get('required') else '否'} "
-            f"| {_type_of(schema)} | {note} |"
-        )
-    lines.append("")
-    return lines
+    schema = resolve(schema, schemas)
+    seen = (*seen, ref) if ref else seen
+    if schema.get("type") == "array":
+        return field_rows(schema.get("items", {}), schemas, prefix + "[]", seen, depth)
+    if "anyOf" in schema or "oneOf" in schema:
+        return [row for sub in schema.get("anyOf", schema.get("oneOf", [])) if sub.get("type") != "null" for row in field_rows(sub, schemas, prefix, seen, depth)]
+    rows = []
+    for name, prop in schema.get("properties", {}).items():
+        path = f"{prefix}.{name}" if prefix else name
+        rows.append(f"| `{path}` | {cell(type_name(prop))} | {'是' if name in schema.get('required', []) else '否'} | {cell(notes(prop))} |")
+        rows.extend(field_rows(prop, schemas, path, seen, depth + 1))
+    return rows
 
 
-def _body_lines(body: dict, schemas: dict) -> list[str]:
-    if not body:
-        return []
-
-    content = body.get("content", {})
-    media, spec = next(iter(content.items()), (None, {}))
-    if media is None:
-        return []
-
-    schema = _resolve(spec.get("schema"), schemas)
-    props, required = _properties(schema)
-    label = "文件上传" if media.startswith("multipart/") else "JSON"
-    lines = [f"**请求体**（`{media}`，{label}）", ""]
-
-    if not props:
-        lines.append(f"类型：{_type_of(spec.get('schema'))}")
-        lines.append("")
-        return lines
-
-    lines += ["| 字段 | 类型 | 必填 | 说明 |", "| --- | --- | --- | --- |"]
-    for field, prop in props.items():
-        note = prop.get("description", "")
-        lines.append(
-            f"| `{field}` | {_type_of(prop)} | {'是' if field in required else '否'} | {note} |"
-        )
-    lines.append("")
-
-    # 嵌套结构单独摊开，表格里只要一行
-    for field, prop in props.items():
-        nested = _nested_lines(prop, schemas)
-        if nested:
-            lines.append(f"`{field}` 的字段：")
-            lines.append("")
-            lines += nested
-            lines.append("")
-
-    return lines
+def fields(schema, schemas):
+    rows = field_rows(schema, schemas)
+    return ["| 字段路径 | 类型 | 必需 | 说明 / 约束 |", "| --- | --- | --- | --- |", *rows, ""] if rows else []
 
 
-def _response_lines(responses: dict, schemas: dict) -> list[str]:
-    lines = ["**响应**", ""]
-    for code in sorted(responses):
-        if code in _COMMON_RESPONSES:
+def dependency_calls(dependant):
+    calls = set()
+    for child in dependant.dependencies:
+        calls.add(child.call)
+        calls.update(dependency_calls(child))
+    return calls
+
+
+def access(route):
+    calls = dependency_calls(route.dependant)
+    if deps.admin_required in calls:
+        label = "管理员"
+    elif deps.committee_required in calls:
+        label = "班委及以上"
+    elif deps.get_current_user in calls:
+        label = "需登录"
+    elif deps.get_optional_user in calls:
+        label = "可匿名访问；登录后可附加本人状态"
+    else:
+        label = "无通用登录依赖；仍可能需要验证码、分享口令或阶段凭据，见接口说明"
+    if deps.get_current_student in calls:
+        label += "；需绑定学生档案"
+    if deps.require_cookie_auth in calls:
+        label += "；仅浏览器 Cookie 会话，不接受访问令牌"
+    return label
+
+
+def health_route(app):
+    # 只读取健康检查函数的声明，不执行 main.py 中的启动、迁移和后台任务。
+    tree = ast.parse((ROOT / "backend/app/main.py").read_text())
+    node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "health_check")
+    decorator = next(d for d in node.decorator_list if isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute) and d.func.attr == "get")
+    path = ast.literal_eval(decorator.args[0])
+    summary = next(ast.literal_eval(k.value) for k in decorator.keywords if k.arg == "summary")
+    node.decorator_list = []
+    scope = {"settings": settings}
+    exec(compile(ast.Module(body=[node], type_ignores=[]), "health_check", "exec"), scope)
+    app.add_api_route(path, scope[node.name], methods=["GET"], summary=summary, tags=["健康检查"])
+    return scope[node.name]()
+
+
+def render_operation(path, method, op, route, schemas, example=None):
+    summary = op.get("summary", op.get("operationId", path))
+    out = [f"## {summary}", "", f"```http\n{method.upper()} {path}\n```", "", f"**访问条件：** {access(route)}", ""]
+    desc = inspect.cleandoc(op.get("description", ""))
+    if desc and desc != summary:
+        out += [desc, ""]
+    if op.get("deprecated"):
+        out += ["> 此接口已标记废弃，请按接口说明迁移。", ""]
+    params = op.get("parameters", [])
+    if params:
+        out += ["### 路径与查询参数", "", "| 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |", "| --- | --- | --- | --- | --- |"]
+        for p in params:
+            schema = {**p.get("schema", {}), **({"description": p["description"]} if p.get("description") else {})}
+            out += [f"| `{p['name']}` | {p['in']} | {'是' if p.get('required') else '否'} | {cell(type_name(schema))} | {cell(notes(schema))} |"]
+        out += [""]
+    for media, body in op.get("requestBody", {}).get("content", {}).items():
+        schema = body.get("schema", {})
+        out += ["### 请求体", "", f"媒体类型：`{media}`；请求体{'必填' if op['requestBody'].get('required') else '可省略'}。", "", f"模型：`{type_name(schema)}`。表中嵌套字段的必需性以所属对象存在为前提。", "", *fields(schema, schemas)]
+    out += ["### 响应", ""]
+    for code, response in op.get("responses", {}).items():
+        if code == "422":
             continue
-        resp = responses[code]
-        desc = _RESPONSE_TEXT.get(resp.get("description", ""), resp.get("description", ""))
-        content = resp.get("content", {})
-        spec = content.get("application/json", {}).get("schema")
-        name = _ref_name(spec or {})
-
-        if not spec:
-            # 二进制响应（图片等）没有 json schema，但媒体类型得写出来，
-            # 否则读者只知道「成功」，不知道手里拿到的其实是一张图
-            media = next((m for m in content if m != "application/json"), None)
-            suffix = f"（`{media}`）" if media else ""
-            lines.append(f"- `{code}` — {desc}{suffix}")
-            continue
-
-        resolved = _resolve(spec, schemas)
-        props, _ = _properties(resolved)
-        fields = "、".join(f"`{k}`" for k in props) if props else _type_of(spec)
-        title = f"`{name}` " if name else ""
-        lines.append(f"- `{code}` {title}— {desc}".rstrip())
-        if fields:
-            lines.append(f"  - 字段：{fields}")
-
-    lines.append("")
-    return lines
+        desc = response.get("description", "")
+        if desc == "Successful Response":
+            desc = "成功"
+        out += [f"**{code} · {desc}**", ""]
+        for media, body in response.get("content", {}).items():
+            schema = body.get("schema", {})
+            out += [f"媒体类型：`{media}`；模型：`{type_name(schema)}`。", "", *fields(schema, schemas)]
+            if not schema:
+                out += ["此响应未声明字段模型，请结合接口说明与实际响应使用；不能据此认定为空响应。", ""]
+    if example:
+        out += ["```json", json.dumps(example, ensure_ascii=False, indent=2), "```", ""]
+    out += ["[通用认证与错误处理](api)", "", "---", ""]
+    return out
 
 
-def _clean(text: str | None) -> str:
-    """docstring 会带缩进和多余空行，压成一行给 Markdown 用"""
-    if not text:
-        return ""
-    return " ".join(line.strip() for line in text.strip().splitlines() if line.strip())
+def api_routes(app):
+    """兼容扁平路由及新版 FastAPI 的延迟挂载路由，包含挂载层依赖。"""
+    for route in app.routes:
+        if isinstance(route, APIRoute):
+            yield route
+        elif hasattr(route, "effective_route_contexts"):
+            for context in route.effective_route_contexts():
+                if isinstance(context.original_route, APIRoute):
+                    yield context
 
 
-def main() -> None:
+def main():
     app = FastAPI(title=settings.app_name, version=settings.app_version)
     app.include_router(api_router)
+    health = health_route(app)
     spec = app.openapi()
     schemas = spec.get("components", {}).get("schemas", {})
-
-    # 按 tag 归组，tag 的出现顺序就是接口注册顺序（和代码里的模块顺序一致）
-    groups: dict[str, list[tuple[str, str, dict]]] = {}
-    for path, ops in spec["paths"].items():
-        for method in _METHOD_ORDER:
-            op = ops.get(method)
-            if not op:
+    routes = {(r.path, method.lower()): r for r in api_routes(app) for method in r.methods}
+    groups = {}
+    total = 0
+    for path, operations in spec["paths"].items():
+        for method in METHODS:
+            if method not in operations:
                 continue
-            for tag in op.get("tags") or ["其他"]:
-                groups.setdefault(tag, []).append((path, method, op))
-
-    total = sum(len(v) for v in groups.values()) + 1  # +1 是 main.py 里的 /api/health
-    out: list[str] = [
-        "# API 参考",
-        "",
-        f"> 版本 {settings.app_version}，共 {total} 个接口。",
-        "> 本文由 `scripts/gen_api_docs.py` 从 FastAPI 的 OpenAPI 描述自动生成，"
-        "接口变动后重新运行该脚本即可。",
-        "",
-        "## 通用约定",
-        "",
-        "- **基础地址**：下文路径都带 `/api` 前缀，直接拼在站点域名后，"
-        "例如 `https://oa.example.com/api/inbox`。",
-        "- **认证（浏览器）**：调用 `POST /api/auth/login` 登录，服务端会种下 HttpOnly "
-        "会话 Cookie，之后的请求带上它即可；「保持登录」决定关闭浏览器后是否失效。",
-        "- **认证（脚本）**：在「账号安全 → 访问令牌」里创建 `oa_pat_` 开头的令牌，"
-        "请求头写 `Authorization: Bearer <令牌>`。**令牌默认仅本人权限，签发范围不能高于账号角色，实际权限取两者较低者**；"
-        "权限不足时调用返回 403；创建、吊销令牌以及改密码等操作"
-        "也只允许网页会话调用。令牌有调用频率限制，超限返回 429。",
-        "- **失败格式**：出错时返回 `{\"detail\": \"原因\"}`，`detail` 是可直接展示给用户的中文。"
-        "401 = 未登录或会话失效，403 = 权限不足，404 = 不存在或无权查看。",
-        "- **参数校验失败**：一律 422，`detail` 里逐条列出是哪个字段、错在哪。",
-        "- **分页**：需要分页的列表接口接受 `page`（从 1 开始）和 `page_size`，"
-        "返回里带 `total` / `page` / `page_size`。",
-        "- **时间**：响应里是北京时间，形如 `2026-10-17T08:30:00`；"
-        "传日期参数用 `YYYY-MM-DD`，传日期时间用同样的 ISO 格式。",
-        "- **权限**：每个接口需要什么身份，写在它下方的「说明」里；"
-        "没写「需登录」的公开接口，未登录也能调用。",
-        "",
-        "## 目录",
-        "",
-    ]
+            op = operations[method]
+            # 一个接口只归入首个 tag，不因多 tag 重复计数。
+            tag = (op.get("tags") or ["其他"])[0]
+            groups.setdefault(tag, []).append((path, method, op))
+            total += 1
+    catalog = json.loads(CATALOG.read_text())
+    previous = [p for p in catalog if p.get("generated") == "api"]
+    catalog = [p for p in catalog if p.get("generated") != "api"]
+    generated = []
+    overview = ["# API 参考", "", f"> 根据当前代码自动生成 · 版本 {settings.app_version} · {total} 个接口 · {len(groups)} 个模块。", "", "接口按模块分页面，参数、请求体、嵌套响应字段及访问条件取自路由与 OpenAPI。运行 `python3 scripts/gen_api_docs.py` 可一次更新全部模块、帮助目录和搜索索引。不要手工修改生成页。", "", "## 调用与认证", "", "路径已包含 `/api`，例如 `https://oa.example.com/api/inbox`。", "", "- 浏览器：通过登录流程取得 HttpOnly 会话 Cookie，后续同源请求自动携带。开启二次验证时应完成登录第二阶段；验证码相关请求须保留同一会话。", "- 脚本：在「账号安全 → 访问令牌」创建令牌，请求头使用 `Authorization: Bearer <令牌>`。令牌默认本人权限，签发范围不可高于账号角色，实际按两者较低者处理。标有「仅浏览器 Cookie 会话」的接口拒绝令牌。", "- 同时提供 Cookie 和本站 Bearer 令牌时优先校验令牌。不要把令牌放在 URL、前端配置或日志中。", "- 模块页标注的是通用依赖要求；本人范围、班委字段脱敏、分享口令、审批阶段等还由接口内部校验，以每个接口说明为准。", "", "```bash", 'curl -H "Authorization: Bearer <令牌>" https://oa.example.com/api/inbox', "```", "", "## 错误与响应", "", "| 状态 | 处理方式 |", "| --- | --- |", "| 401 | 登录失效、凭据错误或令牌失效；重新认证并检查凭据 |", "| 403 | 身份、数据范围或操作阶段不允许；不要无限重试 |", "| 404 | 资源不存在，或对当前身份不可见 |", "| 422 | 请求字段不符合约束；`detail` 通常是包含 `loc`、`msg`、`type` 的数组 |", "| 429 | 触发接口或令牌限流；按响应提示等待 |", "", '业务错误通常形如 `{"detail":"原因"}`，但 `detail` 也可能是数组或结构化对象。客户端应区分处理，不能假设它总是中文字符串。模块页只列 OpenAPI 明确声明的响应，不代表运行时只会返回这些状态。', "", "成功响应没有统一外层包装。只有声明了 `page` / `page_size` 的接口才采用相应分页参数，字段、默认值和上限见各页。日期、日期时间遵从字段格式；很多业务时间采用无时区的北京时间，客户端不能统一按 UTC 解析。", "", "## 按模块查阅", "", "| 模块 | 接口数 |", "| --- | --- |"]
     for tag, items in groups.items():
-        out.append(f"- {tag}（{len(items)}）")
-    out.append("- 健康检查（1）")
-    out.append("")
-
-    for tag, items in groups.items():
-        out += [f"## {tag}", ""]
+        # 首个路径段稳定表达模块；同前缀多 tag 时增加 tag 的确定性编码。
+        stem = re.sub(r"[^a-z0-9-]", "-", items[0][0].split("/")[2].lower()).strip("-") or "other"
+        page_id = f"api-{stem}-{hashlib.sha1(tag.encode()).hexdigest()[:6]}"
+        generated.append({"id": page_id, "group": "API 参考", "title": tag, "route": "/dashboard", "tabs": [], "generated": "api"})
+        overview.append(f"| [{tag}]({page_id}) | {len(items)} |")
+        out = [f"# API · {tag}", "", f"[返回 API 总览](api) · {len(items)} 个接口。访问条件来自依赖声明，额外数据范围和状态限制见接口说明。", ""]
         for path, method, op in items:
-            summary = op.get("summary") or op.get("operationId", "")
-            out += [f"### {summary}", ""]
-            out.append(f"`{method.upper()} {path}`")
-            out.append("")
-            desc = _clean(op.get("description"))
-            if desc and desc != summary:
-                out += [desc, ""]
-            if op.get("deprecated"):
-                out += ["> 已废弃。", ""]
-
-            params = op.get("parameters") or []
-            # 文件上传/请求体模型里的字段由 openapi 放进 requestBody，不会重复出现在 parameters
-            out += _params_table(params, schemas)
-            out += _body_lines(op.get("requestBody") or {}, schemas)
-            out += _response_lines(op.get("responses") or {}, schemas)
-
-    # 唯一一个不在 api_router 里的接口（定义在 main.py），单独补在最后
-    out += [
-        "## 健康检查",
-        "",
-        "### 健康检查",
-        "",
-        "`GET /api/health`",
-        "",
-        "不需要登录。部署脚本与容器健康检查用它确认后端活着，同时取出当前版本号。",
-        "",
-        "**响应**",
-        "",
-        "```json",
-        '{"status": "ok", "app": "班级信息管理系统", "version": "%s"}' % settings.app_version,
-        "```",
-        "",
-    ]
-
-    OUT.write_text("\n".join(out).rstrip() + "\n", encoding="utf-8")
-    print(f"已生成 {OUT.relative_to(ROOT)}：{total} 个接口，{len(groups)} 个分组")
+            out += render_operation(path, method, op, routes[path, method], schemas, health if path == "/api/health" else None)
+        (CONTENT / f"{page_id}.md").write_text("\n".join(out).rstrip() + "\n")
+    (CONTENT / "api.md").write_text("\n".join(overview) + "\n")
+    for p in previous:
+        if p["id"] not in {g["id"] for g in generated}:
+            (CONTENT / f"{p['id']}.md").unlink(missing_ok=True)
+    CATALOG.write_text(json.dumps(catalog + generated, ensure_ascii=False, indent=2) + "\n")
+    subprocess.run(["node", "scripts/help.mjs"], cwd=ROOT / "frontend", check=True)
+    print(f"已更新 API 总览、{len(groups)} 个模块、{total} 个接口及目录和搜索索引")
 
 
 if __name__ == "__main__":

@@ -51,6 +51,10 @@ jobs:
       - name: 安装依赖
         run: pip install -r backend/requirements.txt -r backend/requirements-dev.txt
 
+      - name: API 文档生成器快速回归
+        if: matrix.shard == 0
+        run: python scripts/test_gen_api_docs.py
+
       - name: 全量测试
         working-directory: backend
         # conftest 为每个用例起一个真后端进程、连一个全新临时库，
