@@ -622,8 +622,8 @@ const proofFileName = ref('')
 function viewProof(row) {
   const base = `/api/leaves/${row.id}/proof`
   proofFileUrl.value = base
-  // 预览不带参数（记「查看」），弹窗里的下载按钮带 download=true（记「下载」）
-  proofDownloadUrl.value = `${base}?download=true`
+  // 预览不带参数（记「查看」），弹窗里的下载按钮带 download=1（记「下载」）
+  proofDownloadUrl.value = `${base}?download=1`
   proofFileName.value = row.proof_original_name || '证明材料'
   proofViewerVisible.value = true
 }

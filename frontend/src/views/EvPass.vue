@@ -187,9 +187,11 @@
     </div>
 
     <!-- 行驶证预览弹框 -->
+    <!-- 预览记「查看」，下载带 download=1 记「下载」 -->
     <FileViewer
       v-model="licenseViewerVisible"
       :file-url="licenseFileUrl"
+      :download-url="licenseFileUrl + '?download=1'"
       :file-name="licenseFileName"
       title="电动车行驶证"
     />

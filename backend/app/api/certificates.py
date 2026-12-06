@@ -381,6 +381,7 @@ async def submit_application(
 def my_attachment(
     req_id: int,
     index: int = PathParam(..., ge=0, description="附件下标"),
+    download: bool = Query(False, description="true=作为附件下载，false=浏览器内预览"),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
     ip: str = Depends(get_client_ip),
@@ -389,7 +390,7 @@ def my_attachment(
 
     是 PDF 就盖隐写水印（来源码 crt，file_id 指向 certificate_requests.id）：
     依据/范本是学生自己传的，系统只是转手发出去，泄出去也要能查出「谁取走的」。
-    图片按原字节发。
+    图片按原字节发。预览与下载分开记 action（view / download），靠 download 参数区分。
     """
     req = db.query(CertificateRequest).filter(CertificateRequest.id == req_id).first()
     if not req:
@@ -409,6 +410,7 @@ def my_attachment(
     log_user_file_access(
         db, user, source="certificate", file_id=req.id,
         file_title=f"{req.title or '证明'}的依据", ip=ip,
+        action="download" if download else "view",
     )
     db.commit()
     return watermarked_download_response(
@@ -418,7 +420,7 @@ def my_attachment(
         token=make_watermark_token(
             req.id, user.student_no, source=TOKEN_SOURCE_CERTIFICATE,
         ),
-        disposition="inline",
+        disposition="attachment" if download else "inline",
     )
 
 
@@ -568,7 +570,7 @@ def download_result(
     令牌记「谁、何时、下载了哪一单」，外流后把文件传回溯源接口就能查出来。
     成品只收 PDF 与压缩包，压缩包按原字节发；包里的 PDF 在打包下载那条路上逐份盖。
 
-    `download=false`（默认）回 inline，给页面上的预览用；带 `download=true` 才是
+    `download=false`（默认）回 inline，给页面上的预览用；带 `download=1` 才是
     下载。两种都记一条下发记录，动作分开写，免得「谁只是看了一眼」被当成下载。
     """
     req = db.query(CertificateRequest).filter(CertificateRequest.id == req_id).first()
@@ -577,7 +579,7 @@ def download_result(
     _ensure_result_visible(db, req, user)
     item = _result_item(req, index)
     # 谁取走了哪一份要留痕：这条记录就是这份 PDF 水印的验真凭据。
-    # 预览与下载分开记 —— 前端默认走 inline 预览，点弹窗里的下载才带 download=true
+    # 预览与下载分开记 —— 前端默认走 inline 预览，点弹窗里的下载才带 download=1
     log_user_file_access(
         db, user, source="certificate", file_id=req.id,
         file_title=f"{req.title or '证明'}的成品：{item['name']}",
@@ -727,6 +729,7 @@ def list_applications(
 def admin_attachment(
     req_id: int,
     index: int = PathParam(..., ge=0, description="附件下标"),
+    download: bool = Query(False, description="true=作为附件下载，false=浏览器内预览"),
     user: User = Depends(admin_required),
     db: Session = Depends(get_db),
     ip: str = Depends(get_client_ip),
@@ -734,7 +737,7 @@ def admin_attachment(
     """管理员查看某条申请的依据/范本
 
     是 PDF 就盖隐写水印（来源码 crt，file_id 指向 certificate_requests.id），
-    令牌记的是下这份文件的管理员。图片按原字节发。
+    令牌记的是下这份文件的管理员。图片按原字节发。预览与下载分开记 action。
     """
     req = db.query(CertificateRequest).filter(CertificateRequest.id == req_id).first()
     if not req:
@@ -750,7 +753,8 @@ def admin_attachment(
     # 传出去了才知道是谁取走的那一份（是 PDF 才盖，图片照旧原样给）
     log_user_file_access(
         db, user, source="certificate", file_id=req.id,
-        file_title=f"{req.title or '证明'}的依据", action="view", ip=ip,
+        file_title=f"{req.title or '证明'}的依据",
+        action="download" if download else "view", ip=ip,
     )
     db.commit()
     return watermarked_download_response(
@@ -760,7 +764,7 @@ def admin_attachment(
         token=make_watermark_token(
             req.id, user.student_no, source=TOKEN_SOURCE_CERTIFICATE,
         ),
-        disposition="inline",
+        disposition="attachment" if download else "inline",
     )
 
 

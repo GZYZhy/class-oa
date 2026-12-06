@@ -413,6 +413,38 @@ def test_result_preview_and_download_are_logged_apart(cp):
     assert actions == ["view", "download"]
 
 
+def test_attachment_preview_and_download_are_logged_apart(cp):
+    """依据/范本默认 inline 预览（记「查看」），带 download=1 才真下载（记「下载」）
+
+    本人和管理员两条口都要分开记：以前本人那条一律记成「下载」，
+    打开材料看一眼就被当成下载走了。
+    """
+    rid = submit(cp)  # 默认带一张 basis.png
+
+    preview = cp.applicant.get(f"/api/certificates/{rid}/attachment/0")
+    assert preview.status_code == 200, preview.text
+    assert preview.headers["content-disposition"].startswith("inline")
+
+    saved = cp.applicant.get(f"/api/certificates/{rid}/attachment/0?download=1")
+    assert saved.status_code == 200, saved.text
+    assert saved.headers["content-disposition"].startswith("attachment")
+
+    admin_preview = cp.b.client.get(f"/api/certificates/{rid}/attachment/0/admin")
+    assert admin_preview.status_code == 200, admin_preview.text
+    assert admin_preview.headers["content-disposition"].startswith("inline")
+
+    admin_saved = cp.b.client.get(f"/api/certificates/{rid}/attachment/0/admin?download=1")
+    assert admin_saved.status_code == 200, admin_saved.text
+    assert admin_saved.headers["content-disposition"].startswith("attachment")
+
+    actions = [
+        a for (a,) in cp.b.rows(
+            "SELECT action FROM file_access_logs WHERE source = 'certificate' ORDER BY id"
+        )
+    ]
+    assert actions == ["view", "download", "view", "download"]
+
+
 def test_a_second_result_is_appended_not_replaced(cp):
     """再传一份是追加：正本 + 副本各留一份，不是把上一份冲掉"""
     rid = submit(cp)

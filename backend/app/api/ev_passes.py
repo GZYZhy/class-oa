@@ -251,6 +251,7 @@ async def submit_application(
 @router.get("/{req_id}/license", summary="查看我的行驶证")
 def my_license(
     req_id: int,
+    download: bool = Query(False, description="true=作为附件下载，false=浏览器内预览"),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
     ip: str = Depends(get_client_ip),
@@ -259,6 +260,7 @@ def my_license(
 
     是 PDF 就盖隐写水印（来源码 evl，file_id 指向 ev_pass_requests.id）——
     和申请表（evpa）、承诺书（evpc）分开，免得溯源报错名。照片按原字节发。
+    预览与下载分开记 action（view / download），靠 download 参数区分。
     """
     req = db.query(EvPassRequest).filter(EvPassRequest.id == req_id).first()
     if not req:
@@ -277,7 +279,7 @@ def my_license(
     log_user_file_access(
         db, user, source="evpass_license", file_id=req.id,
         file_title=f"{req.brand or ''}{req.plate_number or ''} 行驶证".strip() or "行驶证",
-        action="view", ip=ip,
+        action="download" if download else "view", ip=ip,
     )
     db.commit()
     return watermarked_download_response(
@@ -288,7 +290,7 @@ def my_license(
         token=make_watermark_token(
             req.id, user.student_no, source=TOKEN_SOURCE_EV_LICENSE,
         ),
-        disposition="inline",
+        disposition="attachment" if download else "inline",
     )
 
 
@@ -855,6 +857,7 @@ def reject_application(
 @router.get("/{req_id}/license/admin", summary="查看行驶证（班委及以上）")
 def admin_license(
     req_id: int,
+    download: bool = Query(False, description="true=作为附件下载，false=浏览器内预览"),
     user: User = Depends(committee_required),
     db: Session = Depends(get_db),
     ip: str = Depends(get_client_ip),
@@ -862,7 +865,7 @@ def admin_license(
     """班委及以上查看行驶证
 
     是 PDF 就盖隐写水印（来源码 evl，file_id 指向 ev_pass_requests.id），
-    令牌记的是下这份文件的人。照片按原字节发。
+    令牌记的是下这份文件的人。照片按原字节发。预览与下载分开记 action。
     """
     req = db.query(EvPassRequest).filter(EvPassRequest.id == req_id).first()
     if not req:
@@ -875,7 +878,7 @@ def admin_license(
     # 行驶证是学生传上来的 PDF，一样要能溯源：是 PDF 就盖水印，照片原样给
     log_user_file_access(
         db, user, source="evpass_license", file_id=req.id,
-        file_title="行驶证", action="view", ip=ip,
+        file_title="行驶证", action="download" if download else "view", ip=ip,
     )
     db.commit()
     return watermarked_download_response(
@@ -886,5 +889,5 @@ def admin_license(
         token=make_watermark_token(
             req.id, user.student_no, source=TOKEN_SOURCE_EV_LICENSE,
         ),
-        disposition="inline",
+        disposition="attachment" if download else "inline",
     )
