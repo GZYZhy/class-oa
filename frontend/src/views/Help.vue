@@ -131,7 +131,7 @@
             <template v-else
               ><h1><span v-html="highlight(current.title)" /></h1>
               <details
-                v-if="headings.length"
+                v-if="headings.length > 1"
                 :open="headings.length <= 8"
                 class="help-outline"
                 aria-label="本页目录"
@@ -157,12 +157,17 @@
                 @error.capture="imageError"
               />
               <footer class="article-footer">
+                <strong>继续查阅</strong>
+                <nav aria-label="帮助页底部导航">
+                  <router-link :to="link('')">帮助目录</router-link>
+                  <router-link :to="link('faq')">常见问题</router-link>
+                  <button @click="returnToApp">
+                    {{ route.query.from ? "返回刚才的页面" : "返回系统" }}
+                  </button>
+                </nav>
                 <p>
                   说明中的姓名、学号和业务数据均为虚构示例。截图来自演示环境；页面权限以实际账号为准。
                 </p>
-                <button @click="returnToApp">
-                  {{ route.query.from ? "返回刚才的页面" : "返回系统" }}</button
-                ><router-link :to="link('')">查看全部帮助</router-link>
               </footer></template
             ></template
           ></template
@@ -170,6 +175,13 @@
       </main>
     </div>
     <SiteFooter />
+    <el-image-viewer
+      v-if="viewerVisible"
+      teleported
+      :url-list="viewerList"
+      :initial-index="viewerIndex"
+      @close="viewerVisible = false"
+    />
   </div>
 </template>
 <script setup>
@@ -201,7 +213,10 @@ const query = ref(""),
   error = ref(false),
   html = ref(""),
   headings = ref([]),
-  article = ref(null);
+  article = ref(null),
+  viewerVisible = ref(false),
+  viewerList = ref([]),
+  viewerIndex = ref(0);
 const terms = computed(() =>
   (query.value || String(route.query.q || ""))
     .slice(0, 120)
@@ -265,6 +280,7 @@ let request = 0;
 async function load() {
   const id = ++request;
   error.value = false;
+  viewerVisible.value = false;
   html.value = "";
   headings.value = [];
   if (!current.value) {
@@ -294,12 +310,26 @@ async function load() {
       img.removeAttribute("height");
       const figure = doc.createElement("figure");
       const caption = doc.createElement("figcaption");
-      caption.textContent = img.alt;
+      caption.textContent = img.alt + " · 点击查看大图";
+      const trigger = doc.createElement("button");
+      trigger.type = "button";
+      trigger.className = "help-image-trigger";
+      trigger.setAttribute("aria-label", "查看大图：" + img.alt);
       const parent = img.parentElement;
       if (parent.tagName === "P" && parent.childNodes.length === 1)
         parent.replaceWith(figure);
       else img.replaceWith(figure);
-      figure.append(img, caption);
+      trigger.append(img);
+      figure.append(trigger, caption);
+    });
+    doc.querySelectorAll("table").forEach((table) => {
+      const wrapper = doc.createElement("div");
+      wrapper.className = "help-table-scroll";
+      wrapper.tabIndex = 0;
+      wrapper.setAttribute("role", "region");
+      wrapper.setAttribute("aria-label", "表格，可左右滚动查看");
+      table.replaceWith(wrapper);
+      wrapper.append(table);
     });
     doc.querySelectorAll("a").forEach((a) => {
       if (/^https?:/.test(a.getAttribute("href") || "")) {
@@ -349,8 +379,16 @@ function articleClick(e) {
       });
     }
   }
-  if (e.target.tagName === "IMG" && e.target.getAttribute("src"))
-    window.open(e.target.src, "_blank", "noopener,noreferrer");
+  const trigger = e.target.closest(".help-image-trigger");
+  if (trigger) {
+    const image = trigger.querySelector("img");
+    if (!image.hidden && image.getAttribute("src")) {
+      const images = [...article.value.querySelectorAll("img[src]")];
+      viewerList.value = images.map((img) => img.src);
+      viewerIndex.value = images.indexOf(image);
+      viewerVisible.value = true;
+    }
+  }
   const retry = e.target.closest(".image-retry");
   if (retry) {
     const img = retry.parentElement.querySelector("img");
@@ -364,11 +402,12 @@ function imageError(e) {
   const img = e.target;
   img.dataset.originalSrc = img.getAttribute("src");
   img.hidden = true;
-  if (img.parentElement.querySelector(".image-retry")) return;
+  const figure = img.closest("figure");
+  if (figure.querySelector(".image-retry")) return;
   const retry = document.createElement("button");
   retry.className = "image-retry";
   retry.textContent = "截图未加载成功，点击重试";
-  img.after(retry);
+  figure.append(retry);
 }
 function returnToApp() {
   try {
@@ -675,6 +714,8 @@ watch(
 .help-article :deep(img) {
   width: 100%;
   height: auto;
+  max-height: 300px;
+  object-fit: contain;
   display: block;
   cursor: zoom-in;
   border-radius: 8px;
@@ -683,7 +724,9 @@ watch(
   display: none;
 }
 .help-article :deep(figure) {
-  margin: 24px 0 32px;
+  box-sizing: border-box;
+  width: min(100%, 520px);
+  margin: 24px auto 32px;
   padding: 8px;
   border: 1px solid var(--app-border);
   border-radius: 12px;
@@ -696,17 +739,31 @@ watch(
   font-size: 12px;
   line-height: 1.6;
 }
-.help-article :deep(table) {
-  display: block;
-  overflow: auto;
-  border-spacing: 0;
-  border-collapse: separate;
+.help-article :deep(.help-table-scroll) {
+  width: 100%;
   max-width: 100%;
+  overflow-x: auto;
   margin: 16px 0 24px;
-  font-size: 13px;
-  line-height: 1.7;
   border: 1px solid var(--app-border);
   border-radius: 8px;
+}
+.help-article :deep(table) {
+  display: table;
+  width: 100%;
+  border-spacing: 0;
+  border-collapse: separate;
+  font-size: 13px;
+  line-height: 1.7;
+  margin: 0;
+}
+.help-article :deep(.help-image-trigger) {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  cursor: zoom-in;
 }
 .help-article :deep(td),
 .help-article :deep(th) {
@@ -757,13 +814,29 @@ watch(
   border-radius: 2px;
 }
 .article-footer {
-  border-top: 1px solid var(--el-border-color);
+  border: 1px solid var(--app-border);
+  background: var(--app-surface);
+  padding: 20px;
+  border-radius: 12px;
   margin-top: 40px;
   font-size: 13px;
   color: var(--el-text-color-secondary);
 }
-.article-footer a {
-  margin-left: 16px;
+.article-footer nav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin: 12px 0;
+}
+.article-footer nav a {
+  text-decoration: none;
+}
+.article-footer p {
+  margin-bottom: 0;
+}
+.article-footer strong {
+  color: var(--el-text-color-primary);
 }
 .directory-toggle {
   display: none;
