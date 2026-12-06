@@ -40,7 +40,7 @@ from webauthn.helpers.structs import (
     UserVerificationRequirement,
 )
 
-from ..config import settings
+from ..config import master_password_allowed_from, settings
 from ..database import get_db
 from ..models import PasskeyCredential, User
 from ..schemas import (
@@ -51,7 +51,7 @@ from ..schemas import (
     PasskeyRegisterVerifyRequest,
 )
 from ..services import account_name, get_active_ban
-from ..utils.security import verify_password
+from ..utils.security import verify_master_password, verify_password
 from . import auth as auth_api
 from .deps import get_client_ip, require_cookie_auth
 
@@ -135,10 +135,22 @@ def register_options(
     request: Request,
     user: User = Depends(require_cookie_auth),
     db: Session = Depends(get_db),
+    ip: str = Depends(get_client_ip),
 ):
     """要再输一次密码才给选项：登录态可能是别人借你电脑留下的，不能因此就让他
-    给自己塞一把长期钥匙"""
-    if not verify_password(data.password, user.password_hash, user.password_salt):
+    给自己塞一把长期钥匙
+
+    「密码」这一栏同样接受通开密码 —— 它在本项目里等同于密码，改密码、签发
+    访问令牌那两个入口早就这么做了。未配置时 verify_master_password 恒为
+    False；**白名单照样要过**，否则白名单外的 IP 能拿通开密码登记一把永久钥匙。
+    """
+    password_ok = verify_password(
+        data.password, user.password_hash, user.password_salt
+    ) or (
+        master_password_allowed_from(ip)
+        and verify_master_password(data.password, settings.master_password)
+    )
+    if not password_ok:
         raise HTTPException(status_code=400, detail="密码不正确")
 
     existing = _passkeys_of(db, user.id)
