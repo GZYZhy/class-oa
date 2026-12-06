@@ -2,7 +2,7 @@
 
 只做一件事：问一次 GitHub 的 **Git tag**，把「当前版本 / 最新版本」摆给管理员看。
 **不下载、不重启、不推送** —— 升级动作仍然是人手动执行
-`docker compose pull && docker compose up -d`（见 docs/serve.md「升级与回滚」）。
+`docker compose pull && docker compose up -d`（见 Wiki 部署与运维文档「升级与回滚」）。
 
 几条刻意为之的取舍：
   * 只有管理员点「检查更新」才会外呼，普通页面永远不会碰它；
