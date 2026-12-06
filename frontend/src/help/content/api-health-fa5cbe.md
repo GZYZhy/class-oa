@@ -22,7 +22,7 @@ GET /api/health
 {
   "status": "ok",
   "app": "班级信息管理系统",
-  "version": "3.8.1"
+  "version": "4.0.0"
 }
 ```
 
