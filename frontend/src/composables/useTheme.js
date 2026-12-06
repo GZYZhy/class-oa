@@ -49,6 +49,7 @@ function paint() {
 }
 
 let started = false
+let channel = null
 
 /**
  * 启动时调一次（main.js 在挂载前调，避免先闪一下浅色）。
@@ -57,6 +58,19 @@ let started = false
 export function initTheme() {
   if (started) return
   started = true
+  if (typeof window !== 'undefined') {
+    if (typeof window.BroadcastChannel === 'function') {
+      channel = new window.BroadcastChannel('class-oa-theme')
+      channel.onmessage = ({ data }) => {
+        if (THEME_MODES.includes(data)) mode.value = data
+      }
+    }
+    // 不支持 BroadcastChannel 时，重新聚焦也会读取另一个标签写入的主题。
+    window.addEventListener('focus', () => {
+      const value = readCookie()
+      if (THEME_MODES.includes(value)) mode.value = value
+    })
+  }
   // 用户在系统设置里改深浅时实时跟随（只有 auto 会真正变色，另外两档靠 isDark 判断）
   media?.addEventListener('change', (e) => {
     systemDark.value = e.matches
@@ -72,6 +86,7 @@ export function useTheme() {
     const index = THEME_MODES.indexOf(mode.value)
     mode.value = THEME_MODES[(index + 1) % THEME_MODES.length]
     writeCookie(mode.value)
+    channel?.postMessage(mode.value)
   }
 
   const label = computed(
