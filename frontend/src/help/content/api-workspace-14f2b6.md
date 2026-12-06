@@ -70,5 +70,3 @@ GET /api/workspace/involved
 媒体类型：`application/json`；模型：`object[]`。
 
 [通用认证与错误处理](api)
-
----

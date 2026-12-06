@@ -4,9 +4,9 @@
 
 - 修改正文：编辑对应 Markdown。`npm run dev`、`npm run build` 自动重建搜索索引；正文按主题拆包加载。
 - 修改目录或 Tab：编辑 `catalog.json`，`tabs` 填界面上完整的 Tab 文本，支持多级 Tab。匹配最深的已选 Tab。
-- 图片：在 `frontend/public/help-media/` 保存适当压缩的 WebP，正文写 `media/文件名.webp`。图片直接放在对应步骤附近，使用浏览器原生懒加载；可点图查看大图，失败时可单独重试。
+- 图片：在 `frontend/public/help-media/` 保存适当压缩的 WebP，正文写 `media/文件名.webp`。图片直接放在对应步骤附近，使用浏览器原生懒加载；缩略图限制占用，点图使用主站同款照片查看器放大、旋转与切换，失败时可单独重试。
 - API：运行 `scripts/gen_api_docs.py` 更新 `content/api.md`、`content/api-*.md`、自动目录条目和搜索索引，不再生成另一份 API 文档。
-- Wiki：`node scripts/export_wiki.mjs <Wiki检出目录>` 从正文与目录生成页面和侧栏，复制相同图片。主分支更新后 Wiki 工作流自动同步，不能直接在 Wiki 改正文，否则下一次同步会覆盖。
+- Wiki：`node scripts/export_wiki.mjs <Wiki检出目录>` 从正文与目录生成页面、侧栏与统一 `_Footer.md` 页脚，复制相同图片。主分支更新后 Wiki 工作流自动同步，不能直接在 Wiki 改正文，否则下一次同步会覆盖。
 - Wiki 首次使用需在 GitHub 创建首页。工作流使用仓库 token；若 GitHub 不允许该 token 写 Wiki，配置仅用于本仓库 Wiki 的 `WIKI_TOKEN`，不要把凭据写进代码。
 - 项目已删除旧文档目录。`api.md` 与自动生成的 `api-*.md` 维护 API 参考，`deployment.md` 维护部署运维说明；PDF 软著手册保留独立的历史排版材料。
 
@@ -24,12 +24,13 @@
 
 两个仓库并列放置：`Program/class-oa` 是程序与详细文档源，`Program/class-oa.wiki` 是 Wiki 生成结果。
 
-1. 在本目录找到对应主题，和功能一起更新步骤、字段、权限、状态、异常处理及截图。新增办件应有独立主题，区分本人申请、记录和审批端办理。
-2. 新增帮助页时创建 Markdown，并在 `catalog.json` 添加唯一 `id`、中文标题、菜单分组、业务 `route` 与完整 `tabs` 标签数组。已有 Tab 改名时也要同步这里；正文文件名必须与 `id` 相同。
-3. 截图放入 `frontend/public/help-media/`，使用虚构数据。Markdown 写 `![图片说明](media/文件名.webp)`。
-4. 在 `frontend/` 运行 `node tests/help.mjs` 检查主题、图片与已有 Tab 映射，再运行 `npm run build` 生成最新搜索索引并检查构建。在浏览器实际点到新 Tab，验证帮助按钮和返回入口；新映射应补充到帮助测试中。开发中修改正文后，重启 `npm run dev` 可更新搜索索引。
-5. 将代码、正文、目录、截图及生成的搜索索引一起提交到主仓库，使用如 `feat：新增……并完善帮助文档` 的标题。推送 `main` 后，Wiki 同步工作流读取同一组源文件更新 Wiki。系统内帮助随前端发布生效，因此还需正常构建、发布前端；只推送文档不会让已部署容器自动更新。
-6. 到 Actions 确认「同步帮助文档到 Wiki」成功。如果提示无 Wiki 写权限，由仓库维护者配置本仓库专用 `WIKI_TOKEN` 后重跑。首次同步成功前，也可按下方手动导出。
+1. 每篇只写当前菜单 / Tab 的操作，不复制整段其他模块说明；使用有含义的二级标题，不保留旧手册编号或统一的「界面对照」图片章节。图片放在对应步骤附近，跨模块说明用帮助页链接。
+2. 在本目录找到对应主题，和功能一起更新步骤、字段、权限、状态、异常处理及截图。新增办件应有独立主题，区分本人申请、记录和审批端办理。
+3. 新增帮助页时创建 Markdown，并在 `catalog.json` 添加唯一 `id`、中文标题、菜单分组、业务 `route` 与完整 `tabs` 标签数组。已有 Tab 改名时也要同步这里；正文文件名必须与 `id` 相同。
+4. 截图放入 `frontend/public/help-media/`，使用虚构数据。Markdown 写 `![图片说明](media/文件名.webp)`。
+5. 在 `frontend/` 运行 `node tests/help.mjs` 检查主题、图片与已有 Tab 映射，再运行 `npm run build` 生成最新搜索索引并检查构建。在浏览器实际点到新 Tab，验证帮助按钮和返回入口；新映射应补充到帮助测试中。开发中修改正文后，重启 `npm run dev` 可更新搜索索引。
+6. 将代码、正文、目录、截图及生成的搜索索引一起提交到主仓库，使用如 `feat：新增……并完善帮助文档` 的标题。推送 `main` 后，Wiki 同步工作流读取同一组源文件更新 Wiki。系统内帮助随前端发布生效，因此还需正常构建、发布前端；只推送文档不会让已部署容器自动更新。
+7. 到 Actions 确认「同步帮助文档到 Wiki」成功。如果提示无 Wiki 写权限，由仓库维护者配置本仓库专用 `WIKI_TOKEN` 后重跑。首次同步成功前，也可按下方手动导出。
 
 手动导出时，从 `class-oa/` 执行：
 

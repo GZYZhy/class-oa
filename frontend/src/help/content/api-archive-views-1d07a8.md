@@ -212,5 +212,3 @@ POST /api/archive-views/requests/{request_id}/reject
 | `reviewer_name` | string / null | 否 | — |
 
 [通用认证与错误处理](api)
-
----

@@ -1278,5 +1278,3 @@ POST /api/leaves/{leave_id}/reject
 | `has_college_sign` | boolean | 否 | 默认：`false` |
 
 [通用认证与错误处理](api)
-
----
