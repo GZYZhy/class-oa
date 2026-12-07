@@ -92,7 +92,7 @@ npm run dev
 
 内置请假、证明、通行证和反馈四类事项。不同单位若有自己的表单、审批链或成品材料，新增或修改办件需要开发，不能只靠配置完成。
 
-如需个性化办件或其他定制开发，请联系 [hanyu-zh@foxmail.com](mailto:hanyu-zh@foxmail.com)。
+如需个性化办件或其他定制开发，请联系仓库作者 [@GZYZhy](https://github.com/GZYZhy)。
 
 ## 许可
 
