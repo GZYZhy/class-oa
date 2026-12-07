@@ -456,6 +456,13 @@
     "tabs": []
   },
   {
+    "id": "opensource",
+    "title": "开源与开发规范",
+    "group": "部署与开发",
+    "route": "/dashboard",
+    "tabs": []
+  },
+  {
     "id": "api",
     "title": "API 参考",
     "group": "部署与开发",
