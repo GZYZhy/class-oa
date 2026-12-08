@@ -7,7 +7,7 @@
 """
 
 import io
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
 from io import BytesIO
 from pathlib import Path
 from urllib.parse import quote
@@ -28,6 +28,7 @@ from ..models import (
     AttendanceRecord,
     Checkin,
     CheckinTarget,
+    LeaveRequest,
     Student,
     User,
 )
@@ -223,6 +224,33 @@ def _summary_detail(scope: str, items: list[AttendanceItem]) -> str:
     )
 
 
+def _approved_leave_nos(db: Session, start: date | None, end: date | None) -> set[str]:
+    """统计时段内持有已批准请假的人（学号集合）
+
+    **判的是「与时段有交集」**，不是「在这段时间提交的申请」：请假从时段开始前
+    就挂着、或一直延续到时段之后，只要它覆盖到这个时段里的任何一刻，这人在
+    这个时段就是「请过假」的。
+
+    只认 approved。待受理、待补正、被驳回、已撤销都不算 —— 那些都没有
+    「可以不来的批准」。
+
+    start / end 各自可空（不填就是那一侧不设边界），与 _date_range 的口径一致。
+
+    和 services/checkin_service.approved_leave_nos 不是同一个问题：那个判
+    「某一刻在不在请假区间」，用在签到结算；这里判「整段时段里有没有请过假」，
+    区间只要碰上就算。两者都按需保留，不要合并。
+    """
+    query = db.query(LeaveRequest.student_no).filter(LeaveRequest.status == "approved")
+    if end:
+        # 结束日的整天都算在内，与 _date_range 的「含当天」一致
+        query = query.filter(
+            LeaveRequest.start_at < datetime.combine(end + timedelta(days=1), time.min)
+        )
+    if start:
+        query = query.filter(LeaveRequest.end_at >= datetime.combine(start, time.min))
+    return {number for (number,) in query.all() if number}
+
+
 # ---------- 固定路径必须定义在 /{record_id} 之前 ----------
 # 否则 /export 会先撞上 /{record_id} 被当成 record_id 解析，直接 422（本项目已踩过）
 @router.get(
@@ -243,10 +271,25 @@ def full_attendance(
     只统计已经落在考勤明细里的记录；签到在结算后同样会生成考勤明细，
     未结算的签到不参与。一个人只要在周期内被点到过，且每次状态都在
     「到 / 迟到（可选）/ 请假（可选）」范围内，就算全勤。
+
+    **没勾「请假算全勤」时，这个周期内请过假的人一律不算全勤 —— 哪怕他一次都没被点到。**
+    这是「全勤」这两个字的字面意思：请假本身就不是「全勤」的一部分，
+    只是很多人愿意通融才做成可选项。两种漏算都在这里兜住：
+    - 被点到过、每次都答「到」，但周期里另有一段已批准请假（正好赶在没点名的日子）；
+    - 周期里压根没被点到过，却挂着一段已批准请假。
+    第二种原本就不会出现在名单里（没有明细行），但口径上要说清，免得以后有人
+    改成「按花名册遍历」时把它漏掉。
     """
     if start and end and end < start:
         raise HTTPException(status_code=400, detail="结束日期不能早于开始日期")
     finalize_due(db)
+
+    # 周期内持有已批准请假的人。不勾「请假算全勤」时要把他们整批排掉 ——
+    # 判据是「与这个时段有交集」，不是「在这段时间提交的申请」
+    leave_nos: set[str] = set()
+    if not leave_counts:
+        leave_nos = _approved_leave_nos(db, start, end)
+
     records = _date_range(db.query(AttendanceRecord), start, end).all()
     record_ids = [record.id for record in records]
     if not record_ids:
@@ -282,6 +325,9 @@ def full_attendance(
 
     items = []
     for number, values in statuses.items():
+        # 周期内请过假的人直接出局：他「没来」的那些日子可能只是没安排点名
+        if number in leave_nos:
+            continue
         allowed = all(
             value == "present"
             or (late_counts and value == "late")

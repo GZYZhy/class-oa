@@ -580,6 +580,76 @@ def test_full_attendance_respects_late_and_leave_options(b):
     }).status_code == 403
 
 
+def test_leave_holder_is_not_full_attendance_unless_leave_counts(b):
+    """没勾「请假算全勤」时，周期内请过假的人一律不算全勤 —— 哪怕一次都没点到
+
+    真会被漏掉的是这一种：每次点名都答「到」，可周期里另有一段已批准请假，
+    正好赶在没有安排点名的日子。原来的判法只看明细行里的状态，看不出这回事，
+    于是把「请假离开过几天的人」算成了全勤。
+    """
+    from datetime import date, datetime, timedelta
+
+    rid = make_record(b)  # 甲=到，乙=无应答
+    # 乙改成「到」，让「不算全勤」只可能来自那条请假
+    assert b.client.patch(
+        f"/api/attendance/{rid}/items/{ROSTER[1][0]}", json={"status": "present"}
+    ).status_code < 300
+    day = date.today()
+
+    def full(**params):
+        r = b.client.get("/api/attendance/full-attendance", params={
+            "start": day.isoformat(), "end": day.isoformat(), **params,
+        })
+        assert r.status_code == 200, r.text
+        return [row["student_no"] for row in r.json()["items"]]
+
+    # 不加请假时两人都是全勤（作为对照）
+    assert full(late_counts=True, leave_counts=False) == [ADMIN_NO, ROSTER[1][0]]
+
+    # 乙在当天有一段已批准请假，但当天并没有为此少点一次名
+    b.run(
+        "INSERT INTO leave_requests (student_no, student_name, leave_type, "
+        "start_at, end_at, status) VALUES (?,?,?,?,?,?)",
+        ROSTER[1][0], ROSTER[1][1], "事假",
+        datetime.combine(day, datetime.min.time()),
+        datetime.combine(day, datetime.min.time()) + timedelta(hours=8),
+        "approved",
+    )
+
+    assert full(late_counts=True, leave_counts=False) == [ADMIN_NO], \
+        "没勾「请假算全勤」，请过假的人就不该在全勤名单里"
+    assert full(late_counts=True, leave_counts=True) == [ADMIN_NO, ROSTER[1][0]], \
+        "勾了就照旧把他算进来"
+
+    # 未批准的不算：待受理的请假不影响全勤
+    b.run("UPDATE leave_requests SET status = 'pending'")
+    assert full(late_counts=True, leave_counts=False) == [ADMIN_NO, ROSTER[1][0]]
+
+
+def test_leave_outside_the_period_does_not_exclude(b):
+    """请假与时段没有交集就不该排掉他：判的是重叠，不是「同期有申请」"""
+    from datetime import date, datetime, timedelta
+
+    make_record(b)
+    day = date.today()
+    b.run(
+        "INSERT INTO leave_requests (student_no, student_name, leave_type, "
+        "start_at, end_at, status) VALUES (?,?,?,?,?,?)",
+        ROSTER[1][0], ROSTER[1][1], "事假",
+        # 整段都在统计时段之前
+        datetime.combine(day - timedelta(days=10), datetime.min.time()),
+        datetime.combine(day - timedelta(days=9), datetime.min.time()),
+        "approved",
+    )
+
+    r = b.client.get("/api/attendance/full-attendance", params={
+        "start": day.isoformat(), "end": day.isoformat(),
+        "late_counts": True, "leave_counts": False,
+    })
+    assert r.status_code == 200, r.text
+    assert ADMIN_NO in [row["student_no"] for row in r.json()["items"]]
+
+
 def _attendance_xlsx():
     from openpyxl import Workbook
     wb = Workbook()
