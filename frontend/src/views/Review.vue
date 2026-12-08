@@ -152,6 +152,7 @@
             <ReviewSearch
               v-model:keyword="leaveKeyword"
               v-model:range="leaveRange"
+              placeholder="批号 / 代提交人 / 学生姓名或学号"
               @search="fetchLeaveList"
             />
             <!-- 紧跟在「重置」后面、与它同尺寸；筛选器仍在最右原来的位置 -->
@@ -298,6 +299,16 @@
                 >
                   {{ isDownloading(`leave-zip-${row.batch_no}`) && downloadPercent
                     ? `${downloadPercent}%` : '打包下载' }}
+                </el-button>
+                <!-- 整批撤销：一行就是一批，只能整批一起撤 -->
+                <el-button
+                  v-if="row.status === 'approved' && userStore.isAdmin"
+                  size="small"
+                  link
+                  type="danger"
+                  @click="handleRevokeLeave(row)"
+                >
+                  撤销整批
                 </el-button>
                 <el-tooltip
                   v-if="row.status === 'rejected' && row.reject_reason"
@@ -1661,6 +1672,7 @@ import {
   collegeSign,
   rejectLeave,
   revokeLeave,
+  revokeLeaveBatch,
   downloadLeaveProof,
   uploadLeaveProof,
   downloadLeavePdf as apiDownloadLeavePdf
@@ -2196,6 +2208,9 @@ const {
 /**
  * 管理员撤销已通过的单子。三个办件的后果一样：变成「已撤销」终态、不再提供下载、
  * 不能再编辑也不能恢复，只有「不能再下载什么」这句文案不同
+ *
+ * *revoke* 收的是行本身，不是 id：请假那边一行可能是一批（行上没有 id，只有
+ * batch_no 和 ids），由调用方决定是按批撤还是按条撤。
  */
 function handleRevoke(row, label, revoke, reload, key) {
   const done = beginActing(`${key}-revoke-${row.id}`)
@@ -2206,7 +2221,7 @@ function handleRevoke(row, label, revoke, reload, key) {
     { type: 'warning', confirmButtonText: '撤销', cancelButtonText: '取消' }
   ).then(async () => {
     try {
-      await revoke(row.id)
+      await revoke(row)
       ElMessage.success('已撤销')
       reload()
     } catch (e) {
@@ -2216,7 +2231,19 @@ function handleRevoke(row, label, revoke, reload, key) {
 }
 
 function handleRevokeLeave(row) {
-  handleRevoke(row, '请假审批表', revokeLeave, fetchLeaveList, 'leave')
+  // 审核页的请假列表行**没有 id 字段**：一行要么是一批（batch_no + ids），
+  // 要么是一条单人申请（ids 里只有它自己）。所以按批撤还是按条撤，得看 batch_no
+  const isBatch = !!row.batch_no
+  const label = isBatch ? `这一批 ${row.count} 份请假审批表` : '请假审批表'
+  handleRevoke(
+    isBatch ? { ...row, id: row.batch_no } : { ...row, id: row.ids?.[0] },
+    label,
+    isBatch
+      ? () => revokeLeaveBatch(row.batch_no)
+      : (target) => revokeLeave(target.id),
+    fetchLeaveList,
+    'leave'
+  )
 }
 
 // 请假证明预览
@@ -2594,7 +2621,7 @@ function handleRejectEvPass(row) {
 }
 
 function handleRevokeEvPass(row) {
-  handleRevoke(row, '申请表和承诺书', revokeEvPass, fetchEvPassList, 'evpass')
+  handleRevoke(row, '申请表和承诺书', (target) => revokeEvPass(target.id), fetchEvPassList, 'evpass')
 }
 
 // —— 证明开具 ——
@@ -2766,7 +2793,7 @@ function handleRejectCertificate(row) {
 }
 
 function handleRevokeCertificate(row) {
-  handleRevoke(row, '成品证明', revokeCertificate, fetchCertificateList, 'certificate')
+  handleRevoke(row, '成品证明', (target) => revokeCertificate(target.id), fetchCertificateList, 'certificate')
 }
 
 // —— 签字查看申请（仅管理员审批）——
