@@ -143,6 +143,24 @@ def _normalize_poor(value):
     return "是" if _parse_str(value) == "是" else "否"
 
 
+# 「表里没有这一列」的标记。和 None 区分开：导入是**覆盖**语义，
+# 缺列时若写个 None 进去，会把已有档案的走读状态一并抹掉
+_COLUMN_MISSING = object()
+
+
+def _commuting_value(header_map, get_val):
+    """是否走读：「是否走读」「走读」两种表头都认，取「是」为走读
+
+    表里**没有这一列**时返回 _COLUMN_MISSING（不是「否」）：老 Excel 都没这列，
+    一律当「否」会把本来走读的人全改成住校。有列但单元格空 → 按「否」算，
+    那是制表人明确留空，不是没交代
+    """
+    for header in ("是否走读", "走读"):
+        if header in header_map:
+            return "是" if _parse_str(get_val(header)) == "是" else "否"
+    return _COLUMN_MISSING
+
+
 def _remove_photo_safe(file_name: str | None) -> None:
     """删除照片文件，静默失败（文件不存在等都不当错）"""
     if not file_name:
@@ -393,6 +411,12 @@ def parse_excel(file_bytes: bytes, sheet_name: str | None = None,
             student_data["on_site_photo"] = p["on_site"][0]
         if "id" in p:
             student_data["id_photo"] = p["id"][0]
+
+        # 走读：表里有这一列才写。缺列时**不放这个键**，覆盖已有档案时就不会
+        # 把它改成空值（导入是覆盖语义，见上面那个 for key, value 循环）
+        commuting = _commuting_value(header_map, get_val)
+        if commuting is not _COLUMN_MISSING:
+            student_data["is_commuting"] = commuting
 
         rows.append(student_data)
 

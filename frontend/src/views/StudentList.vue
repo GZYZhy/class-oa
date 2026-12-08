@@ -64,6 +64,14 @@
           </el-select>
         </el-form-item>
 
+        <!-- 走读不是隐私字段（班委本来就看得见），所以管理员和班委都能筛 -->
+        <el-form-item label="走读">
+          <el-select v-model="filterForm.is_commuting" placeholder="全部" clearable style="width: 100px">
+            <el-option label="走读" value="是" />
+            <el-option label="住校" value="否" />
+          </el-select>
+        </el-form-item>
+
         <el-form-item>
           <el-button type="primary" @click="handleSearch">
             <el-icon><Search /></el-icon>查询
@@ -290,7 +298,13 @@
             <span v-else style="color: var(--el-text-color-disabled);">-</span>
           </template>
         </el-table-column>
-        <el-table-column v-if="!isMobile" prop="dormitory" label="宿舍" width="90" align="center" />
+        <!-- 走读生本来就没有宿舍，那一格空着容易让人以为是漏填 —— 直接把「走读」写进去 -->
+        <el-table-column v-if="!isMobile" prop="dormitory" label="宿舍/走读" width="100" align="center">
+          <template #default="{ row }">
+            <el-tag v-if="row.is_commuting === '是'" type="warning" size="small">走读</el-tag>
+            <span v-else>{{ row.dormitory || '-' }}</span>
+          </template>
+        </el-table-column>
         <el-table-column
           v-if="userStore.isAdmin && !isMobile"
           prop="gaokao_score"
@@ -468,6 +482,12 @@
           </el-descriptions-item>
           <el-descriptions-item label="班委职务">{{ currentStudent.class_position || '无' }}</el-descriptions-item>
           <el-descriptions-item label="团学会职务">{{ currentStudent.league_position || '无' }}</el-descriptions-item>
+          <!-- 走读对班委可见（不是隐藏字段），所以不加 sensitive_hidden 判断 -->
+          <el-descriptions-item label="是否走读">
+            <el-tag :type="currentStudent.is_commuting === '是' ? 'warning' : 'info'">
+              {{ currentStudent.is_commuting === '是' ? '走读' : '住校' }}
+            </el-tag>
+          </el-descriptions-item>
           <el-descriptions-item v-if="!currentStudent.sensitive_hidden" label="考生号">{{ currentStudent.exam_no }}</el-descriptions-item>
           <el-descriptions-item v-if="!currentStudent.sensitive_hidden" label="身份证号">
             {{ currentStudent.id_card }}
@@ -1027,6 +1047,14 @@
                   </el-select>
                 </el-form-item>
               </el-col>
+              <el-col :xs="24" :sm="12">
+                <el-form-item label="是否走读">
+                  <el-select v-model="editForm.is_commuting" style="width: 100%">
+                    <el-option label="是（走读）" value="是" />
+                    <el-option label="否（住校）" value="否" />
+                  </el-select>
+                </el-form-item>
+              </el-col>
             </el-row>
           </el-tab-pane>
 
@@ -1559,7 +1587,8 @@ const filterForm = reactive({
   ethnicity: '',
   political_status: '',
   dormitory: '',
-  is_poor: ''
+  is_poor: '',
+  is_commuting: ''
 })
 
 const sortBy = ref('')
@@ -1830,6 +1859,7 @@ async function fetchData() {
       political_status: filterForm.political_status || undefined,
       dormitory: filterForm.dormitory || undefined,
       is_poor: filterForm.is_poor || undefined,
+      is_commuting: filterForm.is_commuting || undefined,
       sort_by: sortBy.value || undefined,
       sort_order: sortOrder.value,
       birthday_days: birthdayFilter.value ? birthdayDays.value : undefined
@@ -2002,7 +2032,7 @@ function handleMore(command) {
 // 新增：空表单，只预填两个默认值（与后端 schema 的默认值一致）
 function handleCreate() {
   resetEditForm()
-  Object.assign(editForm, { school_status: '正常', is_poor: '否' })
+  Object.assign(editForm, { school_status: '正常', is_poor: '否', is_commuting: '否' })
   activeTab.value = 'basic'
   editVisible.value = true
 }
@@ -2670,6 +2700,7 @@ function buildScopeParam() {
       political_status: filterForm.political_status,
       dormitory: filterForm.dormitory,
       is_poor: filterForm.is_poor,
+      is_commuting: filterForm.is_commuting,
       sort_by: sortBy.value,
       sort_order: sortOrder.value
     }

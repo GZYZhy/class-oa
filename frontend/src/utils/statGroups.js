@@ -54,6 +54,8 @@ const SPECS = {
   female: { title: '女生名单', pick: (s) => s.gender === '女' },
   league: { title: '共青团员名单', pick: isLeagueMember },
   poor: { title: '贫困生名单', pick: (s) => s.is_poor === '是' },
+  // 走读生：班委可见字段（后端 COMMITTEE_VISIBLE_FIELDS 里），所以班委也能点开看
+  commuting: { title: '走读生名单', pick: (s) => s.is_commuting === '是' },
   committee: {
     title: '班委任职表',
     pick: hasPosition('class_position'),

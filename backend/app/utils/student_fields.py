@@ -81,6 +81,8 @@ FIELD_GROUPS = [
         "fields": [
             ("dormitory", "宿舍", _fmt_str),
             ("bed", "床位", _fmt_str),
+            # 走读紧挨着宿舍/床位：读的人一眼看出「有宿舍 = 住校」还是「走读」
+            ("is_commuting", "是否走读", _fmt_str),
             ("class_position", "班委职务", _fmt_str),
             ("league_position", "团学会职务", _fmt_str),
             ("is_poor", "是否贫困生", _fmt_str),

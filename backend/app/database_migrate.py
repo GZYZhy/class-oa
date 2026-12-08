@@ -241,6 +241,10 @@ NEW_COLUMNS = [
     # 和公告 id 会撞号。默认 announcement = 补列前这张表里只有公告文件，
     # 历史记录的口径正好对得上，不需要回填
     ("file_access_logs", "source", "VARCHAR(20) DEFAULT 'announcement'"),
+    # ---------- 是否走读 ----------
+    # 默认「否」= 补列后老档案一律按住校生算，与补列前「没有这个概念」一致
+    # （宿舍栏本来就填着，说明是住校的）。不需要回填
+    ("students", "is_commuting", "VARCHAR(10) NOT NULL DEFAULT '否'"),
 ]
 
 def _existing_columns(conn, table: str) -> set:
@@ -537,6 +541,15 @@ def run_migrations() -> None:
             with engine.begin() as conn:
                 conn.execute(text(
                     "ALTER TABLE collection_questions ADD COLUMN max_files INTEGER DEFAULT 3"
+                ))
+        student_columns = {
+            column["name"] for column in inspect(engine).get_columns("students")
+        }
+        if "is_commuting" not in student_columns:
+            with engine.begin() as conn:
+                conn.execute(text(
+                    "ALTER TABLE students ADD COLUMN is_commuting "
+                    "VARCHAR(10) NOT NULL DEFAULT '否'"
                 ))
         # 全新安装时这里**正常就该跳过**：库是 create_all 刚建的，列一个不缺。
         # 所以不能说成「请手工补列」——那会让运维以为哪里做错了。

@@ -371,6 +371,8 @@ const overviewCards = computed(() => ([
   { label: '班委', value: stats.value?.class_committee_count || 0, color: CHART_PALETTE[3], key: 'committee' },
   { label: '团学会成员', value: stats.value?.league_count || 0, color: CHART_PALETTE[4], key: 'leagueMember' },
   { label: '贫困生', value: stats.value?.poor_student?.['是'] || 0, color: CHART_PALETTE[6], key: 'poor' },
+  // 走读生：走读不是隐私字段，班委也看得到这张卡
+  { label: '走读生', value: stats.value?.commuting?.['是'] || 0, color: CHART_PALETTE[8], key: 'commuting' },
   // 不数「有几种民族」而是数人：种类数只在每个少数民族恰好一个人时才等于名单行数，
   // 那样卡上的数字点开就会和弹窗里的条数对不上（见 utils/statGroups.js 的 countMinority）
   { label: '少数民族人数', value: countMinority(stats.value?.ethnicity), color: CHART_PALETTE[7], key: 'minority' }
