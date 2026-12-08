@@ -1287,6 +1287,9 @@ def merge_attendance_records(
     同一个人后一轮的结果覆盖前一轮：只改状态、不新增明细行，所以
     一场点名在列表里始终只占一行，应到人数也不会因为补点翻倍。
     请求里没提到的人维持原状态（例如自动请假的人仍留在明细里）。
+
+    `removed` 是点名时按「不涉及」挪出范围的人：他们要从本场明细里删掉，
+    此后这一场就跟他们没关系了（不算应到、不算无应答）。
     """
     record = db.query(AttendanceRecord).filter(AttendanceRecord.id == record_id).first()
     if not record:
@@ -1299,6 +1302,16 @@ def merge_attendance_records(
             raise HTTPException(status_code=400, detail=f"学号 {row.student_no} 重复上报")
         seen.add(row.student_no)
 
+    # 「不涉及」：把这几个人从本场明细里删掉。和「无应答」不是一回事 ——
+    # 无应答是叫了没答，留着让人补；不涉及是这次压根不该算他，留着会让
+    # 明细里的「应到」比界面上多出人。同一学号既在上报里又在移除里时，以移除为准
+    removed = [no for no in dict.fromkeys(data.removed or []) if no]
+    for no in removed:
+        if no in seen:
+            raise HTTPException(
+                status_code=400, detail=f"学号 {no} 同时出现在上报与移除里"
+            )
+
     # 补点也可能把请假的人冲成「无应答」（「重点全部」最典型），同样兜一层：
     # 用这场点名自己的时刻，不拿「现在」—— 补录上周的考勤不该按今天的请假算
     fixed, auto_leave = override_absent_with_leave(
@@ -1310,6 +1323,15 @@ def merge_attendance_records(
 
     existing = {item.student_no: item for item in _items_of(db, record_id)}
     changes: list[str] = []
+    for no in removed:
+        item = existing.pop(no, None)
+        if item is None:
+            continue
+        changes.append(
+            f"{item.student_name or no}({no})："
+            f"{STATUS_LABELS.get(item.status, item.status)} → 不涉及"
+        )
+        db.delete(item)
     for row in data.records:
         wanted = status_of.get(row.student_no, row.status)
         item = existing.get(row.student_no)
@@ -1348,7 +1370,7 @@ def merge_attendance_records(
             else "补点结果与已有记录一致，无变化"
         ),
         ip=get_client_ip(request),
-        target_student_nos=[row.student_no for row in data.records],
+        target_student_nos=[row.student_no for row in data.records] + removed,
     )
     db.commit()
     db.refresh(record)
