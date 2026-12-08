@@ -135,10 +135,37 @@ def _all_day_times(day: date) -> tuple[datetime, datetime]:
     """全天事件的起止时刻：当天 00:00 到 23:59 —— 全天就是不带时刻
 
     库里现有的全天事件（导入进来的）就是这个形状，iCal 导出也是按 DATE 给的。
-    跨天的全天事件一律存成「一天一条」：模型里没有跨天日程这个概念，页面再按
-    相邻同标题合回一条（见 Schedule.vue 的 allDayBars）。
     """
     return datetime.combine(day, time(0, 0)), datetime.combine(day, time(23, 59))
+
+
+# 一条跨天全天事件最多摊几天。和前端表单的上限（Schedule.vue 的 31 天）对齐：
+# 那边超了就拦，这边同口径兜住直接调接口的路径
+MAX_ALL_DAY_DAYS = 31
+
+
+def _all_day_days(start_time: datetime, end_time: datetime) -> list[date]:
+    """全天事件覆盖哪些日子 —— 跨天就是好几天，一天一条
+
+    **模型里没有「跨天日程」这个概念**：一条记录只属于一天（_to_instance 只取
+    日期）。所以一条跨天的全天事件在库里就是一天一条，页面上那根连着的条是
+    前端按相邻同标题合出来的（Schedule.vue 的 allDayBars），导入的合并单元格
+    也是这么摊平的（schedule_import_service）。
+
+    这里只按日期取，不看时刻：全天事件的 00:00 / 23:59 只是一个占位，
+    10-05 08:00 → 10-07 09:00 一样是「5 号到 7 号，三天」。
+    """
+    first, last = start_time.date(), end_time.date()
+    if last < first:
+        # 结束早于开始：全新事件里是用户填反了，直接拒，别兜成一条
+        raise HTTPException(status_code=400, detail="结束日期不能早于开始日期")
+    days = [first + timedelta(days=i) for i in range((last - first).days + 1)]
+    if len(days) > MAX_ALL_DAY_DAYS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"全天事件一次最多 {MAX_ALL_DAY_DAYS} 天",
+        )
+    return days
 
 
 # ---------- 个人日程查询 ----------
@@ -505,13 +532,22 @@ def create_schedule(
         exclude={"target_all", "target_student_ids", "share_from"}
     )
     if sched_data["all_day"]:
-        # 全天事件不给时刻：表单里干脆没有时间框，这里兜的是直接调接口的路径。
-        # 不认跨天 —— 跨天请按天建多条（前端就是这么展开的）
-        sched_data["start_time"], sched_data["end_time"] = _all_day_times(
-            sched_data["start_time"].date()
-        )
+        # 全天事件不带时刻：表单里没有时间框，这里兜的是直接调接口的路径。
+        # 传进来的跨度就是**日期范围**，跨天也认 —— 落成一天一条（见 _all_day_days）。
+        # 以前是把两头都压到起始日、结束日期直接丢掉，调用方以为建了 3 天、
+        # 库里只有 1 天，还一声不响。
+        days = _all_day_days(sched_data["start_time"], sched_data["end_time"])
+        sched_data_list = [
+            {
+                **sched_data,
+                "start_time": datetime.combine(day, time(0, 0)),
+                "end_time": datetime.combine(day, time(23, 59)),
+            }
+            for day in days
+        ]
     else:
         _validate_times(data.start_time, data.end_time)
+        sched_data_list = [sched_data]
 
     # 沿用分组：编辑全天事件时补出来的那几天要发给原来那批人（见 _share_targets）
     share_ids = _share_targets(db, student, data.share_from) if is_committee(user) else []
@@ -520,14 +556,20 @@ def create_schedule(
         not data.target_all and not data.target_student_ids and not share_ids
     ):
         # 普通学生，或班委选择「仅自己」
-        tpl = ss.create_schedule(
-            db, student_id=student.id, data=sched_data,
-            source_type=SOURCE_PERSONAL, created_by=student.id,
-        )
+        tpls = [
+            ss.create_schedule(
+                db, student_id=student.id, data=item,
+                source_type=SOURCE_PERSONAL, created_by=student.id,
+            )
+            for item in sched_data_list
+        ]
         db.commit()
-        db.refresh(tpl)
-        log_operation(db, user, f"新建日程：{tpl.title}")
-        return ss._to_instance(tpl, tpl.start_time.date())
+        for tpl in tpls:
+            db.refresh(tpl)
+        log_operation(db, user, f"新建日程：{data.title}")
+        # 返回第一天那条：跨天的全天事件库里是好几条，这个接口对外仍是一「条」
+        first = tpls[0]
+        return ss._to_instance(first, first.start_time.date())
 
     # 班委批量创建
     if share_ids:
@@ -548,7 +590,7 @@ def create_schedule(
         operator_id=student.id,
         operator_name=student.name,
         batch_name=data.title or "批量日程",
-        schedules_data=[sched_data],
+        schedules_data=sched_data_list,
         target_student_ids=target_ids,
         target_all=bool(data.target_all),
         operator_user_id=user.id,
@@ -560,14 +602,15 @@ def create_schedule(
         f"批量创建日程「{data.title}」，共 {len(target_ids)} 人",
     )
 
-    # 返回操作人自己的那条
+    # 返回操作人自己的那条。跨天的全天事件在这个批次里是一天一条，
+    # 按 id 正序取第一天 —— 反序会取到最后一天，前端拿它当「刚建的那条」就错位了
     tpl = (
         db.query(Schedule)
         .filter(
             Schedule.student_id == student.id,
             Schedule.source_batch_id == batch.id,
         )
-        .order_by(Schedule.id.desc())
+        .order_by(Schedule.id.asc())
         .first()
     )
     if tpl:
@@ -701,8 +744,19 @@ def update_schedule(
     if update_data.get("all_day"):
         # 全天事件不给时刻（同新建）。日期取这次传的，没传就用库里那条的 ——
         # 从「普通日程」改成「全天」时前端会连着日期一起传
-        day = (update_data.get("start_time") or tpl.start_time).date()
-        update_data["start_time"], update_data["end_time"] = _all_day_times(day)
+        start = update_data.get("start_time") or tpl.start_time
+        end = update_data.get("end_time") or tpl.end_time
+        if start.date() != end.date():
+            # 编辑接口动的是**一条**记录，它只属于一天 —— 拿一个跨天范围进来，
+            # 没法说清「改哪几天、多出来的几天算谁的」。以前是把两头压到起始日、
+            # 结束日期悄悄丢掉，调用方以为把范围改大了。现在直接说清楚。
+            raise HTTPException(
+                status_code=400,
+                detail="全天日程一次只能改一天；要跨多天请按天各提交一条（或新建）",
+            )
+        update_data["start_time"], update_data["end_time"] = _all_day_times(
+            start.date()
+        )
     elif "start_time" in update_data or "end_time" in update_data:
         # 校验的是「改完之后」的那一对时刻：只传了其中一个时，另一个取库里现在的
         # （None 表示不改，和 _apply_update_to_dict 的口径一致）。
