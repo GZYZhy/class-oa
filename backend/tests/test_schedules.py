@@ -255,6 +255,52 @@ def test_all_day_multi_day_is_one_row_per_day(b):
     assert all(it["all_day"] and it["title"] == "国庆放假" for it in items)
 
 
+def test_all_day_create_accepts_cross_day_range(b):
+    """一次 POST 给一个跨天范围，就该落成一天一条 —— 不能把结束日期悄悄丢掉
+
+    以前这里把两头都压到起始日：调用方以为建了 3 天，库里只有 1 天，
+    还一声不响。模型里确实没有「跨天日程」，但摊成一天一条是它的既定写法
+    （导入的合并单元格、前端 allDayBars 都按这个约定）。
+    """
+    r = b.client.post("/api/schedules", json=_make_schedule(
+        title="国庆放假",
+        start="2026-10-05T00:00:00", end="2026-10-07T23:59:00",
+        all_day=True,
+    ))
+    assert r.status_code == 200, r.text
+    # 返回的是第一天（调用方拿它当「刚建的那条」）
+    assert r.json()["instance_date"] == "2026-10-05"
+
+    items = b.client.get("/api/schedules", params={
+        "start_date": "2026-10-05", "end_date": "2026-10-11",
+    }).json()
+    assert [it["instance_date"] for it in items] == [
+        "2026-10-05", "2026-10-06", "2026-10-07",
+    ], items
+    assert all(it["all_day"] for it in items)
+
+    # 每一天都是自己的 00:00–23:59，不是同一天的复制
+    rows = b.rows(
+        "SELECT start_time, end_time FROM schedules WHERE title = ? ORDER BY start_time",
+        "国庆放假",
+    )
+    assert [r[0][:10] for r in rows] == ["2026-10-05", "2026-10-06", "2026-10-07"]
+    # 库里带微秒（2026-10-05 00:00:00.000000），只比对时分
+    assert [r[0][11:16] for r in rows] == ["00:00"] * 3
+    assert [r[1][11:16] for r in rows] == ["23:59"] * 3
+
+
+def test_all_day_create_rejects_reversed_range(b):
+    """结束日期早于开始日期：直接拒，别兜成一条"""
+    r = b.client.post("/api/schedules", json=_make_schedule(
+        title="填反了",
+        start="2026-10-07T00:00:00", end="2026-10-05T00:00:00",
+        all_day=True,
+    ))
+    assert r.status_code == 400, r.text
+    assert "结束日期不能早于开始日期" in r.json()["detail"]
+
+
 def test_all_day_update_also_drops_times(b):
     """编辑成全天事件：时刻同样归到当天两头（前端会把日期一起传上来）"""
     r = b.client.post("/api/schedules", json=_make_schedule(title="大扫除"))
