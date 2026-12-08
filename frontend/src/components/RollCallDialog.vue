@@ -489,16 +489,41 @@ defineExpose({ open })
   margin-bottom: 14px;
 }
 
-/* 手机上一行长名字会溢出，用 inline 元素自然折行 */
+/* 提示条里的长句与长名单必须能在框内折行。
+   `.el-alert` 自带 `overflow: hidden` —— 内容一旦比框宽，就被直接切掉，
+   既没有滚动条也不会报错：标题停在半个字上、名单后面几个名字凭空消失。
+   实测「内容比框宽」的成因是 flex 子项默认 `min-width: auto`（不肯缩到内容宽
+   以下），各家引擎对这个自动最小宽度的实现并不一致，所以这里显式给 0，
+   不把「能不能收缩」交给引擎自己判断 */
+.rc-excluded :deep(.el-alert__content) {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.rc-excluded :deep(.el-alert__title) {
+  /* 万一别处给了 nowrap，这一句也不至于被锁成一行伸到框外 */
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* 姓名列表：每项不拆开，项与项之间换行。
+   **用 flex-wrap 而不是靠 inline 自然折行** —— 项与项之间没有空格，
+   换行位置全凭引擎对「相邻行内元素之间能否断行」的处理，各浏览器不一致；
+   flex-wrap 是明确的规则：装不下就换行，容器永远不会比父级宽 */
 .rc-excluded-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
   margin-top: 6px;
   font-size: 12px;
   line-height: 1.7;
+  min-width: 0;
 }
 
 .rc-excluded-item {
-  margin-right: 10px;
+  /* 姓名与括号里的假别不能被拆到两行 */
   white-space: nowrap;
+  min-width: 0;
 }
 
 .rc-title {
