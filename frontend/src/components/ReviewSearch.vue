@@ -9,7 +9,10 @@ import { computed } from 'vue'
 
 const props = defineProps({
   keyword: { type: String, default: '' },
-  range: { type: Array, default: null }
+  range: { type: Array, default: null },
+  // 搜什么。各 tab 能搜的列不一样（请假还能搜批号与代提交人），
+  // 默认那句只写最常见的「提交人姓名或学号」，谁要多说就自己传
+  placeholder: { type: String, default: '提交人姓名或学号' }
 })
 const emit = defineEmits(['update:keyword', 'update:range', 'search'])
 
@@ -34,8 +37,8 @@ function reset() {
   <div class="review-search">
     <el-input
       v-model="keywordValue"
-      placeholder="提交人姓名或学号"
-      aria-label="提交人姓名或学号"
+      :placeholder="placeholder"
+      :aria-label="placeholder"
       clearable
       style="width: 170px"
       @keyup.enter="emit('search')"

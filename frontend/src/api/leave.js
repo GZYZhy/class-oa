@@ -129,6 +129,11 @@ export function revokeLeave(id) {
   return request({ url: `/leaves/${id}/revoke`, method: 'post' })
 }
 
+/** 管理员：整批撤销已通过的代理请假（审核页一行就是一批） */
+export function revokeLeaveBatch(batchNo) {
+  return request({ url: `/leaves/batches/${batchNo}/revoke`, method: 'post' })
+}
+
 /** 管理员：补签字（批准时选了「暂不签字」之后） */
 export function advisorSign(id, payload) {
   return request({ url: `/leaves/${id}/advisor-sign`, method: 'post', data: payload })

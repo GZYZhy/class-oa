@@ -652,6 +652,47 @@ async def submit_proxy_batch(
     }
 
 
+def _rows_of_matched_batches(db: Session, base, keyword) -> list[LeaveRequest]:
+    """关键词命中的行 + 它们所在整批的全部行，按 id 倒序
+
+    *base* 是**已经按状态和日期筛过**的查询。审核页要的是「一批一行」，
+    所以关键词虽然只命中某几个人，也要把整批取回来 —— 否则「搜代提交人」的
+    结果是一批被削掉一半，count 和成员名单都不对。
+
+    整批的行仍然从 *base* 里取，所以状态与日期这两个过滤条件照旧生效：
+    不能因为「凑齐整批」就把不符合的行偷偷塞回来。代提的批通常同状态、同时刻，
+    实际不会有差别，但不能靠这个假设。
+    """
+    kw = (keyword or "").strip()
+    if not kw:
+        return base.order_by(desc(LeaveRequest.id)).all()
+
+    # 批号、代提交人、被代理的学生 —— 这三类都该能搜到
+    hit = keyword_like(
+        kw,
+        LeaveRequest.batch_no,
+        LeaveRequest.proxy_by_no,
+        LeaveRequest.proxy_by_name,
+        LeaveRequest.student_no,
+        LeaveRequest.student_name,
+    )
+    matched = base.filter(hit).all()
+    if not matched:
+        return []
+
+    # 命中的行里，带批号的把整批拉回来；不带批号的就是单人申请，它自己算一整条
+    batch_nos = {row.batch_no for row in matched if row.batch_no}
+    single_ids = {row.id for row in matched if not row.batch_no}
+
+    rows = []
+    if batch_nos:
+        rows.extend(base.filter(LeaveRequest.batch_no.in_(batch_nos)).all())
+    if single_ids:
+        rows.extend(base.filter(LeaveRequest.id.in_(single_ids)).all())
+    rows.sort(key=lambda row: row.id, reverse=True)
+    return rows
+
+
 @router.get("/batches", summary="请假批次（审核页用，一批一行）")
 def list_leave_batches(
     status: str | None = Query(
@@ -659,7 +700,9 @@ def list_leave_batches(
         description="与单人列表同口径：pending/accepted/correcting/approved/rejected/revoked，"
                     "open = 待处理，closed = 已办结",
     ),
-    keyword: str | None = Query(None, description="按提交人姓名或学号模糊搜索"),
+    keyword: str | None = Query(
+        None, description="按批号、代提交人（姓名/学号）或被代理学生的姓名/学号搜索",
+    ),
     start: date | None = Query(None),
     end: date | None = Query(None),
     _: User = Depends(committee_required),
@@ -669,6 +712,11 @@ def list_leave_batches(
 
     为什么不在 /leaves 上加个 group 参数：那个接口被「我的请假」「工作台」等好几处
     在用，改它的返回形状会牵连一片；审核页要的是另一种形状，单独给一条路更省事。
+
+    **关键词命中就返回整批**：搜批号、搜代提交人的姓名/学号，要看的是「那一批」，
+    而不是把一批里的某几个人挑出来。所以先按关键词找出命中的行，再把这些行所在的
+    整批全部取回（见 _rows_of_matched_batches），而不是直接拿过滤后的行去分组 ——
+    后者会让 10 人的代提批只剩匹配上的两三个人，count 也跟着变小。
     """
     query = db.query(LeaveRequest)
     if status == "open":
@@ -677,13 +725,9 @@ def list_leave_batches(
         query = query.filter(LeaveRequest.status.in_(CLOSED))
     elif status:
         query = query.filter(LeaveRequest.status == status)
-
-    person_match = keyword_like(keyword, LeaveRequest.student_name, LeaveRequest.student_no)
-    if person_match is not None:
-        query = query.filter(person_match)
     query = created_between(query, LeaveRequest.created_at, start, end)
 
-    rows = query.order_by(desc(LeaveRequest.id)).all()
+    rows = _rows_of_matched_batches(db, query, keyword)
 
     # 按批号归组：空批号的每条自成一组（单人申请）
     groups: dict[str, list[LeaveRequest]] = {}
@@ -1365,6 +1409,53 @@ def revoke_leave(
         topic=f"leave:{leave.id}",
     )
     return _to_response(leave)
+
+
+@router.post("/batches/{batch_no}/revoke", summary="撤销整批已通过的代理请假（管理员）")
+def revoke_batch(
+    batch_no: str,
+    background: BackgroundTasks,
+    user: User = Depends(admin_required),
+    db: Session = Depends(get_db),
+    ip: str = Depends(get_client_ip),
+):
+    """一批已通过的申请一起撤掉
+
+    审核页一行就是一批，撤销也该一次撤一批 —— 只撤其中一个人的话，那一行的状态
+    会变成「一半已撤销」，而这一行只有一格状态，显示不出这种情况。
+
+    撤销是终态，没有反向操作；每人都要单独通知，因为他手里那张表已经作废了。
+    """
+    rows = _require_batch(db, batch_no)
+    wrong = [row for row in rows if row.status != "approved"]
+    if wrong:
+        raise HTTPException(
+            status_code=400,
+            detail="这批里还有没通过的（或已经办结的），整批撤销要求全部为已通过",
+        )
+
+    for leave in rows:
+        leave.status = STATUS_REVOKED
+    log_operation(
+        db, user, "撤销已通过的请假申请（整批）",
+        target=f"{len(rows)} 名同学",
+        detail=f"批号 {batch_no}；{rows[0].leave_type}："
+               f"{rows[0].start_at:%Y-%m-%d %H时} ~ {rows[0].end_at:%Y-%m-%d %H时}",
+        ip=ip,
+    )
+    db.commit()
+
+    for leave in rows:
+        settle_topic(db, f"leave:{leave.id}")
+        notify(
+            db, background, recipients(db, only_no=leave.student_no),
+            "请假申请已撤销",
+            f"你的{leave.leave_type}（{leave.start_at:%m-%d %H时} 起）已被管理员撤销",
+            level="timeSensitive",
+            page="/leave?tab=record",
+            topic=f"leave:{leave.id}",
+        )
+    return {"message": f"已撤销 {len(rows)} 条", "count": len(rows)}
 
 
 @router.post(

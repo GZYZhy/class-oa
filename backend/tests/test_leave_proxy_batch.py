@@ -91,6 +91,110 @@ def test_only_committee_can_proxy(b):
     student.close()
 
 
+def test_search_by_batch_no_returns_the_whole_batch(b):
+    """搜批号要看的是整批，不是把批号打在某一行上"""
+    c = as_user(b, COMMITTEE)
+    batch_no = submit_batch(c, [FIRST, SECOND]).json()["batch_no"]
+
+    items = c.get("/api/leaves/batches", params={"keyword": batch_no}).json()["items"]
+    assert len(items) == 1
+    assert items[0]["batch_no"] == batch_no
+    assert items[0]["count"] == 2, "整批都要在，不能只剩命中的那一行"
+    # 批号前缀也能搜到
+    assert c.get("/api/leaves/batches",
+                 params={"keyword": batch_no[:6]}).json()["items"][0]["count"] == 2
+    c.close()
+
+
+def test_search_by_proxy_submitter_returns_the_whole_batch(b):
+    """搜代提交人的姓名或学号，要看到他提交的整批
+
+    这就踩在原来的坑上：关键词只按 student_name / student_no 过行，
+    而代提的批里 student_* 是被代理的学生 —— 搜代提交人一个都命中不了；
+    就算按代提人过行，也只把整批削成命中那几行，count 当场变小。
+    """
+    c = as_user(b, COMMITTEE)
+    batch_no = submit_batch(c, [FIRST, SECOND]).json()["batch_no"]
+    submit_batch(c, [FIRST])          # 另一批，同样由乙代提
+    c.close()
+
+    # 管理员视角搜代提交人
+    # 姓名：乙
+    items = b.client.get("/api/leaves/batches", params={"keyword": "乙"}).json()["items"]
+    assert [item["batch_no"] for item in items].count(batch_no) == 1
+    whole = next(item for item in items if item["batch_no"] == batch_no)
+    assert whole["count"] == 2, "搜代提交人也要拿到整批"
+    assert whole["proxy_by_name"] == "乙"
+
+    # 学号：乙的学号
+    by_no = b.client.get("/api/leaves/batches",
+                         params={"keyword": COMMITTEE[0]}).json()["items"]
+    assert {item["batch_no"] for item in by_no} >= {batch_no}
+
+
+def test_search_by_proxy_submitter_still_respects_status_filter(b):
+    """凑齐整批不能把不符合状态的行塞回来
+
+    状态是用户在页面上选的过滤条件，关键词只决定「看哪一批」。
+    """
+    c = as_user(b, COMMITTEE)
+    batch_no = submit_batch(c, [FIRST, SECOND]).json()["batch_no"]
+    c.close()
+
+    # 整批还在待受理，按「已办结」筛就该一条都不剩
+    closed = b.client.get("/api/leaves/batches",
+                          params={"keyword": "乙", "status": "closed"}).json()["items"]
+    assert batch_no not in {item["batch_no"] for item in closed}
+
+
+def test_search_by_member_name_returns_the_whole_batch(b):
+    """搜被代理的学生：命中一个人也给出整批（审核时要一起办）"""
+    c = as_user(b, COMMITTEE)
+    batch_no = submit_batch(c, [FIRST, SECOND]).json()["batch_no"]
+    c.close()
+
+    items = b.client.get("/api/leaves/batches", params={"keyword": FIRST[1]}).json()["items"]
+    whole = next(item for item in items if item["batch_no"] == batch_no)
+    assert whole["count"] == 2
+
+
+def test_search_any_member_of_a_longer_batch_shows_the_whole_batch(b):
+    """一批三个人，搜中间那个也知道要给整批
+
+    每人各搜一次、姓名与学号两种写法都过一遍 —— 只测第一个人容易漏掉
+    「命中行取到了，但整批展开只认首行」这类写法。
+    """
+    third = ("2024000005", "戊", "010005")
+    assert b.client.post("/api/students", json={
+        "student_no": third[0], "name": third[1], "id_card": f"11010120060101{third[2]}",
+    }).status_code == 200
+
+    c = as_user(b, COMMITTEE)
+    batch_no = submit_batch(c, [FIRST, SECOND, third]).json()["batch_no"]
+    c.close()
+
+    for no, name, _tail in (FIRST, SECOND, third):
+        for kw in (no, name):
+            items = b.client.get(
+                "/api/leaves/batches", params={"keyword": kw}
+            ).json()["items"]
+            hit = next((item for item in items if item["batch_no"] == batch_no), None)
+            assert hit is not None, f"搜 {kw!r} 没找到这一批"
+            assert hit["count"] == 3, f"搜 {kw!r} 只给出 {hit['count']} 人，应给整批 3 人"
+            assert {m["student_no"] for m in hit["members"]} == {
+                FIRST[0], SECOND[0], third[0]
+            }
+
+
+def test_search_finds_nothing_on_a_miss(b):
+    """搜不到就是空，不能退化成「全部」"""
+    c = as_user(b, COMMITTEE)
+    submit_batch(c, [FIRST, SECOND])
+    c.close()
+    assert b.client.get("/api/leaves/batches",
+                        params={"keyword": "查无此人"}).json()["items"] == []
+
+
 def test_bad_selection_is_rejected(b):
     c = as_user(b, COMMITTEE)
     assert submit_batch(c, []).status_code in (400, 422)
@@ -265,6 +369,74 @@ def test_whole_batch_can_be_rejected_with_one_reason(b):
         "select status, reject_reason from leave_requests where batch_no = ?", batch_no
     )
     assert all(row[0] == "rejected" and row[1] == "时间与考试冲突" for row in rows)
+
+
+def test_whole_batch_can_be_revoked(b):
+    """整批撤销：一批一起变「已撤销」，每人各收一条通知
+
+    审核页一行就是一批，撤销也得一次撤一批 —— 只撤一个人的话，那一行只有一格
+    状态，显示不出「一半已撤销」。
+    """
+    c = as_user(b, COMMITTEE)
+    batch_no = submit_batch(c, [FIRST, SECOND]).json()["batch_no"]
+    c.close()
+
+    assert b.client.post(f"/api/leaves/batches/{batch_no}/accept").status_code == 200
+    assert b.client.post(f"/api/leaves/batches/{batch_no}/approve").status_code == 200
+
+    r = b.client.post(f"/api/leaves/batches/{batch_no}/revoke")
+    assert r.status_code == 200, r.text
+    assert r.json()["count"] == 2
+    statuses = b.rows("select status from leave_requests where batch_no = ?", batch_no)
+    assert {row[0] for row in statuses} == {"revoked"}
+
+    # 每人各收一条「已撤销」
+    ids = {
+        str(row[0]) for row in b.rows(
+            "select id from leave_requests where batch_no = ?", batch_no
+        )
+    }
+    topics = b.rows(
+        "select topic from inbox_messages where title = '请假申请已撤销' and topic like 'leave:%'"
+    )
+    assert {t[0].split(":")[1] for t in topics} >= ids
+
+    # 撤销后不再提供审批表
+    first_id = b.rows(
+        "select id from leave_requests where batch_no = ? and student_no = ?",
+        batch_no, FIRST[0],
+    )[0][0]
+    student = as_user(b, FIRST)
+    assert student.get(f"/api/leaves/{first_id}/pdf").status_code == 400
+    student.close()
+
+
+def test_batch_revoke_requires_everyone_approved(b):
+    """状态不齐就整批不撤：否则一行里一半已撤销、一半已通过，状态格显示不出来"""
+    c = as_user(b, COMMITTEE)
+    batch_no = submit_batch(c, [FIRST, SECOND]).json()["batch_no"]
+    c.close()
+
+    # 还在待受理
+    assert b.client.post(f"/api/leaves/batches/{batch_no}/revoke").status_code == 400
+    # 受理之后也还没通过
+    assert b.client.post(f"/api/leaves/batches/{batch_no}/accept").status_code == 200
+    r = b.client.post(f"/api/leaves/batches/{batch_no}/revoke")
+    assert r.status_code == 400
+    assert "已通过" in r.json()["detail"]
+
+
+def test_batch_revoke_needs_admin(b):
+    """班委撤不了：撤销是管理员的动作，和单人撤销同一个口径"""
+    c = as_user(b, COMMITTEE)
+    batch_no = submit_batch(c, [FIRST, SECOND]).json()["batch_no"]
+    c.close()
+
+    b.client.post(f"/api/leaves/batches/{batch_no}/accept")
+    b.client.post(f"/api/leaves/batches/{batch_no}/approve")
+    committee = as_user(b, COMMITTEE)
+    assert committee.post(f"/api/leaves/batches/{batch_no}/revoke").status_code == 403
+    committee.close()
 
 
 def test_batch_approval_takes_the_signature_up_front(b):
