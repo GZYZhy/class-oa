@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Date, DateTime, Text
+from sqlalchemy import Column, Integer, String, Date, DateTime, Text, text
 
 from ..database import Base
 
@@ -39,6 +39,11 @@ class Student(Base):
     class_position = Column(String(100), comment="班委职务")
     league_position = Column(String(100), comment="团学会职务")
     is_poor = Column(String(10), default="否", comment="是否贫困生")
+    # 是否走读。和「宿舍/床位」是一件事的两面：住校生才有宿舍床位，
+    # 走读生那一栏通常空着。**班委可见** —— 晚间联系、临时集合这类事都要先知道谁不在校
+    is_commuting = Column(
+        String(10), default="否", server_default=text("'否'"), comment="是否走读"
+    )
     remark = Column(Text, comment="备注（Markdown）")
     # 备注附件列表，JSON 字符串（格式与 notices.attachments 一致）。
     # 格式：[{"file": "uuid名", "name": "原始名", "size": 12345}, ...]

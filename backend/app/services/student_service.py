@@ -85,6 +85,7 @@ def get_students(
     class_position: Optional[str] = None,
     league_position: Optional[str] = None,
     is_poor: Optional[str] = None,
+    is_commuting: Optional[str] = None,
     school_status: Optional[str] = None,
     birthday_days: Optional[int] = None,
     sort_by: Optional[str] = None,
@@ -98,6 +99,8 @@ def get_students(
     - 关键词只搜公开字段，不能靠搜身份证号、家庭电话、分数把隐藏字段反查出来
     - 敏感排序字段直接忽略，退回默认学号排序
     - 生日、贫困生这类只有管理员能用的筛选由接口层先拦住，这里不重复判
+    - **走读不在上面这条限制里**：它是班委可见字段，筛选照常（不进关键词搜索 ——
+      存的是「是/否」，搜「是」会把全班带出来，那不是搜索而是筛选）
 
     返回：(学生列表, 总数)
     """
@@ -137,6 +140,9 @@ def get_students(
         query = query.filter((Student.league_position == "无") | (Student.league_position.is_(None)))
     if is_poor:
         query = query.filter(Student.is_poor == is_poor)
+    # 走读**不受 include_sensitive 限制**：它是班委可见字段，班委筛得了
+    if is_commuting:
+        query = query.filter(Student.is_commuting == is_commuting)
     if school_status:
         query = query.filter(Student.school_status == school_status)
 
@@ -223,6 +229,14 @@ def get_statistics(db: Session, include_sensitive: bool = True) -> dict:
     poor_stats = dict(
         db.query(Student.is_poor, func.count(Student.id))
         .group_by(Student.is_poor)
+        .all()
+    )
+
+    # 走读统计。属于班委可见范围，所以放在 data 顶层（不是 include_sensitive 里）——
+    # 和在校状态一个待遇：班委排晚间联系、临时集合都要先知道谁不在校
+    commuting_stats = dict(
+        db.query(Student.is_commuting, func.count(Student.id))
+        .group_by(Student.is_commuting)
         .all()
     )
 
@@ -441,6 +455,7 @@ def get_statistics(db: Session, include_sensitive: bool = True) -> dict:
         "class_committee_count": class_committee_count,
         "league_count": league_count,
         "school_status": status_stats,
+        "commuting": commuting_stats,
         "class_positions": class_position_stats,
         "league_positions": league_position_stats,
         "provinces": province_stats,

@@ -46,6 +46,8 @@ class StudentBase(BaseModel):
     class_position: Optional[str] = Field(None, description="班委职务")
     league_position: Optional[str] = Field(None, description="团学会职务")
     is_poor: Optional[str] = Field("否", description="是否贫困生")
+    # 是否走读。班委可见：晚间联系、临时集合都要先知道谁不在校
+    is_commuting: Optional[str] = Field("否", description="是否走读")
     remark: Optional[str] = Field(None, description="备注")
     gaokao_photo: Optional[str] = Field(None, description="高考照片URL")
     on_site_photo: Optional[str] = Field(None, description="实地采集照片URL")
@@ -144,6 +146,8 @@ COMMITTEE_VISIBLE_FIELDS = frozenset({
     "ethnicity", "political_status", "hometown",
     "school_status", "phone", "dormitory",
     "class_position", "league_position",
+    # 走读：住宿方式不是隐私，班委安排晚间联系、临时集合都要用到它
+    "is_commuting",
     "remark", "remark_attachments",
     # 三张照片里给班委看高考照和自备证件照；实地采集照片也在排除之列
     "gaokao_photo", "id_photo",

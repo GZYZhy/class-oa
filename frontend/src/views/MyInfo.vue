@@ -51,6 +51,9 @@
                     <el-descriptions-item label="专业">{{ me.major || '-' }}</el-descriptions-item>
                     <el-descriptions-item label="宿舍">{{ me.dormitory || '-' }}</el-descriptions-item>
                     <el-descriptions-item label="床位号">{{ me.bed || '-' }}</el-descriptions-item>
+                    <el-descriptions-item label="是否走读">
+                      {{ me.is_commuting === '是' ? '是（走读）' : '否（住校）' }}
+                    </el-descriptions-item>
                     <el-descriptions-item label="本人电话">{{ me.phone || '-' }}</el-descriptions-item>
                     <el-descriptions-item label="高考总分">{{ me.gaokao_score ?? '-' }}</el-descriptions-item>
                     <!-- 备注是班委内部记录，普通学生拿到的一律是 null，只有班委/管理员能看到自己的 -->
