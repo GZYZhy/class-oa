@@ -598,7 +598,8 @@ async def update_student_api(
                 if p.exists():
                     removed_files.append(p)
 
-    updated = update_student(db, student_id, student, allowed_fields=allowed)
+    # commit=False：字段改动和下面那条操作日志要在同一个事务里提交
+    updated = update_student(db, student_id, student, allowed_fields=allowed, commit=False)
     if not updated:
         # 回滚新附件文件
         for p in saved_new_files:
@@ -608,8 +609,8 @@ async def update_student_api(
                 pass
         raise HTTPException(status_code=404, detail="学生不存在")
 
-    # 附件变更单独写库：remark_attachments 不在 StudentUpdate schema 里，
-    # update_student 不会碰它，所以手动 setattr 再 commit 一次。
+    # 附件变更单独处理：remark_attachments 不在 StudentUpdate schema 里，
+    # update_student 不会碰它，所以手动 setattr，最后和字段、日志一起提交。
     #
     # 注意：先把旧附件快照存下来再改 updated，因为 current 和 updated 是同一个
     # session 里的同一条记录（SQLAlchemy identity map），setattr 会把 current 也
@@ -653,9 +654,12 @@ async def update_student_api(
             detail=detail, ip=ip,
         )
 
-    # 附件有变更就提交一次（日志也在同一个事务里）
+    # 字段、附件、日志一次提交（update_student 是 commit=False 进来的）。
+    # 这个提交一度被包在 if attach_changed 里 —— 学生字段倒是 update_student
+    # 自己 commit 了，日志却只是 add 进 session，请求结束 get_db 关会话时被
+    # 回滚，于是「只改字段、不动附件」（最常见的那种）一条日志都没留下。
+    db.commit()
     if attach_changed:
-        db.commit()
         db.refresh(updated)
 
     # 提交成功后删被移除的旧附件

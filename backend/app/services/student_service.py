@@ -512,6 +512,7 @@ def update_student(
     student_id: int,
     student: StudentUpdate,
     allowed_fields: Optional[set[str]] = None,
+    commit: bool = True,
 ) -> Optional[Student]:
     """更新学生信息
 
@@ -519,6 +520,10 @@ def update_student(
     其余字段**静默忽略**（班委只能改备注），不再像以前那样无脑 setattr 全表。
 
     注意：前端传了白名单外的字段不会报错，只是不生效，调用方想记日志请自行对照白名单。
+
+    commit=False 时只 setattr，事务边界交给调用方 —— 改学生信息要和操作日志
+    一起提交：这里先 commit 的话，日志是之后才 add 的，调用方一旦忘了提交，
+    日志就随 session 关闭静默丢掉（1.11.7 起它确实丢了几个月）。
     """
     db_student = get_student(db, student_id)
     if not db_student:
@@ -528,8 +533,9 @@ def update_student(
         update_data = {k: v for k, v in update_data.items() if k in allowed_fields}
     for key, value in update_data.items():
         setattr(db_student, key, value)
-    db.commit()
-    db.refresh(db_student)
+    if commit:
+        db.commit()
+        db.refresh(db_student)
     return db_student
 
 
