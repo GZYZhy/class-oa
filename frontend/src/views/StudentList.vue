@@ -1332,6 +1332,26 @@
               </el-checkbox-group>
             </el-form-item>
 
+            <!-- 个人信息表带哪几栏。默认只勾备注；考勤/办件/成绩要额外勾 -->
+            <el-form-item v-if="exportForm.export_type === 'pdf_individual'" label="附带内容">
+              <div>
+                <el-checkbox-group v-model="exportForm.pdf_sections">
+                  <el-checkbox
+                    v-for="s in PDF_SECTION_OPTIONS"
+                    :key="s.prop"
+                    :value="s.prop"
+                    :label="s.prop"
+                  >
+                    {{ s.label }}
+                  </el-checkbox>
+                </el-checkbox-group>
+                <div style="font-size: 12px; color: var(--el-text-color-secondary); margin-top: 6px;">
+                  不勾任何一项就只导出登记信息（前四栏和照片）。
+                  审批人会看到你勾了哪些。
+                </div>
+              </div>
+            </el-form-item>
+
             <!-- 仅 Excel 导出显示字段选择 -->
             <el-form-item v-if="exportForm.export_type === 'excel_list'" label="导出字段">
               <div class="export-field-groups">
@@ -2624,13 +2644,23 @@ const exportForm = reactive({
   start_no: '',
   end_no: '',
   fields: [], // 选中的字段（excel 用）
-  photo_types: ['gaokao_photo', 'on_site_photo', 'id_photo']
+  photo_types: ['gaokao_photo', 'on_site_photo', 'id_photo'],
+  // 个人信息表附带哪几栏。默认只带备注 —— 后端 DEFAULT_PDF_SECTIONS 也是这个口径
+  pdf_sections: ['remark']
 })
 
 const PHOTO_TYPE_OPTIONS = [
   { prop: 'gaokao_photo', label: '高考照片' },
   { prop: 'on_site_photo', label: '实地照片' },
   { prop: 'id_photo', label: '自备证件照' }
+]
+
+// 个人信息表可带的四栏。顺序与后端 api/exports.py 的 PDF_SECTIONS 一致（决定纸上顺序）
+const PDF_SECTION_OPTIONS = [
+  { prop: 'attendance', label: '考勤' },
+  { prop: 'dockets', label: '办件' },
+  { prop: 'grades', label: '成绩' },
+  { prop: 'remark', label: '备注' }
 ]
 
 // 字段分组（从后端拿）
@@ -2734,7 +2764,12 @@ async function handleSubmitExport() {
       scope_type: exportForm.scope_type,
       scope_param: buildScopeParam(),
       fields: exportForm.export_type === 'excel_list' ? exportForm.fields : null,
-      photo_types: exportForm.export_type === 'photo_zip' ? exportForm.photo_types : null
+      photo_types: exportForm.export_type === 'photo_zip' ? exportForm.photo_types : null,
+      // 一个都没勾就发空数组（= 只要登记信息），不要发 null ——
+      // null 会被后端当成「没传」，退回默认的「只带备注」
+      pdf_sections: exportForm.export_type === 'pdf_individual'
+        ? [...exportForm.pdf_sections]
+        : null
     }
     await createExportRequest(body)
     ElMessageBox.alert(
@@ -2800,6 +2835,7 @@ function onExportDialogOpen() {
   exportForm.end_no = ''
   exportForm.fields = defaultFields.value.length ? [...defaultFields.value] : []
   exportForm.photo_types = PHOTO_TYPE_OPTIONS.map((p) => p.prop)
+  exportForm.pdf_sections = ['remark']
   exportTab.value = 'new'
 }
 

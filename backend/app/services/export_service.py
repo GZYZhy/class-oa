@@ -421,6 +421,12 @@ MAX_ROW = 50
 # 栏目序号。写成「一、」而不是「1.」，正式表格的习惯
 NUMERALS = "一二三四五六七八九十"
 
+# 个人信息表里「可以被勾选带不带」的四栏，顺序就是纸面上的顺序。
+# 与 api/exports.py 的 PDF_SECTIONS 是同一份键（那边带中文名给接口用，
+# 这里只管排版）。**不在这里定义默认值**：默认由接口层决定，
+# 这个模块收到什么就印什么，免得两处各说一套
+ALL_PDF_SECTIONS = ("remark", "attendance", "dockets", "grades")
+
 
 def student_attendance(db: Session, student: Student) -> list:
     """某个学生的考勤明细（点名 + 签到），按时间倒序
@@ -685,8 +691,12 @@ def _record_table(
     return table
 
 
-def _attendance_block(items: list, styles: dict) -> list:
-    """考勤栏：栏目行里带汇总（到几次、请几次假），下面按时间倒序列明细"""
+def _attendance_block(items: list, styles: dict, no: str) -> list:
+    """考勤栏：栏目行里带汇总（到几次、请几次假），下面按时间倒序列明细
+
+    *no* 是栏目序号（「七」这种）。序号由 generate_student_pdf 统一分配 ——
+    哪几栏被勾上是不定的，序号必须跟着实际印出来的顺序走，不能写死。
+    """
     counts: dict[str, int] = {}
     for item in items:
         label = item.status_label or item.status or "—"
@@ -696,7 +706,7 @@ def _attendance_block(items: list, styles: dict) -> list:
     parts = [f"{k} {counts.pop(k)}" for k in order if k in counts]
     parts += [f"{k} {v}" for k, v in counts.items()]
     summary = f"共 {len(items)} 次" + ("：" + "、".join(parts) if parts else "")
-    title = f"七、考勤记录（{summary}）" if items else "七、考勤记录"
+    title = f"{no}、考勤记录（{summary}）" if items else f"{no}、考勤记录"
 
     rows = [
         [
@@ -715,8 +725,8 @@ def _attendance_block(items: list, styles: dict) -> list:
     )]
 
 
-def _docket_block(dockets: list[dict], styles: dict) -> list:
-    """办件栏：请假 / 通行证 / 证明 / 信息修改，按提交时间倒序"""
+def _docket_block(dockets: list[dict], styles: dict, no: str) -> list:
+    """办件栏：请假 / 通行证 / 证明 / 信息修改，按提交时间倒序（*no* 同考勤栏）"""
     rows = [
         [
             _Paragraph(str(i), styles["cell"]),
@@ -728,7 +738,7 @@ def _docket_block(dockets: list[dict], styles: dict) -> list:
         ]
         for i, d in enumerate(dockets[:MAX_ROW], 1)
     ]
-    title = "八、办件记录" + (f"（共 {len(dockets)} 条）" if dockets else "")
+    title = f"{no}、办件记录" + (f"（共 {len(dockets)} 条）" if dockets else "")
     return [_record_table(
         title, ["序号", "类别", "事项", "提交时间", "办结时间", "状态"],
         [1.2 * cm, 2.6 * cm, 5.4 * cm, 2.8 * cm, 2.8 * cm, 2.2 * cm],
@@ -749,7 +759,7 @@ def _rank_text(entry: dict) -> str:
     return f"前 {value:.0f}%" if value.is_integer() else f"前 {value:.1f}%"
 
 
-def _grade_block(grades: list[dict], styles: dict) -> list:
+def _grade_block(grades: list[dict], styles: dict, no: str) -> list:
     """成绩栏：一行一科
 
     不做成「科目当列」的宽表：各场测试的科目不一样（这次考三科、下次考五科），
@@ -778,9 +788,9 @@ def _grade_block(grades: list[dict], styles: dict) -> list:
         summary = f"共 {count} 场"
         if count > MAX_GRADE_TESTS:
             summary += f"，只列最近 {MAX_GRADE_TESTS} 场"
-        title = f"九、成绩记录（{summary}）"
+        title = f"{no}、成绩记录（{summary}）"
     else:
-        title = "九、成绩记录"
+        title = f"{no}、成绩记录"
 
     return [_record_table(
         title, ["序号", "测试名称", "日期", "科目", "成绩", "位次"],
@@ -789,7 +799,7 @@ def _grade_block(grades: list[dict], styles: dict) -> list:
     )]
 
 
-def _remark_table(student: Student, styles: dict) -> Table:
+def _remark_table(student: Student, styles: dict, no: str) -> Table:
     """备注栏：标题行 + Markdown 各块 + 附件清单
 
     附件只写名字和大小，不写存盘名（那是内部 UUID，印在纸上没有意义）。
@@ -800,7 +810,7 @@ def _remark_table(student: Student, styles: dict) -> Table:
     text = _get_student_value(student, "remark")
     # 每块对应表格的一行：标题单独一行（样式不同），正文/列表/引用各连成一块
     blocks = _markdown_blocks(text)
-    rows = [[_Paragraph("六、备注", styles["section"])]]
+    rows = [[_Paragraph(f"{no}、备注", styles["section"])]]
     rows += [[_Paragraph(html, styles[key])] for key, html in blocks]
 
     attaches = _parse_remark_attachments_pdf(student)
@@ -857,20 +867,28 @@ def generate_student_pdf(
     attendance: list | None = None,
     dockets: list[dict] | None = None,
     grades: list[dict] | None = None,
+    sections: list[str] | None = None,
     exported_at: datetime | None = None,
 ) -> bytes:
     """生成单个学生的个人信息表 PDF，返回二进制
 
-    固定两段：第一页是「登记信息」（基本信息、联系方式、学习信息、宿舍职务、照片、备注），
-    第二页起是「记录」（考勤、办件、成绩）。中间硬分页，不让考勤表的头几行
-    掉到第一页底部 —— 那种半截表格摆在一张登记表下面最不像正式材料。
+    结构：前四栏（基本信息、联系方式、学习信息、宿舍与职务）和照片是**固定**的，
+    后面按 *sections* 决定印哪几栏 —— 考勤、办件、成绩、备注，顺序固定、
+    序号跟着实际印出来的顺序连续编（跳过一栏不会出现「六、」后面接「八、」）。
+
+    *sections* 为 None 时按「四栏全带」处理：那是本函数最早的行为，
+    直接调用它的老代码（和测试）不用改。
+
+    备注在登记页末尾；考勤/办件/成绩另起一页 —— 半截记录表吊在登记表底下
+    最不像正式材料。一栏都没勾就只在登记页收尾，不硬留一张空白的第二页。
 
     页码与页脚每一页都画（skip=0，没有封面），换页后的页顶补一行「是谁的表、续页」。
-    三类记录由调用方查好传进来（见 student_attendance / student_dockets / student_grades），
+    记录由调用方查好传进来（见 student_attendance / student_dockets / student_grades），
     这里只管排版，不碰库。
     """
     styles = _pdf_styles()
     exported_at = exported_at or datetime.now()
+    chosen = set(ALL_PDF_SECTIONS if sections is None else sections)
 
     # 顶上只有表名，不印系统名 —— 这是一张个人材料，不是系统的输出凭证
     story: list = [
@@ -891,18 +909,38 @@ def generate_student_pdf(
         story.append(Spacer(1, 0.1 * cm))
 
     story.append(_photo_table(student, photos_dir, styles))
-    story.append(Spacer(1, 0.1 * cm))
-    # KeepTogether：备注放不下就整块挪到下一页，不在页底留半截空框。
-    # 比一页还长时 reportlab 会照常拆开续排，仍然不丢字
-    story.append(KeepTogether([_remark_table(student, styles)]))
-    # 登记信息到此为止，记录另起一页
-    story.append(PageBreak())
 
-    story.extend(_attendance_block(attendance or [], styles))
-    story.append(Spacer(1, 0.1 * cm))
-    story.extend(_docket_block(dockets or [], styles))
-    story.append(Spacer(1, 0.1 * cm))
-    story.extend(_grade_block(grades or [], styles))
+    # 序号从「六」起：前五栏是固定的（基本/联系/学习/宿舍/照片），都用掉了。
+    # 后面的栏按「实际会被印出来的」往下数 —— 跳过一栏不会出现「六、」接「八、」。
+    # no 是 NUMERALS 的下标（0 起），所以固定栏目占用 0..4，下一个是下标 5 的「六」
+    no = 5
+    counters = {}
+    for key in ("remark", "attendance", "dockets", "grades"):
+        if key in chosen:
+            counters[key] = NUMERALS[no]
+            no += 1
+
+    if "remark" in counters:
+        story.append(Spacer(1, 0.1 * cm))
+        # KeepTogether：备注放不下就整块挪到下一页，不在页底留半截空框。
+        # 比一页还长时 reportlab 会照常拆开续排，仍然不丢字
+        story.append(KeepTogether([_remark_table(student, styles, counters["remark"])]))
+
+    # 记录三栏：一栏都没勾就不另起页
+    if any(k in counters for k in ("attendance", "dockets", "grades")):
+        story.append(PageBreak())
+        first = True
+        for key, builder, data in (
+            ("attendance", _attendance_block, attendance or []),
+            ("dockets", _docket_block, dockets or []),
+            ("grades", _grade_block, grades or []),
+        ):
+            if key not in counters:
+                continue
+            if not first:
+                story.append(Spacer(1, 0.1 * cm))
+            story.extend(builder(data, styles, counters[key]))
+            first = False
 
     footer = f"导出自“{_site_label()}”，导出时间 {exported_at:%Y-%m-%d %H:%M}"
     buf = io.BytesIO()
@@ -944,6 +982,7 @@ def generate_individual_pdfs(
     watermark_token: str,
     *,
     db=None,
+    sections: list[str] | None = None,
     exported_at: datetime | None = None,
 ) -> bytes:
     """生成多个学生的个人信息表 PDF，打包成 zip 返回二进制
@@ -951,18 +990,33 @@ def generate_individual_pdfs(
     每个 PDF 单独打不可见水印（用同一个 token），然后打包 zip。
     zip 内文件名：「学号-姓名-个人信息表.pdf」
 
-    db 给了才去查考勤、办件与成绩；不给就只出基本信息（测试里这么用，
-    免得为了排个版去造一套库）。
+    *sections* 是申请时勾的栏（考勤/办件/成绩/备注）。**只查勾上的**：
+    没勾考勤就不必逐人去翻考勤表 —— 几十人的名单省下的查询很可观，
+    而且万一考勤那边有脏数据，也不会连带把一次用不上的导出搞失败。
+    None 表示「四栏全带」（老调用点的行为）。
+
+    db 给了才去查；不给就只出基本信息（测试里这么用，免得为了排个版去造一套库）。
     """
     exported_at = exported_at or datetime.now()
+    chosen = set(ALL_PDF_SECTIONS if sections is None else sections)
     zip_buf = io.BytesIO()
     with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
         for stu in students:
             pdf_bytes = generate_student_pdf(
                 stu, photos_dir,
-                attendance=student_attendance(db, stu) if db is not None else None,
-                dockets=student_dockets(db, stu) if db is not None else None,
-                grades=student_grades(db, stu) if db is not None else None,
+                attendance=(
+                    student_attendance(db, stu)
+                    if db is not None and "attendance" in chosen else None
+                ),
+                dockets=(
+                    student_dockets(db, stu)
+                    if db is not None and "dockets" in chosen else None
+                ),
+                grades=(
+                    student_grades(db, stu)
+                    if db is not None and "grades" in chosen else None
+                ),
+                sections=sorted(chosen),
                 exported_at=exported_at,
             )
             # 打不可见水印

@@ -80,6 +80,43 @@ TYPE_PHOTO = "photo_zip"
 ALLOWED_TYPES = {TYPE_EXCEL, TYPE_PDF, TYPE_PHOTO}
 ALLOWED_SCOPES = {"all", "filtered", "selected", "id_range"}
 
+# 个人信息表可以「带不带」的四栏。顺序就是界面上勾选的顺序
+PDF_SECTIONS = {
+    "attendance": "考勤记录",
+    "dockets": "办件记录",
+    "grades": "成绩记录",
+    "remark": "备注",
+}
+# 默认只带备注：备注是班委内部记的事，基本人人都要；
+# 考勤/办件/成绩属于「额外要一份」，不勾就不印
+DEFAULT_PDF_SECTIONS = ["remark"]
+
+
+def _normalize_sections(raw) -> list[str]:
+    """清洗申请里的栏位：去重、丢掉不认识的值、按固定顺序排
+
+    顺序由 PDF_SECTIONS 决定而不是申请人传的顺序 —— 纸面上第几栏是固定的，
+    勾选顺序不该影响版面。空列表是**合法**的（只出登记信息，不要任何附加栏）。
+    """
+    chosen = {s for s in (raw or []) if s in PDF_SECTIONS}
+    return [key for key in PDF_SECTIONS if key in chosen]
+
+
+def _pdf_sections(req: ExportRequest) -> list[str]:
+    """读出这份申请勾了哪几栏
+
+    **空串表示「补这个字段之前的老申请」**：那时候个人信息表固定带考勤、办件、
+    成绩、备注四样（现在的默认是只带备注）。按新默认解释历史记录会让审批人以为
+    申请人当年只拿了备注 —— 所以空串一律按「四栏全带」还原，落库值不动。
+    """
+    if not req.pdf_sections:
+        return list(PDF_SECTIONS) if req.export_type == TYPE_PDF else []
+    try:
+        values = json.loads(req.pdf_sections)
+    except (json.JSONDecodeError, TypeError):
+        return []
+    return _normalize_sections(values if isinstance(values, list) else [])
+
 
 # ---------------------------------------------------------------------------
 # 工具函数
@@ -119,6 +156,8 @@ def _to_response(req: ExportRequest) -> ExportRequestResponse:
         except (json.JSONDecodeError, TypeError):
             fields = None
 
+    sections = _pdf_sections(req)
+
     return ExportRequestResponse(
         id=req.id,
         student_id=req.student_id,
@@ -129,6 +168,8 @@ def _to_response(req: ExportRequest) -> ExportRequestResponse:
         scope_param=scope_param,
         fields=fields,
         photo_types=fields if req.export_type == TYPE_PHOTO else None,
+        pdf_sections=sections or None,
+        pdf_section_labels=[PDF_SECTIONS[s] for s in sections] or None,
         file_original_name=req.file_original_name or None,
         status=req.status,
         reviewer_name=req.reviewer_name or None,
@@ -162,15 +203,21 @@ def _log_target(students: list[Student]) -> tuple[str, list[str]]:
     return f"{first.student_no} {first.name}等{len(students)}人", [s.student_no for s in students]
 
 
-def _log_detail(export_type: str, scope_type: str, count: int, fields: list[str] | None) -> str:
+def _log_detail(
+    export_type: str, scope_type: str, count: int, fields: list[str] | None,
+    sections: list[str] | None = None,
+) -> str:
     """日志里的「导出了什么」
 
-    学生范围和信息范围分开写：个人信息表每人一份完整信息、没有选字段这一步，
-    信息范围恒为「全部」；名单 Excel 就是勾选的那些列。
+    学生范围和信息范围分开写：个人信息表没有选字段这一步，信息范围恒为「全部档案」，
+    但**带不带考勤/办件/成绩/备注是申请人勾的**，要写清楚 —— 事后查「他导出的那份
+    里到底有没有考勤」就靠这条日志。
     """
     parts = [f"学生范围：{scope_label(scope_type, count)}"]
     if export_type == TYPE_PDF:
-        parts.append("信息范围：全部")
+        parts.append("信息范围：全部档案")
+        labels = [PDF_SECTIONS[s] for s in (sections or [])]
+        parts.append("附带：" + ("、".join(labels) if labels else "无"))
     elif export_type == TYPE_PHOTO:
         labels = [PHOTO_LABELS.get(f, f) for f in (fields or ALL_PHOTO_FIELDS)]
         parts.append("照片范围：" + "、".join(labels))
@@ -209,8 +256,10 @@ def _generate_and_save(req: ExportRequest, db: Session) -> None:
             mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
         elif req.export_type == TYPE_PDF:
-            # 传 db：个人信息表要带这个人的考勤与办件记录
-            content = generate_individual_pdfs(students, PHOTOS_DIR, token, db=db)
+            # 传 db 和勾选的栏：要带哪几栏（考勤/办件/成绩/备注）由申请人决定
+            content = generate_individual_pdfs(
+                students, PHOTOS_DIR, token, db=db, sections=_pdf_sections(req),
+            )
             ext = "zip"
             mime = "application/zip"
 
@@ -281,6 +330,16 @@ def create_request(
         if invalid:
             raise HTTPException(status_code=400, detail=f"不支持的照片类型：{'、'.join(invalid)}")
 
+    # 个人信息表带哪几栏。**不传 = 只带备注**（默认口径）；
+    # 传了不认识的值直接拒，别静默丢掉让申请人以为勾上了
+    sections: list[str] = []
+    if body.export_type == TYPE_PDF:
+        raw = body.pdf_sections if body.pdf_sections is not None else DEFAULT_PDF_SECTIONS
+        invalid = [s for s in raw if s not in PDF_SECTIONS]
+        if invalid:
+            raise HTTPException(status_code=400, detail=f"不支持的包含项：{'、'.join(invalid)}")
+        sections = _normalize_sections(raw)
+
     # 找对应的学生记录（拿名字）
     student = db.query(Student).filter(Student.student_no == user.student_no).first()
 
@@ -297,6 +356,12 @@ def create_request(
             if body.export_type == TYPE_EXCEL
             else json.dumps(photo_types, ensure_ascii=False)
             if body.export_type == TYPE_PHOTO else ""
+        ),
+        # 空列表也要落库成 "[]"：它表示「只要登记信息」，
+        # 和「补字段之前的老申请」（空串，按四栏全带）不是一回事
+        pdf_sections=(
+            json.dumps(sections, ensure_ascii=False)
+            if body.export_type == TYPE_PDF else ""
         ),
         status="approved" if admin else "pending",
         reviewer_no=user.student_no if admin else "",
@@ -324,6 +389,7 @@ def create_request(
             body.scope_type,
             len(students),
             photo_types if body.export_type == TYPE_PHOTO else body.fields,
+            sections,
         ),
         ip=ip,
         target_student_nos=target_nos,
@@ -402,6 +468,13 @@ def request_detail(
         fields = []
         field_summary = "全部字段"
 
+    # 个人信息表勾了哪几栏：审批人要据此判断这份表拿到了多少 ——
+    # 带上成绩/考勤的那份比只带备注的那份敏感得多
+    pdf_sections = [
+        ExportDetailField(prop=s, label=PDF_SECTIONS[s])
+        for s in _pdf_sections(req)
+    ]
+
     # 只有班委导出别人时才会出现越权字段；管理员和只导自己的班委不提示。
     # 判断的是**申请人**的角色，不是当前查看审批页的管理员。
     applicant = (
@@ -447,6 +520,7 @@ def request_detail(
         ],
         "fields": fields,
         "field_summary": field_summary,
+        "pdf_sections": pdf_sections,
         "sensitive_fields": sensitive_fields,
         "sensitive_notice": sensitive_notice,
         "total": len(students),
@@ -572,7 +646,8 @@ def approve_request(
         "通过导出申请",
         log_target,
         _log_detail(req.export_type, req.scope_type, len(students),
-                    json.loads(req.fields) if req.fields else None),
+                    json.loads(req.fields) if req.fields else None,
+                    _pdf_sections(req)),
         ip=ip,
         target_student_nos=target_nos,
     )
@@ -628,7 +703,8 @@ def reject_request(
         "驳回导出申请",
         log_target,
         _log_detail(req.export_type, req.scope_type, len(students),
-                    json.loads(req.fields) if req.fields else None)
+                    json.loads(req.fields) if req.fields else None,
+                    _pdf_sections(req))
         + f"，理由：{body.reason}",
         ip=ip,
         target_student_nos=target_nos,

@@ -17,6 +17,11 @@ class ExportRequestCreate(BaseModel):
     photo_types: Optional[List[str]] = Field(
         default=None, description="照片类型列表（photo_zip 用）"
     )
+    # 个人信息表要带哪几栏：attendance / dockets / grades / remark。
+    # 不给就是只带备注（默认口径见 api/exports.py 的 DEFAULT_PDF_SECTIONS）
+    pdf_sections: Optional[List[str]] = Field(
+        default=None, description="PDF 包含栏：attendance/dockets/grades/remark"
+    )
 
 
 class ExportRequestResponse(BaseModel):
@@ -30,6 +35,9 @@ class ExportRequestResponse(BaseModel):
     scope_param: Optional[dict] = None
     fields: Optional[List[str]] = None
     photo_types: Optional[List[str]] = None
+    # 申请时勾了哪几栏（PDF 才有）。审批人照它核对申请人拿了什么
+    pdf_sections: Optional[List[str]] = None
+    pdf_section_labels: Optional[List[str]] = None
     file_original_name: Optional[str] = None
     status: str
     reviewer_name: Optional[str] = None
@@ -69,6 +77,9 @@ class ExportRequestDetailResponse(BaseModel):
     students: List[ExportTargetStudent]
     fields: List[ExportDetailField]
     field_summary: str
+    # 个人信息表勾了哪几栏（attendance/dockets/grades/remark → 中文名）。
+    # 只有 PDF 导出非空 —— 审批人要靠它看清「这份表里有没有考勤和成绩」
+    pdf_sections: List[ExportDetailField] = []
     sensitive_fields: List[ExportDetailField] = []
     sensitive_notice: str = ""
     total: int

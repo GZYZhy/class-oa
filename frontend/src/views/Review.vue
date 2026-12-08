@@ -907,6 +907,23 @@
               <template v-else>全部</template>
             </template>
           </el-table-column>
+          <!-- 个人信息表附带哪几栏：审批人要点这里看清「这份表里有没有考勤、成绩」 -->
+          <el-table-column
+            v-if="exportList.some((r) => r.export_type === 'pdf_individual')"
+            label="附带"
+            min-width="150"
+            align="center"
+          >
+            <template #default="{ row }">
+              <template v-if="row.export_type === 'pdf_individual'">
+                <span v-if="row.pdf_section_labels?.length">
+                  {{ row.pdf_section_labels.join('、') }}
+                </span>
+                <span v-else style="color: var(--el-text-color-secondary);">仅登记信息</span>
+              </template>
+              <span v-else style="color: var(--el-text-color-disabled);">-</span>
+            </template>
+          </el-table-column>
           <el-table-column label="状态" min-width="110" align="center">
             <template #default="{ row }">
               <el-tag :type="row.is_expired ? 'info' : exportStatusTag(row.status)" size="small">
@@ -1154,6 +1171,19 @@
             <span>范围：{{ scopeLabel(exportDetail.request.scope_type) }}</span>
             <span>人数：{{ exportDetail.total }}</span>
             <span>字段：{{ exportDetail.field_summary }}</span>
+          </div>
+          <!-- 个人信息表勾了哪几栏：和「字段」分开列，因为它决定的是「多了哪些表」 -->
+          <div
+            v-if="exportDetail.request.export_type === 'pdf_individual'"
+            class="export-detail-meta"
+          >
+            <span>
+              附带：
+              <template v-if="exportDetail.pdf_sections?.length">
+                {{ exportDetail.pdf_sections.map((s) => s.label).join('、') }}
+              </template>
+              <template v-else>仅登记信息</template>
+            </span>
           </div>
           <el-alert
             v-if="exportDetail.sensitive_fields?.length"

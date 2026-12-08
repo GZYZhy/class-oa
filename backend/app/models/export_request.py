@@ -39,6 +39,12 @@ class ExportRequest(Base):
     # 选中的字段列表（JSON 字符串数组），Excel 导出用；PDF 导出忽略（全信息）
     fields = Column(Text, default="", comment="导出字段（JSON）")
 
+    # 个人信息表要带哪几栏（JSON 字符串数组）：attendance / dockets / grades / remark。
+    # 只对 PDF 导出有意义，其余类型存空串。**审批人要照着它核对「申请人拿了什么」**，
+    # 所以和 fields 一样原样落库、原样回显，不在读取时补默认值 ——
+    # 补默认值会让「当年只带了备注」的老申请变成「四栏全带」
+    pdf_sections = Column(Text, default="", comment="PDF 包含栏（JSON）")
+
     # 生成的文件
     file_name = Column(String(200), default="", comment="生成文件名（存 data/exports/）")
     file_original_name = Column(String(200), default="", comment="展示用文件名")
