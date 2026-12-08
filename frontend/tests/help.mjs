@@ -39,7 +39,12 @@ try {
   for (const item of catalog) {
     const body = readFileSync(`src/help/content/${item.id}.md`, "utf8");
     assert.match(body, /^# /);
-    if (!item.generated && !["api", "deployment", "README"].includes(item.id)) {
+    // changelog 例外：版本记录天然要用版本号做小节标题（## 4.1.0），
+    // 那条「不许留旧手册编号」的规矩防的是「## 3.2 界面对照」这种手册体例
+    if (
+      !item.generated &&
+      !["api", "deployment", "README", "changelog"].includes(item.id)
+    ) {
       const sections = [...body.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
       assert(sections.length >= 2, `${item.id} 缺少有效小节`);
       assert(!sections.includes("界面对照"), `${item.id} 仍把图片堆在文末`);

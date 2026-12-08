@@ -65,6 +65,8 @@ GET /api/export-requests
 | `items[].scope_param` | object / null | 否 | — |
 | `items[].fields` | string[] / null | 否 | — |
 | `items[].photo_types` | string[] / null | 否 | — |
+| `items[].pdf_sections` | string[] / null | 否 | — |
+| `items[].pdf_section_labels` | string[] / null | 否 | — |
 | `items[].file_original_name` | string / null | 否 | — |
 | `items[].status` | string | 是 | — |
 | `items[].reviewer_name` | string / null | 否 | — |
@@ -101,6 +103,7 @@ POST /api/export-requests
 | `scope_param` | object / null | 否 | 范围参数（JSON） |
 | `fields` | string[] / null | 否 | 导出字段列表（Excel 用） |
 | `photo_types` | string[] / null | 否 | 照片类型列表（photo_zip 用） |
+| `pdf_sections` | string[] / null | 否 | PDF 包含栏：attendance/dockets/grades/remark |
 
 ### 响应
 
@@ -119,6 +122,8 @@ POST /api/export-requests
 | `scope_param` | object / null | 否 | — |
 | `fields` | string[] / null | 否 | — |
 | `photo_types` | string[] / null | 否 | — |
+| `pdf_sections` | string[] / null | 否 | — |
+| `pdf_section_labels` | string[] / null | 否 | — |
 | `file_original_name` | string / null | 否 | — |
 | `status` | string | 是 | — |
 | `reviewer_name` | string / null | 否 | — |
@@ -168,6 +173,8 @@ GET /api/export-requests/mine
 | `items[].scope_param` | object / null | 否 | — |
 | `items[].fields` | string[] / null | 否 | — |
 | `items[].photo_types` | string[] / null | 否 | — |
+| `items[].pdf_sections` | string[] / null | 否 | — |
+| `items[].pdf_section_labels` | string[] / null | 否 | — |
 | `items[].file_original_name` | string / null | 否 | — |
 | `items[].status` | string | 是 | — |
 | `items[].reviewer_name` | string / null | 否 | — |
@@ -217,6 +224,8 @@ GET /api/export-requests/{req_id}/detail
 | `request.scope_param` | object / null | 否 | — |
 | `request.fields` | string[] / null | 否 | — |
 | `request.photo_types` | string[] / null | 否 | — |
+| `request.pdf_sections` | string[] / null | 否 | — |
+| `request.pdf_section_labels` | string[] / null | 否 | — |
 | `request.file_original_name` | string / null | 否 | — |
 | `request.status` | string | 是 | — |
 | `request.reviewer_name` | string / null | 否 | — |
@@ -234,6 +243,9 @@ GET /api/export-requests/{req_id}/detail
 | `fields[].prop` | string | 是 | — |
 | `fields[].label` | string | 是 | — |
 | `field_summary` | string | 是 | — |
+| `pdf_sections` | ExportDetailField[] | 否 | 默认：`[]` |
+| `pdf_sections[].prop` | string | 是 | — |
+| `pdf_sections[].label` | string | 是 | — |
 | `sensitive_fields` | ExportDetailField[] | 否 | 默认：`[]` |
 | `sensitive_fields[].prop` | string | 是 | — |
 | `sensitive_fields[].label` | string | 是 | — |
@@ -301,6 +313,8 @@ POST /api/export-requests/{req_id}/approve
 | `scope_param` | object / null | 否 | — |
 | `fields` | string[] / null | 否 | — |
 | `photo_types` | string[] / null | 否 | — |
+| `pdf_sections` | string[] / null | 否 | — |
+| `pdf_section_labels` | string[] / null | 否 | — |
 | `file_original_name` | string / null | 否 | — |
 | `status` | string | 是 | — |
 | `reviewer_name` | string / null | 否 | — |
@@ -357,6 +371,8 @@ POST /api/export-requests/{req_id}/reject
 | `scope_param` | object / null | 否 | — |
 | `fields` | string[] / null | 否 | — |
 | `photo_types` | string[] / null | 否 | — |
+| `pdf_sections` | string[] / null | 否 | — |
+| `pdf_section_labels` | string[] / null | 否 | — |
 | `file_original_name` | string / null | 否 | — |
 | `status` | string | 是 | — |
 | `reviewer_name` | string / null | 否 | — |

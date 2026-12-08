@@ -31,6 +31,7 @@ GET /api/students
 | `class_position` | query | 否 | string / null | — |
 | `league_position` | query | 否 | string / null | — |
 | `is_poor` | query | 否 | string / null | — |
+| `is_commuting` | query | 否 | string / null | — |
 | `school_status` | query | 否 | string / null | — |
 | `birthday_days` | query | 否 | integer / null | — |
 | `sort_by` | query | 否 | string / null | — |
@@ -77,6 +78,7 @@ GET /api/students
 | `items[].class_position` | string / null | 否 | 班委职务 |
 | `items[].league_position` | string / null | 否 | 团学会职务 |
 | `items[].is_poor` | string / null | 否 | 是否贫困生；默认：`"否"` |
+| `items[].is_commuting` | string / null | 否 | 是否走读；默认：`"否"` |
 | `items[].remark` | string / null | 否 | 备注 |
 | `items[].gaokao_photo` | string / null | 否 | 高考照片URL |
 | `items[].on_site_photo` | string / null | 否 | 实地采集照片URL |
@@ -151,6 +153,7 @@ POST /api/students
 | `class_position` | string / null | 否 | 班委职务 |
 | `league_position` | string / null | 否 | 团学会职务 |
 | `is_poor` | string / null | 否 | 是否贫困生；默认：`"否"` |
+| `is_commuting` | string / null | 否 | 是否走读；默认：`"否"` |
 | `remark` | string / null | 否 | 备注 |
 | `gaokao_photo` | string / null | 否 | 高考照片URL |
 | `on_site_photo` | string / null | 否 | 实地采集照片URL |
@@ -197,6 +200,7 @@ POST /api/students
 | `student.class_position` | string / null | 否 | 班委职务 |
 | `student.league_position` | string / null | 否 | 团学会职务 |
 | `student.is_poor` | string / null | 否 | 是否贫困生；默认：`"否"` |
+| `student.is_commuting` | string / null | 否 | 是否走读；默认：`"否"` |
 | `student.remark` | string / null | 否 | 备注 |
 | `student.gaokao_photo` | string / null | 否 | 高考照片URL |
 | `student.on_site_photo` | string / null | 否 | 实地采集照片URL |
@@ -371,6 +375,7 @@ GET /api/students/me
 | `class_position` | string / null | 否 | 班委职务 |
 | `league_position` | string / null | 否 | 团学会职务 |
 | `is_poor` | string / null | 否 | 是否贫困生；默认：`"否"` |
+| `is_commuting` | string / null | 否 | 是否走读；默认：`"否"` |
 | `remark` | string / null | 否 | 备注 |
 | `gaokao_photo` | string / null | 否 | 高考照片URL |
 | `on_site_photo` | string / null | 否 | 实地采集照片URL |
@@ -534,6 +539,7 @@ GET /api/students/{student_id}
 | `class_position` | string / null | 否 | 班委职务 |
 | `league_position` | string / null | 否 | 团学会职务 |
 | `is_poor` | string / null | 否 | 是否贫困生；默认：`"否"` |
+| `is_commuting` | string / null | 否 | 是否走读；默认：`"否"` |
 | `remark` | string / null | 否 | 备注 |
 | `gaokao_photo` | string / null | 否 | 高考照片URL |
 | `on_site_photo` | string / null | 否 | 实地采集照片URL |
@@ -622,6 +628,7 @@ PUT /api/students/{student_id}
 | `class_position` | string / null | 否 | 班委职务 |
 | `league_position` | string / null | 否 | 团学会职务 |
 | `is_poor` | string / null | 否 | 是否贫困生；默认：`"否"` |
+| `is_commuting` | string / null | 否 | 是否走读；默认：`"否"` |
 | `remark` | string / null | 否 | 备注 |
 | `gaokao_photo` | string / null | 否 | 高考照片URL |
 | `on_site_photo` | string / null | 否 | 实地采集照片URL |
