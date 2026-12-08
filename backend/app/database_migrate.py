@@ -245,6 +245,10 @@ NEW_COLUMNS = [
     # 默认「否」= 补列后老档案一律按住校生算，与补列前「没有这个概念」一致
     # （宿舍栏本来就填着，说明是住校的）。不需要回填
     ("students", "is_commuting", "VARCHAR(10) NOT NULL DEFAULT '否'"),
+    # ---------- 个人信息表要带哪几栏 ----------
+    # 默认空串 = 「没记过」。老申请按「四栏全带」处理（那正是补列前的行为），
+    # 这条回填放在读取侧（api/exports.py 的 _pdf_sections），不动历史数据
+    ("export_requests", "pdf_sections", "TEXT DEFAULT ''"),
 ]
 
 def _existing_columns(conn, table: str) -> set:
@@ -550,6 +554,14 @@ def run_migrations() -> None:
                 conn.execute(text(
                     "ALTER TABLE students ADD COLUMN is_commuting "
                     "VARCHAR(10) NOT NULL DEFAULT '否'"
+                ))
+        export_columns = {
+            column["name"] for column in inspect(engine).get_columns("export_requests")
+        }
+        if "pdf_sections" not in export_columns:
+            with engine.begin() as conn:
+                conn.execute(text(
+                    "ALTER TABLE export_requests ADD COLUMN pdf_sections TEXT DEFAULT ''"
                 ))
         # 全新安装时这里**正常就该跳过**：库是 create_all 刚建的，列一个不缺。
         # 所以不能说成「请手工补列」——那会让运维以为哪里做错了。

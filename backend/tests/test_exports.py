@@ -181,6 +181,7 @@ def test_personal_pdf_carries_attendance_and_dockets(export_backend):
 
     版式本身由 tests/test_student_pdf.py 守着（那边不起后端）；这里只验
     「导出接口确实把库里的考勤、办件查出来塞进了 PDF」这条线没断。
+    这两栏现在得**申请时勾上**才印（默认只带备注）。
     """
     import pymupdf
 
@@ -199,6 +200,7 @@ def test_personal_pdf_carries_attendance_and_dockets(export_backend):
     r = b.client.post("/api/export-requests", json={
         "export_type": "pdf_individual",
         "scope_type": "all",
+        "pdf_sections": ["attendance", "dockets"],
     })
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "generated", r.json()
@@ -210,11 +212,96 @@ def test_personal_pdf_carries_attendance_and_dockets(export_backend):
 
     pages = pymupdf.open(stream=blob, filetype="pdf")
     text = "".join(page.get_text() for page in pages)
-    assert "七、考勤记录" in text
+    # 没勾备注，所以备注不在，考勤/办件从「六」开始编
+    assert "备注" not in text
+    assert "六、考勤记录" in text
     assert "学院临时集合" in text, "考勤的标题（点名时填的那句话）要印出来"
     # 每人一份、只含本人的记录：甲只有自己那一行（乙那条请假不该出现在甲的表里）
     assert "共 1 次" in text and "到 1" in text
     assert "请假 1" not in text
     # 办件记录一栏即使没有也要在，写「暂无」
-    assert "八、办件记录" in text
+    assert "七、办件记录" in text
     assert "第1页，共" in text
+
+
+def test_pdf_sections_default_to_remark_only(export_backend):
+    """不传 pdf_sections 时只带备注 —— 这是默认口径，别被顺手改成「全带」"""
+    import pymupdf
+
+    b = export_backend
+    r = b.client.post("/api/export-requests", json={
+        "export_type": "pdf_individual",
+        "scope_type": "all",
+    })
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data["pdf_sections"] == ["remark"]
+    assert data["pdf_section_labels"] == ["备注"]
+
+    download = b.client.get(f"/api/export-requests/{data['id']}/download")
+    with zipfile.ZipFile(io.BytesIO(download.content)) as zf:
+        blob = zf.read(f"{ADMIN}-甲-个人信息表.pdf")
+    text = "".join(p.get_text() for p in pymupdf.open(stream=blob, filetype="pdf"))
+    assert "六、备注" in text
+    assert "考勤记录" not in text and "办件记录" not in text and "成绩记录" not in text
+
+
+def test_pdf_sections_can_be_empty(export_backend):
+    """空数组是合法的「只要登记信息」，不能当成「没传」退回默认"""
+    import pymupdf
+
+    b = export_backend
+    r = b.client.post("/api/export-requests", json={
+        "export_type": "pdf_individual",
+        "scope_type": "all",
+        "pdf_sections": [],
+    })
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data["pdf_sections"] is None
+    assert data["pdf_section_labels"] is None
+
+    download = b.client.get(f"/api/export-requests/{data['id']}/download")
+    with zipfile.ZipFile(io.BytesIO(download.content)) as zf:
+        blob = zf.read(f"{ADMIN}-甲-个人信息表.pdf")
+    pages = pymupdf.open(stream=blob, filetype="pdf")
+    text = "".join(p.get_text() for p in pages)
+    assert "六、备注" not in text
+    assert "考勤记录" not in text
+    # 只有登记页，不硬留一张空白的第二页
+    assert pages.page_count == 1
+
+
+def test_pdf_sections_rejects_unknown_value(export_backend):
+    """勾了不认识的值直接拒，别静默丢掉让申请人以为勾上了"""
+    r = export_backend.client.post("/api/export-requests", json={
+        "export_type": "pdf_individual",
+        "scope_type": "all",
+        "pdf_sections": ["remark", "salary"],
+    })
+    assert r.status_code == 400
+    assert "salary" in r.json()["detail"]
+
+
+def test_reviewer_sees_the_chosen_sections(export_backend):
+    """审批人要在详情里看得到申请人勾了哪几栏"""
+    b = export_backend
+    # 班委提交 → 待审，管理员看详情
+    assert b.client.put(f"/api/admin/users/{CM}/role", json={"role": "committee"}).status_code == 200
+    client = as_student(b, CM)
+    try:
+        r = client.post("/api/export-requests", json={
+            "export_type": "pdf_individual",
+            "scope_type": "all",
+            "pdf_sections": ["grades", "remark"],
+        })
+        assert r.status_code == 200, r.text
+        assert r.json()["status"] == "pending", r.json()
+        assert r.json()["pdf_section_labels"] == ["成绩记录", "备注"]
+
+        detail = b.client.get(f"/api/export-requests/{r.json()['id']}/detail").json()
+        assert [s["label"] for s in detail["pdf_sections"]] == ["成绩记录", "备注"]
+        # 顺序固定按 PDF_SECTIONS，不跟申请人传的顺序走
+        assert [s["prop"] for s in detail["pdf_sections"]] == ["grades", "remark"]
+    finally:
+        client.close()

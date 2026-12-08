@@ -79,14 +79,20 @@ def world(backend):
     return b
 
 
-def _pdf_text(b, student_no, name) -> str:
-    """导出一份个人信息表并抽出全文"""
+def _pdf_text(b, student_no, name, sections=None) -> str:
+    """导出一份个人信息表并抽出全文
+
+    *sections* 默认四栏全带 —— 这几条用例验的是取数（库里有没有查对），
+    不是勾选逻辑；勾选由 tests/test_exports.py 那几条守着。
+    """
     r = b.client.post("/api/export-requests", json={
         "export_type": "pdf_individual",
         "scope_type": "selected",
         "scope_param": {"ids": [b.rows(
             "SELECT id FROM students WHERE student_no = ?", student_no
         )[0][0]]},
+        "pdf_sections": ["attendance", "dockets", "grades", "remark"]
+        if sections is None else sections,
     })
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "generated", r.json()

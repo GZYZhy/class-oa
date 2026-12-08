@@ -73,13 +73,14 @@ def _grade(test="高等数学期中考", tested_at=date(2026, 11, 20), scores=No
     }
 
 
-def _pdf(student=None, attendance=None, dockets=None, grades=None,
+def _pdf(student=None, attendance=None, dockets=None, grades=None, sections=None,
          tmp=__import__("pathlib").Path("/tmp")):
     blob = generate_student_pdf(
         student or _student(), tmp,
         attendance=attendance if attendance is not None else _attendance(),
         dockets=dockets if dockets is not None else [_docket()],
         grades=grades if grades is not None else [_grade()],
+        sections=sections,
         exported_at=datetime(2026, 12, 8, 10, 0),
     )
     return pymupdf.open(stream=blob, filetype="pdf")
@@ -152,6 +153,43 @@ def test_no_record_still_shows_the_section():
     assert "暂无考勤记录" in second
     assert "暂无办件记录" in second
     assert "暂无成绩记录" in second
+
+
+# ---------- 勾了哪几栏 ----------
+
+def test_only_chosen_sections_are_printed():
+    """只勾备注时，考勤/办件/成绩连标题都不出现"""
+    doc = _pdf(sections=["remark"])
+    text = "".join(page.get_text() for page in doc)
+    assert "六、备注" in text
+    for absent in ("考勤记录", "办件记录", "成绩记录"):
+        assert absent not in text, f"{absent} 没勾，不该印"
+    # 记录页整页都不该有 —— 只剩登记页
+    assert doc.page_count == 1
+
+
+def test_section_numbers_stay_continuous():
+    """跳过一栏，序号要接着编，不能出现「六、」后面接「八、」"""
+    # 只勾考勤 + 成绩：备注跳过，所以是 六、考勤 接 七、成绩
+    doc = _pdf(sections=["attendance", "grades"])
+    text = "".join(page.get_text() for page in doc)
+    assert "六、考勤记录" in text
+    assert "七、成绩记录" in text
+    assert "备注" not in text
+    assert "办件记录" not in text
+
+    # 只勾成绩：它自己就是「六」
+    text2 = "".join(p.get_text() for p in _pdf(sections=["grades"]))
+    assert "六、成绩记录" in text2
+
+
+def test_no_sections_means_register_page_only():
+    """一栏都没勾：只有登记页，不硬留一张空白的第二页"""
+    doc = _pdf(sections=[])
+    assert doc.page_count == 1
+    text = doc[0].get_text()
+    assert "五、照片" in text
+    assert "备注" not in text
 
 
 def test_grades_are_listed_with_rank():
