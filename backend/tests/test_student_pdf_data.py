@@ -87,6 +87,7 @@ def _pdf_text(b, student_no, name, sections=None) -> str:
     """
     r = b.client.post("/api/export-requests", json={
         "export_type": "pdf_individual",
+        "reason": "测试用途",
         "scope_type": "selected",
         "scope_param": {"ids": [b.rows(
             "SELECT id FROM students WHERE student_no = ?", student_no

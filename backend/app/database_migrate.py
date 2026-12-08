@@ -249,6 +249,9 @@ NEW_COLUMNS = [
     # 默认空串 = 「没记过」。老申请按「四栏全带」处理（那正是补列前的行为），
     # 这条回填放在读取侧（api/exports.py 的 _pdf_sections），不动历史数据
     ("export_requests", "pdf_sections", "TEXT DEFAULT ''"),
+    # ---------- 导出申请的事由 ----------
+    # 默认空串 = 「老申请没填过事由」，界面上照实显示为空，不编一句话出来
+    ("export_requests", "reason", "VARCHAR(500) DEFAULT ''"),
 ]
 
 def _existing_columns(conn, table: str) -> set:

@@ -1691,17 +1691,16 @@ async def extract_watermark_from_pdf(
         export_reviewer = None
 
     elif export_row:
-        # 导出文件不进文件访问日志（它只在「学生信息」页下载，不在文件公开里），
-        # 所以这里没有动作和 IP 可核，只能报「谁申请的、什么时候生成的」
+        # 导出现在也写下发行（api/exports.py 的 download_file），所以能核到
+        # 「谁在什么时候下载走的」。核不上（老文件、或别的实例签发的）就只报
+        # 「谁申请的、何时生成的」—— 这两件事本来就是不同的人
         source_type = "export"
         file_title = export_row.file_original_name or "导出文件"
         export_type = export_row.export_type
         export_scope = scope_label(export_row.scope_type)
         export_status = export_row.status
         export_reviewer = export_row.reviewer_name or None
-        action = None
-        ip = None
-        log_matched = False
+        action, ip, log_matched = _match_file_access_log(db, parsed, "export")
 
     elif leave_row:
         # 同一张请假单上有两份 PDF：审批表（lea，系统生成）和证明材料（lep，

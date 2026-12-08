@@ -229,8 +229,9 @@
                 <div class="extract-hint">{{ watermarkResult.message }}</div>
               </template>
 
-              <!-- 导出文件走另一套说法：它不是公告、没进文件访问日志，
-                   水印里只有「这份文件是谁申请的、什么时候生成的」 -->
+              <!-- 导出文件也写下发行了，所以这里和请假审批表同一套：核上了就写
+                   「谁、何时、从哪个 IP 取的」，核不上只说清核不上（老文件、
+                   或别的实例签发的），别让管理员以为日志丢了 -->
               <template v-else-if="watermarkResult.source_type === 'export'">
                 <el-icon><CircleCheck /></el-icon>
                 检测到水印：导出文件「{{ watermarkResult.file_title }}」
@@ -246,9 +247,15 @@
                     ，导出范围：{{ watermarkResult.export_scope }}
                   </template>
                 </div>
-                <div class="extract-hint">
-                  导出文件不进文件访问日志，只能确定「谁申请的、何时生成的」，
-                  不能确定是谁下载走的
+                <!-- 申请人和下载人本就可能是两个人：本人自己下、管理员也能代下。
+                     核上日志才有「谁下载走的」，核不上直说核不上 -->
+                <div v-if="watermarkResult.log_matched" class="extract-hint">
+                  由 <strong>{{ watermarkResult.user_name || watermarkResult.user_no }}</strong>
+                  于 <strong>{{ formatDateTime(watermarkResult.accessed_at) }}</strong> 下载
+                  <span v-if="watermarkResult.ip" class="extract-ip">IP {{ watermarkResult.ip }}</span>
+                </div>
+                <div v-else class="extract-hint">
+                  没有对应的下载记录：这份可能是改版前生成的，或已过 180 天保留期
                 </div>
               </template>
 

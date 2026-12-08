@@ -144,6 +144,7 @@ def test_excel_export_has_the_commuting_column(world):
     b = world.b
     r = b.client.post("/api/export-requests", json={
         "export_type": "excel_list",
+        "reason": "测试用途",
         "scope_type": "all",
         "fields": ["student_no", "name", "is_commuting"],
     })
@@ -168,6 +169,7 @@ def test_personal_pdf_shows_commuting(world):
     b = world.b
     r = b.client.post("/api/export-requests", json={
         "export_type": "pdf_individual",
+        "reason": "测试用途",
         "scope_type": "selected",
         "scope_param": {"ids": [sid_of(b, TARGET)]},
     })
@@ -188,6 +190,7 @@ def test_export_by_filter_accepts_commuting(world):
     b = world.b
     r = b.client.post("/api/export-requests", json={
         "export_type": "excel_list",
+        "reason": "测试用途",
         "scope_type": "filtered",
         "scope_param": {"is_commuting": "是"},
         "fields": ["student_no", "name"],

@@ -1275,6 +1275,18 @@
         <!-- 新建申请 -->
         <el-tab-pane label="新建申请" name="new">
           <el-form label-position="top">
+            <!-- 事由放在最上面：申请第一句话就说清「为什么导这个」。必填 -->
+            <el-form-item label="事由" required>
+              <el-input
+                v-model="exportForm.reason"
+                type="textarea"
+                :rows="2"
+                maxlength="500"
+                show-word-limit
+                placeholder="例如：评奖材料汇总、上报学院核对学籍"
+              />
+            </el-form-item>
+
             <el-form-item label="导出类型">
               <el-radio-group v-model="exportForm.export_type">
                 <el-radio value="excel_list">名单 Excel</el-radio>
@@ -1335,6 +1347,15 @@
                   {{ p.label }}
                 </el-checkbox>
               </el-checkbox-group>
+              <!-- 勾了签字图样才警示：一张签字可以贴到任何纸上，属于极敏感信息 -->
+              <el-alert
+                v-if="exportForm.photo_types.includes('sign_photo')"
+                type="error"
+                :closable="false"
+                show-icon
+                class="sign-photo-warning"
+                title="签字图样属于极敏感信息，务必妥善保管和使用"
+              />
             </el-form-item>
 
             <!-- 个人信息表带哪几栏。默认只勾备注；考勤/办件/成绩要额外勾 -->
@@ -1415,6 +1436,13 @@
             <el-table-column label="类型" min-width="130">
               <template #default="{ row }">{{ typeLabel(row.export_type) }}</template>
             </el-table-column>
+            <!-- 事由：申请时自己写的那句，老申请没有就是空 -->
+            <el-table-column label="事由" min-width="180" show-overflow-tooltip>
+              <template #default="{ row }">
+                <span v-if="row.reason">{{ row.reason }}</span>
+                <span v-else style="color: var(--el-text-color-disabled);">—</span>
+              </template>
+            </el-table-column>
             <el-table-column label="状态" min-width="100">
               <template #default="{ row }">
                 <el-tag :type="row.is_expired ? 'info' : statusTagType(row.status)" size="small">
@@ -1437,8 +1465,11 @@
                   {{ downloadProgress?.reqId === row.id && downloadPercent
                       ? downloadPercent + '%' : '下载' }}
                 </el-button>
+                <!-- 过期的下载按钮位置：这里原来写「批准后 24 小时有效」，
+                     那不是结论而是规则 —— 占的是「本来该有按钮」的位置，
+                     该直接说这份已经下不了了 -->
                 <span v-else-if="row.is_expired" style="font-size: 12px; color: var(--el-text-color-secondary);">
-                  批准后 24 小时有效
+                  已过期
                 </span>
                 <span v-else-if="row.status === 'rejected'" style="font-size: 12px; color: var(--el-text-color-secondary);">
                   {{ row.reject_reason }}
@@ -2651,13 +2682,19 @@ const exportForm = reactive({
   fields: [], // 选中的字段（excel 用）
   photo_types: ['gaokao_photo', 'on_site_photo', 'id_photo'],
   // 个人信息表附带哪几栏。默认只带备注 —— 后端 DEFAULT_PDF_SECTIONS 也是这个口径
-  pdf_sections: ['remark']
+  pdf_sections: ['remark'],
+  // 申请事由：给审核的管理员看「为什么导这个」。不预填，让申请人自己写
+  reason: ''
 })
 
+// 照片 zip 能打包的图。签字图样排在最后、默认不勾 ——
+// 它比普通照片敏感得多，要申请人主动勾，后端也认（services/export_service.py
+// 的 EXPORT_PHOTO_LABELS）。**不在默认值里**：默认带上等于悄悄导出全班签字
 const PHOTO_TYPE_OPTIONS = [
   { prop: 'gaokao_photo', label: '高考照片' },
   { prop: 'on_site_photo', label: '实地照片' },
-  { prop: 'id_photo', label: '自备证件照' }
+  { prop: 'id_photo', label: '自备证件照' },
+  { prop: 'sign_photo', label: '签字图样' }
 ]
 
 // 个人信息表可带的四栏。顺序与后端 api/exports.py 的 PDF_SECTIONS 一致（决定纸上顺序）
@@ -2744,7 +2781,11 @@ function buildScopeParam() {
 }
 
 async function handleSubmitExport() {
-  // 校验
+  // 校验。事由排在最前：它是审核的第一依据，缺了这单就不该发出去
+  if (!exportForm.reason.trim()) {
+    ElMessage.warning('请填写申请事由')
+    return
+  }
   if (exportForm.scope_type === 'selected' && !selectedStudents.value.length) {
     ElMessage.warning('请先在表格里勾选要导出的学生')
     return
@@ -2774,7 +2815,9 @@ async function handleSubmitExport() {
       // null 会被后端当成「没传」，退回默认的「只带备注」
       pdf_sections: exportForm.export_type === 'pdf_individual'
         ? [...exportForm.pdf_sections]
-        : null
+        : null,
+      // 事由三种导出都收：管理员要判断的都是「导这批数据干什么用」
+      reason: exportForm.reason.trim()
     }
     await createExportRequest(body)
     ElMessageBox.alert(
@@ -2839,8 +2882,13 @@ function onExportDialogOpen() {
   exportForm.start_no = ''
   exportForm.end_no = ''
   exportForm.fields = defaultFields.value.length ? [...defaultFields.value] : []
-  exportForm.photo_types = PHOTO_TYPE_OPTIONS.map((p) => p.prop)
+  // 只默认勾三张常规照片：签字图样要申请人自己勾，
+  // map 全表就会把全班签字也一起勾上
+  exportForm.photo_types = PHOTO_TYPE_OPTIONS
+    .filter((p) => p.prop !== 'sign_photo')
+    .map((p) => p.prop)
   exportForm.pdf_sections = ['remark']
+  exportForm.reason = ''
   exportTab.value = 'new'
 }
 
@@ -3312,6 +3360,11 @@ watch(() => route.query.open, openFromQuery)
 .field-group .el-checkbox {
   margin-right: 16px;
   margin-bottom: 6px;
+}
+
+/* 勾了签字图样时的那条警示：紧跟复选框组，别把表单撑得太散 */
+.sign-photo-warning {
+  margin-top: 10px;
 }
 
 /* 详情里的独立 section 标题（与照片资料那一节风格一致） */

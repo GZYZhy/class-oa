@@ -45,6 +45,11 @@ class ExportRequest(Base):
     # 补默认值会让「当年只带了备注」的老申请变成「四栏全带」
     pdf_sections = Column(Text, default="", comment="PDF 包含栏（JSON）")
 
+    # 申请事由：申请人自己写一句「为什么导这个」。审核人据此判断该不该批 ——
+    # 光看「导出了 36 人的全部档案」不知道该不该给，看事由才知道是评奖、
+    # 上报还是别的用途。**不给默认值**，老申请没有这一栏就显示为空
+    reason = Column(String(500), default="", comment="申请事由")
+
     # 生成的文件
     file_name = Column(String(200), default="", comment="生成文件名（存 data/exports/）")
     file_original_name = Column(String(200), default="", comment="展示用文件名")

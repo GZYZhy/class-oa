@@ -49,10 +49,50 @@ def test_default_export_fields_are_name_gender_and_student_no(export_backend):
     assert r.json()["default_fields"] == ["name", "gender", "student_no"]
 
 
+def test_reason_is_required_saved_trimmed_and_shown_to_reviewers(export_backend):
+    """事由：申请人必填、审批人看
+
+    落库前去掉首尾空白（留着空格显示出来就是「两边有空格」那种脏数据）。
+    **必填**拦在两层：schema 卡长度，接口卡「去掉空白后不能为空」——
+    只填几个空格能过前者，但那种事由等于没写。
+    """
+    b = export_backend
+    r = b.client.post("/api/export-requests", json={
+        "export_type": "excel_list",
+        "scope_type": "all",
+        "scope_param": None,
+        "fields": ["name"],
+        "reason": "  评奖材料汇总  ",
+    })
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data["reason"] == "评奖材料汇总", data["reason"]
+
+    # 审批页读的是同一份数据
+    listed = b.client.get("/api/export-requests").json()["items"]
+    row = next(item for item in listed if item["id"] == data["id"])
+    assert row["reason"] == "评奖材料汇总"
+
+    def submit(reason_payload):
+        return b.client.post("/api/export-requests", json={
+            "export_type": "excel_list", "scope_type": "all",
+            "scope_param": None, "fields": ["name"], **reason_payload,
+        })
+
+    # 整段空格：过得了长度校验，过不了接口那道
+    blank = submit({"reason": "   "})
+    assert blank.status_code == 400, blank.text
+    assert "事由" in blank.json()["detail"]
+
+    # 干脆不传：schema 直接挡（422），不至于生成一条没有事由的申请
+    assert submit({}).status_code == 422
+
+
 def test_admin_export_is_auto_approved_and_generated(export_backend):
     b = export_backend
     r = b.client.post("/api/export-requests", json={
         "export_type": "excel_list",
+        "reason": "测试用途",
         "scope_type": "all",
         "scope_param": None,
         "fields": ["name", "gender", "student_no"],
@@ -80,6 +120,14 @@ def test_admin_export_is_auto_approved_and_generated(export_backend):
     assert download.status_code == 200
     assert download.content[:2] == b"PK"
 
+    # 下发行要进文件访问日志：只有导出申请只能说明「谁申请的、何时生成的」，
+    # 而申请人和下载人可能是两个人（本人自己下、管理员也能代下）
+    rows = b.rows(
+        "select user_no, source, file_id, action from file_access_logs "
+        "where source = 'export' and file_id = ?", data["id"],
+    )
+    assert rows == [(ADMIN, "export", data["id"], "download")], rows
+
 
 def test_committee_export_still_waits_for_admin(export_backend):
     b = export_backend
@@ -88,6 +136,7 @@ def test_committee_export_still_waits_for_admin(export_backend):
     try:
         r = client.post("/api/export-requests", json={
             "export_type": "excel_list",
+            "reason": "测试用途",
             "scope_type": "all",
             "fields": ["name", "id_card", "family_address"],
         })
@@ -104,6 +153,7 @@ def test_committee_export_still_waits_for_admin(export_backend):
 
         pdf = client.post("/api/export-requests", json={
             "export_type": "pdf_individual",
+            "reason": "测试用途",
             "scope_type": "all",
         })
         assert pdf.status_code == 200, pdf.text
@@ -126,6 +176,7 @@ def test_export_download_expires_24_hours_after_approval(export_backend):
     b = export_backend
     r = b.client.post("/api/export-requests", json={
         "export_type": "excel_list",
+        "reason": "测试用途",
         "scope_type": "all",
         "fields": ["name"],
     })
@@ -158,6 +209,7 @@ def test_photo_zip_selected_types_skip_missing(export_backend):
 
     r = b.client.post("/api/export-requests", json={
         "export_type": "photo_zip",
+        "reason": "测试用途",
         "scope_type": "all",
         "photo_types": ["gaokao_photo", "on_site_photo", "id_photo"],
     })
@@ -174,6 +226,62 @@ def test_photo_zip_selected_types_skip_missing(export_backend):
     assert "2024000001_甲_实地照片.png" in names
     assert "2024000002_乙_高考照片.png" in names
     assert not any("证件照" in name for name in names), "缺失照片要自动跳过"
+
+
+def test_photo_zip_can_include_signature_samples(export_backend):
+    """签字图样也能打进照片 zip，并且审批详情会点名警示
+
+    签字图本来不在 PHOTO_FIELDS 里（那条链路是「班委看得见这个学生就能看照片」，
+    而签字要凭审批）。导出本来就要管理员批准，所以这里放开是安全的 ——
+    但**不能进默认值**：默认带上等于每份「导照片」都悄悄带出全班签字。
+    """
+    b = export_backend
+    PNG = png_bytes()
+    photos = b.db.parent / "photos"
+    photos.mkdir(parents=True, exist_ok=True)
+    # 直接放一张签字图并挂到甲名下（签字上传另有审批流程，这里只要一个盘上文件）
+    (photos / "sign-jia.png").write_bytes(PNG)
+    b.run("UPDATE students SET sign_photo = 'sign-jia.png' WHERE student_no = ?", ADMIN)
+
+    r = b.client.post("/api/export-requests", json={
+        "export_type": "photo_zip",
+        "scope_type": "all",
+        "photo_types": ["sign_photo"],
+        "reason": "核对签字样式",
+    })
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data["status"] == "generated", data
+    assert data["photo_types"] == ["sign_photo"]
+
+    download = b.client.get(f"/api/export-requests/{data['id']}/download")
+    assert download.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(download.content)) as zf:
+        names = set(zf.namelist())
+    assert "2024000001_甲_签字图样.png" in names, names
+    # 乙没有签字图，跳过而不是生成空文件
+    assert not any("乙" in name for name in names), names
+
+    # 审批详情要把「极敏感」这句话说出来
+    detail = b.client.get(f"/api/export-requests/{data['id']}/detail").json()
+    assert "签字图样" in detail["sensitive_notice"]
+    assert "极敏感" in detail["sensitive_notice"]
+    assert [f["label"] for f in detail["fields"]] == ["签字图样"]
+
+
+def test_default_photo_zip_never_includes_signatures(export_backend):
+    """默认的三张照片里没有签字图样
+
+    这条拦的是「把 sign_photo 加进 PHOTO_FIELDS / ALL_PHOTO_FIELDS」那种顺手写法：
+    一旦加进去，老申请（fields 为空，回落到默认值）会突然开始导出签字。
+    """
+    from app.services.export_service import (
+        ALL_PHOTO_FIELDS, DEFAULT_EXPORT_PHOTO_FIELDS, PHOTO_FIELDS,
+    )
+
+    assert "sign_photo" not in PHOTO_FIELDS
+    assert "sign_photo" not in DEFAULT_EXPORT_PHOTO_FIELDS
+    assert ALL_PHOTO_FIELDS == ["gaokao_photo", "on_site_photo", "id_photo"]
 
 
 def test_personal_pdf_carries_attendance_and_dockets(export_backend):
@@ -199,6 +307,7 @@ def test_personal_pdf_carries_attendance_and_dockets(export_backend):
 
     r = b.client.post("/api/export-requests", json={
         "export_type": "pdf_individual",
+        "reason": "测试用途",
         "scope_type": "all",
         "pdf_sections": ["attendance", "dockets"],
     })
@@ -231,6 +340,7 @@ def test_pdf_sections_default_to_remark_only(export_backend):
     b = export_backend
     r = b.client.post("/api/export-requests", json={
         "export_type": "pdf_individual",
+        "reason": "测试用途",
         "scope_type": "all",
     })
     assert r.status_code == 200, r.text
@@ -253,6 +363,7 @@ def test_pdf_sections_can_be_empty(export_backend):
     b = export_backend
     r = b.client.post("/api/export-requests", json={
         "export_type": "pdf_individual",
+        "reason": "测试用途",
         "scope_type": "all",
         "pdf_sections": [],
     })
@@ -276,6 +387,7 @@ def test_pdf_sections_rejects_unknown_value(export_backend):
     """勾了不认识的值直接拒，别静默丢掉让申请人以为勾上了"""
     r = export_backend.client.post("/api/export-requests", json={
         "export_type": "pdf_individual",
+        "reason": "测试用途",
         "scope_type": "all",
         "pdf_sections": ["remark", "salary"],
     })
@@ -292,6 +404,7 @@ def test_reviewer_sees_the_chosen_sections(export_backend):
     try:
         r = client.post("/api/export-requests", json={
             "export_type": "pdf_individual",
+            "reason": "测试用途",
             "scope_type": "all",
             "pdf_sections": ["grades", "remark"],
         })
