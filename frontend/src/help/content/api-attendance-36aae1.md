@@ -458,6 +458,9 @@ POST /api/attendance/{record_id}/records
 一场点名在列表里始终只占一行，应到人数也不会因为补点翻倍。
 请求里没提到的人维持原状态（例如自动请假的人仍留在明细里）。
 
+`removed` 是点名时按「不涉及」挪出范围的人：他们要从本场明细里删掉，
+此后这一场就跟他们没关系了（不算应到、不算无应答）。
+
 ### 路径与查询参数
 
 | 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
@@ -472,10 +475,11 @@ POST /api/attendance/{record_id}/records
 
 | 字段路径 | 类型 | 必需 | 说明 / 约束 |
 | --- | --- | --- | --- |
-| `records` | AttendanceItemIn[] | 是 | 这一轮点到的人；最少项数：`1` |
+| `records` | AttendanceItemIn[] | 否 | 这一轮点到的人 |
 | `records[].student_no` | string | 是 | 学号；最长长度：`20` |
 | `records[].name` | string | 否 | 姓名；默认：`""`；最长长度：`50` |
 | `records[].status` | string | 是 | present/absent/leave；格式：`^(present&#124;absent&#124;leave)$` |
+| `removed` | string[] | 否 | 要从本场移除的学号 |
 
 ### 响应
 
