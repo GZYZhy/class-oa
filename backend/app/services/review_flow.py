@@ -33,6 +33,17 @@ UNFINISHED = (STATUS_PENDING, STATUS_ACCEPTED, STATUS_CORRECTING)
 # 待处理 / 待补正 / 已办结 / 全部 —— 前两档分开是因为它们要办的人不同
 CLOSED = (STATUS_APPROVED, STATUS_REJECTED, STATUS_REVOKED)
 
+# 状态短码 → 中文名。常量放在这儿，名字也放这儿：统计页、导出 PDF 都要说「已通过」，
+# 各写一份的话，加一个状态时总有一处忘了改，纸面和页面上就会写两样
+STATUS_LABELS = {
+    STATUS_PENDING: "待受理",
+    STATUS_ACCEPTED: "已受理",
+    STATUS_CORRECTING: "待补正",
+    STATUS_APPROVED: "已通过",
+    STATUS_REJECTED: "已驳回",
+    STATUS_REVOKED: "已撤销",
+}
+
 
 def accept(row: Any) -> bool:
     """受理：待受理 → 已受理。已经受理过就原样不动，返回是否真的变了

@@ -209,7 +209,8 @@ def _generate_and_save(req: ExportRequest, db: Session) -> None:
             mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
         elif req.export_type == TYPE_PDF:
-            content = generate_individual_pdfs(students, PHOTOS_DIR, token)
+            # 传 db：个人信息表要带这个人的考勤与办件记录
+            content = generate_individual_pdfs(students, PHOTOS_DIR, token, db=db)
             ext = "zip"
             mime = "application/zip"
 

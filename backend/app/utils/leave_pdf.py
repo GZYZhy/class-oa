@@ -49,6 +49,7 @@ from .pdf_kit import (  # noqa: F401
     _leading_for,
     _p,
     _Paragraph,
+    _register_family,
     _shrink_to_fit,
     _sign_line,
     _sign_tag,
@@ -316,6 +317,9 @@ def generate_leave_pdf(
 
     水印不在这里加（接口层调 pdf_watermark_service.add_invisible_watermark）。
     """
+    # 登记字体族，段落里的 <b> 才会真加粗（否则 reportlab 静默退回 Regular，
+    # 不报错也不加粗）。字面不改版式：中文全角恒为 1em，换字体不改行宽
+    _register_family()
     story = [
         # 标题用思源宋体 SemiBold。标题是纯中文、全角 1em，换字体一个字
         # 都不挪；600 字重本身就够粗，不要再描边 —— 再描就黑成一片了
