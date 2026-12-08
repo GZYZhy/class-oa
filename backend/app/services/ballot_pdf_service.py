@@ -368,6 +368,7 @@ def check_code_matches(
 def _numbered_canvas(
     footer: str, *, page_w: float, page_h: float, left_x: float, right_x: float,
     y: float, skip: int, header: str = "", stamp: list[str] | None = None,
+    header_right: str = "续表",
 ):
     """页脚带「第x页，共y页」的 canvas
 
@@ -376,7 +377,8 @@ def _numbered_canvas(
 
     前 `skip` 页是封面 —— 封面不写页脚、也不占页数，正文才从「第1页」算起。
     传了 `header` 的（选票）从正文第二页起在页顶补一行：左边票名、右边「续表」，
-    换页后单看这一页也知道是哪张票、接着哪张表。
+    换页后单看这一页也知道是哪张票、接着哪张表。`header_right` 是右边那两个字 ——
+    选票说「续表」，个人信息表说「续页」，两种材料各说各的行话。
 
     传了 `stamp` 的在封面左下角盖一枚戳 —— 那是「这张票已经算进统计了」的
     凭证，所以只给导出已投的票，空白票不盖。
@@ -460,7 +462,7 @@ def _numbered_canvas(
             self.setFont(_ballot_font(), HEADER_SIZE)
             self.setFillColor(HEADER_COLOR)
             self.drawString(left_x, page_h - HEADER_TOP, header)
-            self.drawRightString(right_x, page_h - HEADER_TOP, "续表")
+            self.drawRightString(right_x, page_h - HEADER_TOP, header_right)
             self.restoreState()
 
     return _PageNumberedCanvas

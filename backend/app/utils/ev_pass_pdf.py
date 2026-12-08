@@ -29,7 +29,8 @@ from reportlab.platypus import SimpleDocTemplate, Spacer, Table, TableStyle
 
 from ..config import settings
 from .pdf_kit import (
-    FRAME_PAD, _date_cn, _height, _Paragraph, _sign_line, _sp, _style, _title_font,
+    FRAME_PAD, _date_cn, _height, _Paragraph, _register_family, _sign_line, _sp,
+    _style, _title_font,
 )
 
 # 单倍行距下一个字号占多高。**两份模板的 docGrid（linePitch=312tw）都没起作用** ——
@@ -187,6 +188,8 @@ def generate_pass_pdf(student, req, *, committee_sign: Path | None = None) -> by
 
     水印不在这里加（接口层调 pdf_watermark_service.add_invisible_watermark）。
     """
+    # 登记字体族，段落里的 <b> 才会真加粗（否则静默退回 Regular，不报错也不加粗）
+    _register_family()
     story = [
         _ep(PASS_TITLE, PASS_TITLE_SIZE, align=TA_CENTER, fontName=_title_font()),
         _build_table(student, req),
@@ -241,6 +244,7 @@ def generate_promise_pdf(student, req, *, applicant_sign: Path | None = None) ->
 
     落款日期同样取申请当天（见 _pass_date）。水印不在这里加。
     """
+    _register_family()
     major = settings.major or getattr(student, "major", "") or ""
     story = [
         _ep(PROMISE_TITLE, PROMISE_TITLE_SIZE, align=TA_CENTER, fontName=_title_font()),

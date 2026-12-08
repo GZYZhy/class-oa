@@ -174,3 +174,47 @@ def test_photo_zip_selected_types_skip_missing(export_backend):
     assert "2024000001_甲_实地照片.png" in names
     assert "2024000002_乙_高考照片.png" in names
     assert not any("证件照" in name for name in names), "缺失照片要自动跳过"
+
+
+def test_personal_pdf_carries_attendance_and_dockets(export_backend):
+    """个人信息表要带这个人的考勤与办件记录 —— 端到端走一遍接口
+
+    版式本身由 tests/test_student_pdf.py 守着（那边不起后端）；这里只验
+    「导出接口确实把库里的考勤、办件查出来塞进了 PDF」这条线没断。
+    """
+    import pymupdf
+
+    b = export_backend
+    # 一次点名：甲到、乙请假
+    r = b.client.post("/api/attendance", json={
+        "scope": "全班",
+        "remark": "学院临时集合",
+        "records": [
+            {"student_no": ADMIN, "name": "甲", "status": "present"},
+            {"student_no": CM, "name": "乙", "status": "leave"},
+        ],
+    })
+    assert r.status_code < 300, r.text
+
+    r = b.client.post("/api/export-requests", json={
+        "export_type": "pdf_individual",
+        "scope_type": "all",
+    })
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "generated", r.json()
+
+    download = b.client.get(f"/api/export-requests/{r.json()['id']}/download")
+    assert download.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(download.content)) as zf:
+        blob = zf.read(f"{ADMIN}-甲-个人信息表.pdf")
+
+    pages = pymupdf.open(stream=blob, filetype="pdf")
+    text = "".join(page.get_text() for page in pages)
+    assert "七、考勤记录" in text
+    assert "学院临时集合" in text, "考勤的标题（点名时填的那句话）要印出来"
+    # 每人一份、只含本人的记录：甲只有自己那一行（乙那条请假不该出现在甲的表里）
+    assert "共 1 次" in text and "到 1" in text
+    assert "请假 1" not in text
+    # 办件记录一栏即使没有也要在，写「暂无」
+    assert "八、办件记录" in text
+    assert "第1页，共" in text

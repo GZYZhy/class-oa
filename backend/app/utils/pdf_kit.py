@@ -113,6 +113,39 @@ def _font() -> str:
     return _font_cache
 
 
+def _register_family() -> None:
+    """给正文那套仿宋配上粗体/斜体，让 Paragraph 里的 `<b>` `<i>` 真的生效
+
+    reportlab 遇到 `<b>` 会去找叫「字体名-Bold」的字体；没注册过就**静默退回
+    Regular** —— 不报错、也不加粗，纸上一点变化都没有（实测 `**加粗**` 印出来跟
+    普通文字一模一样）。所以这里显式登记一个字族。
+
+    粗体借**思源宋体 SemiBold**：它是项目里已有的标题字体，字重够。字体族换了
+    为什么版式不跟着动 —— 中文全角恒为 1em，各家一样宽，单字换字体不改变任何
+    一行的总宽，折行位置、缩进、表格列宽全都不受影响（同 _mix 那段的口径）。
+
+    斜体没有可用的斜体字面（朱雀仿宋只有 Regular，思源宋体也没有斜体切片），
+    映射回 Regular —— 中文本来就不用斜体排版，宁可不变形也不合成伪斜体。
+
+    进程内调一次就够；重复登记只是覆盖同一张映射表，无害。
+    """
+    if getattr(_register_family, "_done", False):
+        return
+    try:
+        normal = _font()
+        if normal != FONT_NAME:
+            # 用的 CID 兜底字体：没有配套的粗体，让它照旧走 Regular
+            pdfmetrics.registerFontFamily(normal, normal=normal, bold=normal,
+                                          italic=normal, boldItalic=normal)
+        else:
+            bold = _title_font()
+            pdfmetrics.registerFontFamily(normal, normal=normal, bold=bold,
+                                          italic=normal, boldItalic=bold)
+        _register_family._done = True
+    except Exception:  # 字体族登记失败不该让整份材料生不出来
+        logger.warning("字体族登记失败，正文里的粗体/斜体将不生效")
+
+
 def _title_font() -> str:
     """注册标题用的思源宋体 SemiBold（进程内一次），返回字体名
 

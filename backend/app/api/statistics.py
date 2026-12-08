@@ -24,19 +24,14 @@ from ..models import (
     User,
 )
 from .deps import committee_required
+from ..services.review_flow import STATUS_LABELS as REVIEW_STATUS_LABELS
 
 # 本项目的惯例：每个 router 自己带 /api 前缀（api_router 本身没有 prefix）
 router = APIRouter(prefix="/api/statistics", tags=["统计"])
 
-# 办件的状态短码 → 页面上的中文名。前后端共用一套口径，别再各写一份
-STATUS_LABELS = {
-    "pending": "待受理",
-    "accepted": "已受理",
-    "correcting": "待补正",
-    "approved": "已通过",
-    "rejected": "已驳回",
-    "revoked": "已撤销",
-}
+# 办件的状态短码 → 页面上的中文名。**出自 services/review_flow.py**（状态机的
+# 那份），这里只做转出 —— 导出 PDF 用的也是同一份，纸面和页面上说的才是同一句话
+STATUS_LABELS = dict(REVIEW_STATUS_LABELS)
 
 # 出勤的四个状态 → 页面上的中文名
 ATTENDANCE_LABELS = {
