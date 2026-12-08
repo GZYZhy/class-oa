@@ -25,10 +25,16 @@
       </el-alert>
 
       <!-- 请假的人不在场，逐个点名时不会叫到，但应到人数里得算一个「请假」——
-           不然「全班 34 人」点到一半变成 32 人，看着像漏了谁 -->
+           不然「全班 34 人」点到一半变成 32 人，看着像漏了谁。
+           开了「包含请假」就不一样了：他们照样会被叫到，这里只提示一句 -->
       <el-alert v-if="onLeave.length" type="info" :closable="false" class="rc-excluded">
         <template #title>
-          有 {{ onLeave.length }} 名同学当前在已批准的请假区间内，将自动记为「请假」
+          <template v-if="includeLeave">
+            有 {{ onLeave.length }} 名同学正在已批准的请假区间内，将照常点名并在姓名旁标出假别
+          </template>
+          <template v-else>
+            有 {{ onLeave.length }} 名同学当前在已批准的请假区间内，将自动记为「请假」
+          </template>
         </template>
         <div class="rc-excluded-list">
           <span v-for="s in onLeave" :key="s.student_no" class="rc-excluded-item">
@@ -45,6 +51,20 @@
           clearable
           placeholder="例如：晚自习点名"
         />
+      </div>
+
+      <!-- 两个开关一行，默认都关。
+           「包含请假」只在这次真有请假的人时才出现 —— 没人请假却摆一个开关，
+           等于让人去猜它是干什么的 -->
+      <div class="rc-switches">
+        <label class="rc-switch-row">
+          <el-switch v-model="showPhoto" size="small" />
+          <span class="rc-switch-label">显示照片</span>
+        </label>
+        <label v-if="onLeave.length" class="rc-switch-row">
+          <el-switch v-model="includeLeave" size="small" />
+          <span class="rc-switch-label">包含请假</span>
+        </label>
       </div>
 
       <div class="rc-scope-btns">
@@ -71,6 +91,18 @@
         <el-progress :percentage="progressPercent" :show-text="false" />
       </div>
 
+      <!-- 头像：开关打开才出现。圆形，缺照片时退回姓名首字，不留一个裂图 -->
+      <div v-if="showPhoto" class="rc-avatar">
+        <img
+          v-if="currentAvatar"
+          :src="currentAvatar"
+          class="rc-avatar-img"
+          alt=""
+          @error="onAvatarError"
+        />
+        <span v-else class="rc-avatar-fallback">{{ (currentStudent.name || '?').slice(0, 1) }}</span>
+      </div>
+
       <div class="rc-name">
         {{ currentStudent.name }}
         <!-- 走读生挂个小徽标：点名的人站在这儿叫人，先知道「他不在校住」有用 -->
@@ -81,6 +113,15 @@
           type="warning"
           effect="plain"
         >走读</el-tag>
+        <!-- 「包含请假」打开的请假生：标出假别（事假 / 病假 / 公假），
+             让叫人的人知道这人是请假期间露面的 -->
+        <el-tag
+          v-if="currentLeave"
+          class="rc-commuting"
+          size="small"
+          type="info"
+          effect="plain"
+        >{{ currentLeave.leave_type }}</el-tag>
       </div>
       <div class="rc-no">{{ currentStudent.student_no }}</div>
 
@@ -162,8 +203,15 @@ const baseScope = ref('全班')
 const title = ref('')
 const roster = ref([])   // 能参与点名的名单（open 时一次性拉回，已滤掉在校状态非正常的）
 const excluded = ref([]) // 被滤掉的人，只用来在第一步提示一句
-const queue = ref([])    // 这一轮要点的人（不含请假的）
+const queue = ref([])    // 这一轮要点的人
 const answers = ref([])  // 与 queue 一一对应：true=到，false=无应答，'leave'=请假
+
+// 两个开关，都默认关
+// 显示照片：叫到人时在姓名上方显示圆形头像。读不到照片的人退回姓名首字
+const showPhoto = ref(false)
+// 包含请假：请假的同学也排进队列，名字旁标出假别。
+// 关着的时候他们不进队列，直接按「请假」落库（原来的口径）
+const includeLeave = ref(false)
 
 // 本场累计结果：学号 → present / absent / leave。
 // 「重点无应答」「重点全部」都是同一场的下一轮，后一轮直接盖掉前一轮，
@@ -193,6 +241,39 @@ const counts = computed(() => ({
 
 /** 当前要点到的人；answers 的长度天然就是进度指针，回退只需 pop */
 const currentStudent = computed(() => queue.value[answers.value.length])
+
+/** 当前这人在请假区间内吗（「包含请假」打开时用来挂假别徽标） */
+const currentLeave = computed(() => {
+  const s = currentStudent.value
+  return s ? leaveByNoRef.value.get(s.student_no) || null : null
+})
+
+/**
+ * 头像优先级：**自备证件照 → 高考照片**，都没有就返回空串（画姓名首字）。
+ *
+ * 不用实地采集照：那是班委无权查看的敏感照片（后端对班委直接 403），
+ * 点名页把它放出来既越权、又会是一个裂图。
+ */
+const AVATAR_ORDER = ['id', 'gaokao']
+
+// 加载失败的头像（学号）：换照片前一直当没有，免得反复请求一个 404
+const brokenAvatars = ref(new Set())
+
+const currentAvatar = computed(() => {
+  const s = currentStudent.value
+  if (!s?.id || brokenAvatars.value.has(s.student_no)) return ''
+  const type = AVATAR_ORDER.find((t) => s[`${t}_photo`])
+  if (!type) return ''
+  // v 传文件名：换了照片文件名就变，浏览器不会拿缓存里那张接着显示
+  return `/api/students/${s.id}/photo?type=${type}&v=${encodeURIComponent(s[`${type}_photo`])}`
+})
+
+function onAvatarError() {
+  const no = currentStudent.value?.student_no
+  if (!no) return
+  // Set 本身不是响应式的，换一个新 Set 才触发重新渲染
+  brokenAvatars.value = new Set([...brokenAvatars.value, no])
+}
 
 const progressPercent = computed(() =>
   queue.value.length ? Math.round((answers.value.length / queue.value.length) * 100) : 0
@@ -235,6 +316,11 @@ function reset() {
   savedId.value = null
   rounds.value = 1
   leaveByNoRef.value = new Map()
+  // 两个开关每次都回到默认关：它们是「这一次想怎么点」的临时选择，
+  // 不该因为上次开过就一直开着（照片还要多拉几十张图）
+  showPhoto.value = false
+  includeLeave.value = false
+  brokenAvatars.value = new Set()
 }
 
 /** 一次性拉全量名单 + 已批准的请假：后端 page_size 上限 500，够全班用，无需分页 */
@@ -281,17 +367,25 @@ function beginRound() {
     // 「不涉及」的人已经挪出本场范围：重开一轮不许把他们叫回来
     .filter((s) => !skippedNos.value.has(s.student_no))
 
-  // 请假的人不在场（也就不该被叫到），从队列里剔掉，但留在应到人数里。
-  // splitByLeave 内部会和 inScope 求交集 —— 不然选「男生」时请假的女生也会被算进来
+  // 请假的先拆出来。splitByLeave 内部会和 inScope 求交集 —— 不然选「男生」时
+  // 请假的女生也会被算进来
   const { calling, onLeave: leaving } = splitByLeave(inScope, leaveByNoRef.value)
+  // 应到始终是范围里的人：请假的人算不算「被叫到」由开关决定，但他们一直是应到
   scopeStudents.value = inScope
-  queue.value = calling
   answers.value = []
 
-  // 请假的人先记成请假：补点不会叫到他们，但汇总里得算进应到
-  for (const s of leaving) results.value.set(s.student_no, 'leave')
+  if (includeLeave.value) {
+    // 包含请假：请假的人也排进队列，逐个叫，到不到由点名的人当场判断
+    // （请了假却来了就该记「到」）。他们的假别由徽标标出来，不预先定状态
+    queue.value = inScope
+  } else {
+    queue.value = calling
+    // 关着的时候：请假的人先记成请假，补点不会叫到他们，汇总里仍算进应到
+    for (const s of leaving) results.value.set(s.student_no, 'leave')
+  }
 
-  // 整个范围都在请假时没人可点，直接出汇总（否则会卡在第二步不动）
+  // 没人可点（整个范围都在请假、或都被判了「不涉及」）就直接出汇总，
+  // 否则会卡在第二步不动
   if (!queue.value.length) {
     finish()
     return
@@ -534,6 +628,33 @@ defineExpose({ open })
   margin-bottom: 8px;
 }
 
+/* 两个开关：开关在左、说明在右。窄屏也不会挤成一团 —— 文字那一块可以缩 */
+/* 两个开关并排一行。位数不定（「包含请假」没人请假时不出现），
+   flex 排布下少了那个也不会留空位 */
+.rc-switches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 28px;
+  margin-bottom: 18px;
+}
+
+.rc-switch-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.rc-switch-label {
+  font-size: 14px;
+  white-space: nowrap;
+  color: var(--el-text-color-primary);
+}
+
 .rc-scope-btns {
   display: flex;
   flex-direction: column;
@@ -555,6 +676,34 @@ defineExpose({ open })
 /* ---- 逐个点名 ---- */
 .rc-calling {
   text-align: center;
+}
+
+/* 头像：圆形。图片和「姓名首字」两种回退都占同一个圆，切换时不会跳高度 */
+.rc-avatar {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 12px;
+}
+
+.rc-avatar-img,
+.rc-avatar-fallback {
+  width: 88px;
+  height: 88px;
+  border-radius: 50%;
+  object-fit: cover;
+  /* 证件照常见浅底，加一圈细边免得和弹窗背景糊在一起 */
+  border: 2px solid var(--el-border-color-lighter);
+  background: var(--el-fill-color-light);
+}
+
+/* 没有照片时用姓名首字顶上：不显示裂图，也不留一块空白 */
+.rc-avatar-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 34px;
+  font-weight: 600;
+  color: var(--el-text-color-secondary);
 }
 
 .rc-progress {
