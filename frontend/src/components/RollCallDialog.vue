@@ -97,7 +97,9 @@
       </div>
 
       <!-- 手机上没键盘，靠媒体查询隐藏 -->
-      <p class="rc-keys">Enter / 空格 = 到 · ← = 无应答 · L = 请假 · Backspace = 回退</p>
+      <p class="rc-keys">
+        Enter = 到 · 空格 = 无应答 · ← = 回退 · L = 请假 · N = 不涉及
+      </p>
     </div>
 
     <!-- 第三步：汇总。应到 = 逐个点到的人 + 本范围内请假的人，
@@ -434,23 +436,31 @@ async function handleBeforeClose(done) {
 }
 
 /**
- * 键盘快捷键：Enter/空格/→ = 到，← = 无应答，Backspace = 回退。
- * 弹窗里没有任何输入框，不会和打字冲突；手机上没键盘，提示行由 CSS 隐藏。
+ * 键盘快捷键：Enter = 到，空格 = 无应答，← = 回退，L = 请假，N = 不涉及。
+ *
+ * **空格给的是「无应答」而不是「到」**：空格是打字时最容易误按的键，一旦误触
+ * 就漏记一个人的出勤。弹窗里没有任何输入框，空格不会和打字冲突，但仍要
+ * preventDefault —— 否则浏览器会把它当翻页，按一下页面跟着滚一屏。
+ *
+ * 手机上没键盘，提示行由 CSS 隐藏。
  */
 function handleKeydown(e) {
   if (!visible.value || step.value !== 'calling') return
-  if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowRight') {
+  if (e.key === 'Enter') {
     e.preventDefault()
     mark(true)
-  } else if (e.key === 'ArrowLeft') {
+  } else if (e.key === ' ') {
     e.preventDefault()
     mark(false)
+  } else if (e.key === 'ArrowLeft') {
+    e.preventDefault()
+    undo()
   } else if (e.key === 'l' || e.key === 'L') {
     e.preventDefault()
     mark('leave')
-  } else if (e.key === 'Backspace') {
+  } else if (e.key === 'n' || e.key === 'N') {
     e.preventDefault()
-    undo()
+    markNotInvolved()
   }
 }
 
