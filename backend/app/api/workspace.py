@@ -42,8 +42,9 @@ _TYPE_META = {
             "rejected": ("已驳回", "danger"),
         },
     },
-    # 三个办件的状态逐字同构（提交 → 受理 → 办结），五档齐全。少写一档的话
-    # _status_info 会兜底把英文状态名直接显示给学生（services/review_flow.py 是这五档的出处）
+    # 三个办件的状态逐字同构（提交 → 受理 → 办结 → 撤销），**六档齐全**。
+    # 少写一档的话 _status_info 会兜底把英文状态名直接显示给学生 ——
+
     "leave": {
         "name": "请假申请",
         "status_labels": {
@@ -52,6 +53,7 @@ _TYPE_META = {
             "correcting": ("待补正", "warning"),
             "approved": ("已通过", "success"),
             "rejected": ("已驳回", "danger"),
+            "revoked": ("已撤销", "info"),
         },
     },
     "evpass": {
@@ -62,6 +64,7 @@ _TYPE_META = {
             "correcting": ("待补正", "warning"),
             "approved": ("已通过", "success"),
             "rejected": ("已驳回", "danger"),
+            "revoked": ("已撤销", "info"),
         },
     },
     "certificate": {
@@ -72,6 +75,7 @@ _TYPE_META = {
             "correcting": ("待补正", "warning"),
             "approved": ("已通过", "success"),
             "rejected": ("已驳回", "danger"),
+            "revoked": ("已撤销", "info"),
         },
     },
     "export": {
