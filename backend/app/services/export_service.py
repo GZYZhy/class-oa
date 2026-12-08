@@ -65,6 +65,17 @@ PHOTO_FIELDS = (
 PHOTO_LABELS = dict(PHOTO_FIELDS)
 ALL_PHOTO_FIELDS = [prop for prop, _label in PHOTO_FIELDS]
 
+# 签字图样：**只能通过导出申请拿**，不进 PHOTO_FIELDS ——
+# 照片那条链路是「班委看得见这个学生就能看他的照片」，而签字要凭审批
+# （见 models/student.py 的 sign_photo 注释）。导出申请本身就要管理员批准，
+# 等于把审批留在原地；混进 PHOTO_FIELDS 才是绕开它的那条直通车。
+SIGN_PHOTO = "sign_photo"
+EXPORT_PHOTO_FIELDS = PHOTO_FIELDS + ((SIGN_PHOTO, "签字图样"),)
+EXPORT_PHOTO_LABELS = dict(EXPORT_PHOTO_FIELDS)
+# 默认仍然只有三张常规照片：把签字图样算进默认值，等于每份「导照片」申请
+# 都悄悄带上全班的签字，而申请人根本没勾过它
+DEFAULT_EXPORT_PHOTO_FIELDS = ALL_PHOTO_FIELDS
+
 
 def get_field_groups():
     """返回字段分组信息（给前端渲染复选框用），只含 prop 和 label，不含 getter"""
@@ -1040,11 +1051,14 @@ def generate_photo_zip(
     """把选中的照片按「学号_姓名_照片类型」打包成 zip
 
     某个人缺某类照片就跳过，不生成空文件；一个都没有时抛错，让申请变成生成失败。
+
+    认的是 EXPORT_PHOTO_LABELS（含签字图样），比 PHOTO_LABELS 多一档：
+    签字图样与三张照片同放在 PHOTO_DIR，取法完全一样，区别只在「谁能申请」。
     """
     selected = [
-        (prop, PHOTO_LABELS[prop])
+        (prop, EXPORT_PHOTO_LABELS[prop])
         for prop in photo_types
-        if prop in PHOTO_LABELS
+        if prop in EXPORT_PHOTO_LABELS
     ]
     if not selected:
         raise ValueError("没有选择照片类型")

@@ -22,6 +22,12 @@ class ExportRequestCreate(BaseModel):
     pdf_sections: Optional[List[str]] = Field(
         default=None, description="PDF 包含栏：attendance/dockets/grades/remark"
     )
+    # 申请事由：审核的第一依据，**必填**。
+    # 这里只卡长度；「去掉首尾空白后不能为空」要在接口里判 ——
+    # 光填几个空格也能过长度的校验，那种事由等于没写
+    reason: str = Field(
+        ..., min_length=1, max_length=500, description="申请事由（必填，给审核人看）"
+    )
 
 
 class ExportRequestResponse(BaseModel):
@@ -38,6 +44,8 @@ class ExportRequestResponse(BaseModel):
     # 申请时勾了哪几栏（PDF 才有）。审批人照它核对申请人拿了什么
     pdf_sections: Optional[List[str]] = None
     pdf_section_labels: Optional[List[str]] = None
+    # 申请事由。老申请没这一栏，返回 None 而不是空串，前端据此决定要不要占一行
+    reason: Optional[str] = None
     file_original_name: Optional[str] = None
     status: str
     reviewer_name: Optional[str] = None

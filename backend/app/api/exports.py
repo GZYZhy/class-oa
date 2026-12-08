@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
@@ -36,6 +36,7 @@ from ..schemas.export import (
 from ..services import (
     TOKEN_SOURCE_EXPORT,
     log_operation,
+    log_user_file_access,
     make_watermark_token,
     notify,
     recipients,
@@ -48,8 +49,9 @@ from ..services.list_filters import created_between, keyword_like
 from ..services.export_service import (
     ALL_PHOTO_FIELDS,
     DEFAULT_FIELDS,
+    EXPORT_PHOTO_LABELS,
     FIELD_MAP,
-    PHOTO_LABELS,
+    SIGN_PHOTO,
     generate_excel,
     generate_individual_pdfs,
     generate_photo_zip,
@@ -170,6 +172,7 @@ def _to_response(req: ExportRequest) -> ExportRequestResponse:
         photo_types=fields if req.export_type == TYPE_PHOTO else None,
         pdf_sections=sections or None,
         pdf_section_labels=[PDF_SECTIONS[s] for s in sections] or None,
+        reason=(req.reason or "").strip() or None,
         file_original_name=req.file_original_name or None,
         status=req.status,
         reviewer_name=req.reviewer_name or None,
@@ -219,7 +222,7 @@ def _log_detail(
         labels = [PDF_SECTIONS[s] for s in (sections or [])]
         parts.append("附带：" + ("、".join(labels) if labels else "无"))
     elif export_type == TYPE_PHOTO:
-        labels = [PHOTO_LABELS.get(f, f) for f in (fields or ALL_PHOTO_FIELDS)]
+        labels = [EXPORT_PHOTO_LABELS.get(f, f) for f in (fields or ALL_PHOTO_FIELDS)]
         parts.append("照片范围：" + "、".join(labels))
     else:
         labels = [FIELD_MAP.get(f, {}).get("label", f) for f in (fields or DEFAULT_FIELDS)]
@@ -265,7 +268,7 @@ def _generate_and_save(req: ExportRequest, db: Session) -> None:
 
         elif req.export_type == TYPE_PHOTO:
             photo_types = json.loads(req.fields) if req.fields else ALL_PHOTO_FIELDS
-            photo_types = [p for p in photo_types if p in PHOTO_LABELS]
+            photo_types = [p for p in photo_types if p in EXPORT_PHOTO_LABELS]
             content = generate_photo_zip(students, PHOTOS_DIR, photo_types)
             ext = "zip"
             mime = "application/zip"
@@ -322,11 +325,15 @@ def create_request(
         raise HTTPException(status_code=400, detail="不支持的导出类型")
     if body.scope_type not in ALLOWED_SCOPES:
         raise HTTPException(status_code=400, detail="不支持的范围类型")
+    # 事由必填。schema 只卡了长度，几个空格也能过 —— 那种事由等于没写，
+    # 审核人看到的是一行空白，还得回来问申请人
+    if not (body.reason or "").strip():
+        raise HTTPException(status_code=400, detail="请填写申请事由")
     photo_types = list(dict.fromkeys(body.photo_types or []))
     if body.export_type == TYPE_PHOTO:
         if not photo_types:
             raise HTTPException(status_code=400, detail="请至少选择一种照片")
-        invalid = [p for p in photo_types if p not in PHOTO_LABELS]
+        invalid = [p for p in photo_types if p not in EXPORT_PHOTO_LABELS]
         if invalid:
             raise HTTPException(status_code=400, detail=f"不支持的照片类型：{'、'.join(invalid)}")
 
@@ -363,6 +370,8 @@ def create_request(
             json.dumps(sections, ensure_ascii=False)
             if body.export_type == TYPE_PDF else ""
         ),
+        # 事由去掉首尾空白再落库：整段空格等于没填
+        reason=(body.reason or "").strip(),
         status="approved" if admin else "pending",
         reviewer_no=user.student_no if admin else "",
         reviewer_name=account_name(db, user) if admin else "",
@@ -457,9 +466,9 @@ def request_detail(
         ]
         field_summary = "、".join(field.label for field in fields)
     elif req.export_type == TYPE_PHOTO:
-        raw_fields = [f for f in raw_fields if f in PHOTO_LABELS] or ALL_PHOTO_FIELDS
+        raw_fields = [f for f in raw_fields if f in EXPORT_PHOTO_LABELS] or ALL_PHOTO_FIELDS
         fields = [
-            ExportDetailField(prop=f, label=PHOTO_LABELS[f])
+            ExportDetailField(prop=f, label=EXPORT_PHOTO_LABELS[f])
             for f in raw_fields
         ]
         field_summary = "、".join(field.label for field in fields)
@@ -487,7 +496,7 @@ def request_detail(
     ):
         if req.export_type == TYPE_PHOTO:
             candidates = [
-                (f, PHOTO_LABELS[f])
+                (f, EXPORT_PHOTO_LABELS[f])
                 for f in raw_fields
                 if f not in COMMITTEE_VISIBLE_FIELDS
             ]
@@ -511,6 +520,11 @@ def request_detail(
             + "、".join(field.label for field in sensitive_fields)
             + "。请确认是否有必要授权。"
         )
+    # 签字图样：**不看申请人是谁**，一律提示。它比上面那些字段更麻烦 ——
+    # 一张签字可以贴到任何纸上，流出去等于把「本人签过」这件事交出去了
+    if req.export_type == TYPE_PHOTO and SIGN_PHOTO in raw_fields:
+        sign_notice = "本次包含签字图样，属于极敏感信息，务必妥善保管和使用。"
+        sensitive_notice = f"{sensitive_notice}{sign_notice}" if sensitive_notice else sign_notice
 
     return {
         "request": _to_response(req),
@@ -530,6 +544,7 @@ def request_detail(
 @router.get("/{req_id}/download", summary="下载已通过的导出文件")
 def download_file(
     req_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(committee_required),
 ):
@@ -561,6 +576,19 @@ def download_file(
     # （只清下载者自己的，管理员代下不代表申请人看过）
     settle_topic(db, f"export:{req.id}", student_no=user.student_no)
     display_name = req.file_original_name or fpath.name
+
+    # 下发行写进文件访问日志：导出文件带水印，溯源页要能回答「是谁下载走的」。
+    # 只凭导出申请只知道「谁申请的、何时生成的」，申请人可以自己下、管理员也能代下，
+    # 两件事分的不是同一个人。
+    log_user_file_access(
+        db, user,
+        source="export",
+        file_id=req.id,
+        file_title=display_name,
+        action="download",
+        ip=get_client_ip(request),
+    )
+    db.commit()
 
     if req.export_type == TYPE_EXCEL:
         mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"

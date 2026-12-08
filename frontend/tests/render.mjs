@@ -1846,7 +1846,11 @@ const editForm = reactive({ id: 7 })`
   // 5. 出网的地址只带学生 id，不带库里的文件名 —— 库里存的是 uuid4().hex.jpg，
   //    前端一旦自己拼过文件名就等于把内部命名泄露出去
   const listSrc = readFileSync(`${ROOT}${LIST}`, 'utf8')
-  check(!listSrc.includes('sign_photo'), '前端不碰 sign_photo 这个列（连字段名都拿不到）')
+  //    sign_photo 现在只在「导出申请」的照片类型里出现（那不是取图，是勾选项）。
+  //    真正要守的是：前端不能拿它当学生对象的字段去拼地址、也不走通用照片接口
+  check(!/signImageUrl\([^)]*sign_photo/.test(listSrc)
+    && !/\/photo\?type=sign/.test(listSrc),
+    '前端不拿 sign_photo 拼取图地址（签字只能走 signImageUrl）')
   check(/signImageUrl\(editForm\.id/.test(listSrc),
     '取图地址由 signImageUrl() 拼，只带学生 id')
   check(/signImageUrl\(row\.student_id/.test(
@@ -7510,6 +7514,15 @@ console.log('\n▶ 学生信息导出：管理员自动批准')
     '管理员提交后提示已自动批准，而不是等待审核')
   check(src.includes("userStore.isAdmin ? '导出已生成' : '提交成功'"),
     '管理员和班委看到不同的提交结果')
+  // 事由必填：提交前拦一道，表单上也标出来
+  check(src.includes('请填写申请事由') && src.includes('label="事由" required'),
+    '申请事由必填，前端提交前就拦住')
+  // 签字图样是「勾了才警示」，且默认不勾 —— 默认带上等于悄悄导出全班签字
+  check(src.includes('签字图样属于极敏感信息') &&
+    src.includes("exportForm.photo_types.includes('sign_photo')"),
+  '勾了签字图样才弹极敏感警告')
+  check(/filter\(\(p\) => p\.prop !== 'sign_photo'\)/.test(src),
+    '签字图样不在默认勾选项里')
   const reviewSrc = readFileSync(`${ROOT}src/views/Review.vue`, 'utf8')
   const exportApiSrc = readFileSync(`${ROOT}src/api/export.js`, 'utf8')
   check(reviewSrc.includes('openExportDetail(row)') &&
@@ -7517,9 +7530,10 @@ console.log('\n▶ 学生信息导出：管理员自动批准')
     reviewSrc.includes('exportDetail.field_summary') &&
     exportApiSrc.includes('/export-requests/${id}/detail'),
   '审批页有详情按钮，能查看被导出人名单和字段')
-  check(reviewSrc.includes('敏感提示') && reviewSrc.includes('exportDetail.sensitive_fields') &&
-    reviewSrc.includes('sensitive_notice'),
-  '详情会提示申请人通过导出获得的越权字段')
+  // 判的是 notice 本身而不是字段清单：签字图样对管理员不算越权字段，
+  // 但同样要提示，所以只要 notice 非空就该出现
+  check(reviewSrc.includes('敏感提示') && reviewSrc.includes('exportDetail.sensitive_notice'),
+    '详情会提示申请人通过导出获得的越权字段与极敏感内容')
   check(src.includes('row.is_expired') && src.includes('批准后 24 小时有效') &&
     reviewSrc.includes('row.is_expired') && reviewSrc.includes('已过期'),
   '导出批准 24 小时后列表显示已过期并隐藏下载')

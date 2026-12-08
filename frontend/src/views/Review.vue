@@ -907,6 +907,13 @@
           <el-table-column label="范围" min-width="120" align="center">
             <template #default="{ row }">{{ scopeLabel(row.scope_type) }}</template>
           </el-table-column>
+          <!-- 事由：审批的第一依据。悬停看全文，不挤占其他列 -->
+          <el-table-column label="事由" min-width="180" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span v-if="row.reason">{{ row.reason }}</span>
+              <span v-else style="color: var(--el-text-color-disabled);">未填</span>
+            </template>
+          </el-table-column>
           <el-table-column label="字段数" min-width="90" align="center">
             <template #default="{ row }">
               <template v-if="row.export_type === 'excel_list'">
@@ -1178,6 +1185,11 @@
               {{ exportTypeLabel(exportDetail.request.export_type) }}
             </el-tag>
           </div>
+          <!-- 事由放在最前面：审批时先看「为什么导」，再看「导了哪些」 -->
+          <div v-if="exportDetail.request.reason" class="export-detail-reason">
+            <span class="export-detail-reason-label">事由</span>
+            <span>{{ exportDetail.request.reason }}</span>
+          </div>
           <div class="export-detail-meta">
             <span>范围：{{ scopeLabel(exportDetail.request.scope_type) }}</span>
             <span>人数：{{ exportDetail.total }}</span>
@@ -1196,8 +1208,10 @@
               <template v-else>仅登记信息</template>
             </span>
           </div>
+          <!-- 有敏感字段才提示。判的是 notice 本身而不是字段清单：
+               签字图样对管理员不算「越权字段」，但同样要提示 -->
           <el-alert
-            v-if="exportDetail.sensitive_fields?.length"
+            v-if="exportDetail.sensitive_notice"
             type="warning"
             :closable="false"
             show-icon
@@ -3476,6 +3490,23 @@ onMounted(handleTabChange)
   margin-bottom: 12px;
   color: var(--el-text-color-regular);
   font-size: 13px;
+}
+/* 事由：申请人自己写的一句话，单独一行、给一点底色，别混在「范围/人数」里 */
+.export-detail-reason {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--el-fill-color-light);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--el-text-color-regular);
+  overflow-wrap: anywhere;
+}
+.export-detail-reason-label {
+  flex: 0 0 auto;
+  color: var(--el-text-color-secondary);
 }
 .export-detail-sensitive {
   margin-bottom: 12px;
