@@ -71,12 +71,25 @@
         <el-progress :percentage="progressPercent" :show-text="false" />
       </div>
 
-      <div class="rc-name">{{ currentStudent.name }}</div>
+      <div class="rc-name">
+        {{ currentStudent.name }}
+        <!-- 走读生挂个小徽标：点名的人站在这儿叫人，先知道「他不在校住」有用 -->
+        <el-tag
+          v-if="currentStudent.is_commuting === '是'"
+          class="rc-commuting"
+          size="small"
+          type="warning"
+          effect="plain"
+        >走读</el-tag>
+      </div>
       <div class="rc-no">{{ currentStudent.student_no }}</div>
 
       <div class="rc-actions">
         <el-button size="large" type="danger" plain @click="mark(false)">无应答</el-button>
         <el-button size="large" type="warning" plain @click="mark('leave')">请假</el-button>
+        <!-- 不涉及：这人压根不该被点到（走读生先走了、临时在别处办事）。
+             挪出本次范围，后面的补点也不再叫他 —— 和「无应答」是两回事 -->
+        <el-button size="large" plain @click="markNotInvolved">不涉及</el-button>
         <el-button size="large" :disabled="!answers.length" @click="undo">
           <el-icon><RefreshLeft /></el-icon>回退
         </el-button>
@@ -156,6 +169,9 @@ const answers = ref([])  // 与 queue 一一对应：true=到，false=无应答�
 const results = ref(new Map())
 // 本场范围内所有人（含请假），汇总的「应到」以它为准
 const scopeStudents = ref([])
+// 本次被「不涉及」挪出范围的人（学号）。他们既不算应到、也不算无应答，
+// 后面的「重点全部」也不能再把他们叫回来 —— 所以这份名单要活到本场结束
+const skippedNos = ref(new Set())
 // 这一场已经落库的 id：第一轮走创建，之后每轮都并进它
 const savedId = ref(null)
 // 这是本场的第几轮，只在界面上提示一句
@@ -213,6 +229,7 @@ function reset() {
   onLeave.value = []
   scopeStudents.value = []
   results.value = new Map()
+  skippedNos.value = new Set()
   savedId.value = null
   rounds.value = 1
   leaveByNoRef.value = new Map()
@@ -247,8 +264,10 @@ async function fetchRoster() {
 
 function startCall(picked) {
   baseScope.value = picked
-  // 从选范围进去就是新的一场：累计结果、已落库 id、轮次全部重来
+  // 从选范围进去就是新的一场：累计结果、已落库 id、轮次全部重来。
+  // 「不涉及」的名单也跟着清零 —— 那是上一场的判断，不该带到新场次
   results.value = new Map()
+  skippedNos.value = new Set()
   savedId.value = null
   rounds.value = 1
   beginRound()
@@ -257,6 +276,8 @@ function startCall(picked) {
 /** 按 baseScope 把整个范围点一遍：第一轮和「重点全部」共用 */
 function beginRound() {
   const inScope = pickByScope(roster.value, baseScope.value)
+    // 「不涉及」的人已经挪出本场范围：重开一轮不许把他们叫回来
+    .filter((s) => !skippedNos.value.has(s.student_no))
 
   // 请假的人不在场（也就不该被叫到），从队列里剔掉，但留在应到人数里。
   // splitByLeave 内部会和 inScope 求交集 —— 不然选「男生」时请假的女生也会被算进来
@@ -288,6 +309,29 @@ function mark(answered) {
 function undo() {
   if (!answers.value.length) return
   answers.value.pop()
+}
+
+/**
+ * 「不涉及」：把这名同学从本次点名范围里挪出去
+ *
+ * 和「无应答」不是一回事 —— 无应答是「叫了但没答」，会在汇总里列出来；
+ * 不涉及是「这次压根不该算他」，所以：
+ *   - 从 queue 里摘掉当前这一位（进度指针不动，下一位自然顶上来）；
+ *   - 从 scopeStudents 里摘掉，汇总的「应到」跟着少一人；
+ *   - 记进 skippedNos，「重点全部」重开一轮时也跳过他们。
+ *
+ * 补点时如果库里已经有他的明细（第一轮点到过），上报时一并让后端删掉，
+ * 否则他会以旧状态留在明细里，和这边的「应到」对不上。
+ */
+function markNotInvolved() {
+  const s = currentStudent.value
+  if (!s) return
+  skippedNos.value.add(s.student_no)
+  queue.value.splice(answers.value.length, 1)
+  scopeStudents.value = scopeStudents.value.filter((x) => x.student_no !== s.student_no)
+  results.value.delete(s.student_no)
+  // 摘掉的是队尾最后一位时，这一轮就点完了
+  if (!queue.value.length) finish()
 }
 
 function finish() {
@@ -326,11 +370,15 @@ function roundRecords() {
 /** 上报落库：结果已经在界面上了，上报失败只提示，不回滚界面 */
 async function reportResult() {
   const records = roundRecords()
-  if (!records.length) return
+  // 已经从范围里挪出去的人，库里若还留着明细就删掉（第一轮点到过才会有）
+  const removed = [...skippedNos.value]
+  // 第一轮一个都没记下（全被「不涉及」挪走了）：没有可建的一场，什么都不发
+  if (!savedId.value && !records.length) return
+  if (!records.length && !removed.length) return
   try {
     // 第一轮建一场新的；之后每轮都并进这一场，不再新建记录
     if (savedId.value) {
-      await mergeAttendanceRecords(savedId.value, { records })
+      await mergeAttendanceRecords(savedId.value, { records, removed })
     } else {
       const created = await createAttendance({
         scope: baseScope.value,
@@ -492,6 +540,16 @@ defineExpose({ open })
   color: var(--el-text-color-primary);
 }
 
+/* 「走读」小徽标：名字是 30px、带 4px 字距，徽标得自己把这两样拉回来，
+   否则会跟着变大、字也被撑开。垂直位置压在姓名的基线上方一点，不顶乱行高 */
+.rc-commuting {
+  margin-left: 8px;
+  vertical-align: middle;
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
 .rc-no {
   margin-top: 6px;
   font-size: 14px;
@@ -567,6 +625,23 @@ defineExpose({ open })
   /* 手机上没有物理键盘，快捷键提示只会占地方 */
   .rc-keys {
     display: none;
+  }
+
+  /* 五个按钮在整屏宽的弹窗里挤成一行会窄得点不准，改成两列：
+     (无应答 请假) / (不涉及 回退) / 到（独占一行，主操作，拇指好按） */
+  .rc-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+
+  .rc-actions .el-button {
+    width: 100%;
+  }
+
+  .rc-actions .el-button:last-child {
+    grid-column: 1 / -1;
+    height: 48px;
   }
 }
 </style>

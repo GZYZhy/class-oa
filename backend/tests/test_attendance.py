@@ -376,6 +376,69 @@ def test_merge_rejects_unknown_record_and_duplicate_rows(b):
     assert r.status_code == 400, "同一学号在一轮里出现两次说明前端算错了"
 
 
+# ---------- 不涉及 ----------
+
+def test_removed_student_leaves_the_record(b):
+    """「不涉及」把此人从本场点名里删掉：不算应到、不算无应答
+
+    点名时某人压根不该被点到（走读生先走了、临时在别处办事），按「不涉及」
+    挪出范围。和「无应答」是两回事：无应答留着等人补，不涉及是彻底不关他的事。
+    """
+    rid = make_record(b)  # 甲=到，乙=无应答
+    r = b.client.post(f"/api/attendance/{rid}/records", json={
+        "records": [{"student_no": ADMIN_NO, "name": "甲", "status": "present"}],
+        "removed": [ROSTER[1][0]],
+    })
+    assert r.status_code == 200, r.text
+
+    row = b.client.get(f"/api/attendance/{rid}").json()
+    assert [i["student_no"] for i in row["items"]] == [ADMIN_NO], "被挪出的人不该留在明细里"
+    assert row["total"] == 1, "应到人数要跟着少一人"
+    assert row["absent"] == 0, "他不算无应答"
+
+    detail = b.rows(
+        "SELECT detail FROM operation_logs WHERE action='点名补点' ORDER BY id DESC LIMIT 1"
+    )[0][0]
+    assert "不涉及" in detail, "日志要写清他被判成「不涉及」"
+
+
+def test_removed_only_merge_is_allowed(b):
+    """一个人都没点到、只把人挪出去，也是合法的一次合并
+
+    records 原来是必填一项，补点全是「不涉及」时就发不出去 —— 前端只好
+    编一条假记录，明细里会凭空多一个人。
+    """
+    rid = make_record(b)
+    r = b.client.post(f"/api/attendance/{rid}/records", json={
+        "records": [], "removed": [ROSTER[1][0]],
+    })
+    assert r.status_code == 200, r.text
+    row = b.client.get(f"/api/attendance/{rid}").json()
+    assert row["total"] == 1 and row["absent"] == 0
+
+
+def test_removed_and_reported_cannot_overlap(b):
+    """同一学号既上报又移除，说明前端算错了，直接拒"""
+    rid = make_record(b)
+    r = b.client.post(f"/api/attendance/{rid}/records", json={
+        "records": [{"student_no": ADMIN_NO, "name": "甲", "status": "present"}],
+        "removed": [ADMIN_NO],
+    })
+    assert r.status_code == 400
+    assert ADMIN_NO in r.json()["detail"]
+
+
+def test_removing_someone_absent_is_not_an_error(b):
+    """移除本来就不在明细里的人：什么都不发生，但也不能报错"""
+    rid = make_record(b)  # 甲、乙
+    r = b.client.post(f"/api/attendance/{rid}/records", json={
+        "records": [{"student_no": ADMIN_NO, "name": "甲", "status": "present"}],
+        "removed": ["2024000099"],
+    })
+    assert r.status_code == 200, r.text
+    assert b.client.get(f"/api/attendance/{rid}").json()["total"] == 2
+
+
 def test_merge_requires_committee_permission(b):
     rid = make_record(b)
     c = as_student(b, 1)

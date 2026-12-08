@@ -32,8 +32,16 @@ class AttendanceMerge(BaseModel):
 
     只带这一轮点到的人。后端按学号逐个覆盖 —— 同一个人后一轮的结果
     盖掉前一轮，没提到的人维持已有状态，不新增第二场记录。
+
+    records 允许为空：补点时可能一个人都没点到，只把某个此前点到的人
+    按「不涉及」删掉（见 removed），那也是合法的一次合并。
     """
-    records: list[AttendanceItemIn] = Field(..., min_length=1, description="这一轮点到的人")
+    records: list[AttendanceItemIn] = Field(
+        default_factory=list, description="这一轮点到的人"
+    )
+    # 「不涉及」挪出范围的人。第一轮点到过、补点时又说不涉及的，
+    # 必须从明细里删掉，否则他会以旧状态留在这一场里，和「应到」对不上
+    removed: list[str] = Field(default_factory=list, description="要从本场移除的学号")
 
 
 class AttendanceItemResponse(BaseModel):

@@ -298,10 +298,15 @@
             <span v-else style="color: var(--el-text-color-disabled);">-</span>
           </template>
         </el-table-column>
-        <!-- 走读生本来就没有宿舍，那一格空着容易让人以为是漏填 —— 直接把「走读」写进去 -->
-        <el-table-column v-if="!isMobile" prop="dormitory" label="宿舍/走读" width="100" align="center">
+        <!-- 走读生本来就没有宿舍，那一格空着容易让人以为是漏填 —— 直接把「走读」写进去。
+             两个都有的情况（临时床位、搬出去住但还留着床位）**两样都显示**：
+             走读决定他晚上不在校，床位是他名义上的住处，谁都不该被另一格吞掉 -->
+        <el-table-column v-if="!isMobile" prop="dormitory" label="宿舍/走读" width="110" align="center">
           <template #default="{ row }">
-            <el-tag v-if="row.is_commuting === '是'" type="warning" size="small">走读</el-tag>
+            <template v-if="row.is_commuting === '是'">
+              <el-tag type="warning" size="small">走读</el-tag>
+              <span v-if="row.dormitory" class="dorm-also">{{ row.dormitory }}</span>
+            </template>
             <span v-else>{{ row.dormitory || '-' }}</span>
           </template>
         </el-table-column>
@@ -2899,6 +2904,17 @@ watch(() => route.query.open, openFromQuery)
   margin-left: 5px;
   color: var(--el-text-color-secondary);
   font-size: 11px;
+}
+
+/* 走读生还留着床位号时，那个号跟在「走读」标签后面，小一号、淡一点 —— 
+   它是附注不是主信息，但也不能不显示 */
+.dorm-also {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--el-text-color-secondary);
+  overflow-wrap: anywhere;
 }
 
 .row-subtext {
