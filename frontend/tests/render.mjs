@@ -3008,26 +3008,57 @@ console.log('\n▶ 分类统计：概览卡点开是哪些人')
   check(/studentStore\.fetchAllStudents\(\)/.test(src), '名单走 store 的 fetchAllStudents（一次拉全班，本地分组）')
 }
 
-console.log('\n▶ 点名与抽签：台上只留姓名学号，不再显示头像')
+console.log('\n▶ 点名与抽签：头像默认不显示，打开「显示照片」才有')
 {
   // 两个弹窗的正文都在 el-dialog 里（SSR 下不渲染），所以给它盖上会渲染正文的桩，
   // 再把弹窗拨到「台上正好有人」的那一步，真渲染一遍看输出里有什么。
   //
-  // 夹具里的人**特意带 gaokao_photo**：有照片却不出图，才证明是头像被拿掉了，
-  // 而不是照片字段恰好为空 —— 后者用空字段测会假通过。
+  // 夹具里的人**特意带 gaokao_photo**：有照片字段却不默认出图，才证明是开关在管
+  // 这件事，而不是照片恰好为空 —— 后者用空字段测会假通过。
   const WHO = "{ id: 1, name: '张三', student_no: '20260000001', gaokao_photo: 'gk.png' }"
   const DIALOG = { ElDialog: ElDialogStub }
 
-  const roll = await renderPatchedMany('/src/components/RollCallDialog.vue', [
+  const rollBase = [
     ['const visible = ref(false)', 'const visible = ref(true)'],
     ["const step = ref('scope')", "const step = ref('calling')"],
     ['const queue = ref([])', `const queue = ref([${WHO}])`]
-  ], DIALOG)
+  ]
+
+  // 默认（开关关着）：有照片字段也不出图
+  const roll = await renderPatchedMany('/src/components/RollCallDialog.vue', rollBase, DIALOG)
   const rollHtml = stripComments(roll.html)
   check(rollHtml.includes('张三') && rollHtml.includes('20260000001'),
     '点名第二步真渲染出来了（台上的姓名学号都在）')
-  check(!rollHtml.includes('<img'), '点名台上没有头像')
+  check(!rollHtml.includes('<img'), '默认不显示头像')
 
+  // 第一步的开关：「显示照片」常在；「包含请假」只在真有请假的人时出现。
+  // 这里把弹窗拨回选范围那一步，分别铺「没人请假」和「有人请假」两种名单
+  const scopeBase = [
+    ['const visible = ref(false)', 'const visible = ref(true)']
+  ]
+  const scopeBare = await renderPatchedMany('/src/components/RollCallDialog.vue',
+    [...scopeBase, ['const onLeave = ref([])', 'const onLeave = ref([])']], DIALOG)
+  const bareHtml = stripComments(scopeBare.html)
+  check(bareHtml.includes('显示照片'), '「显示照片」开关一直在')
+  check(!bareHtml.includes('包含请假'), '没人请假时不出现「包含请假」')
+
+  const scopeLeave = await renderPatchedMany('/src/components/RollCallDialog.vue',
+    [...scopeBase,
+      ['const onLeave = ref([])',
+        "const onLeave = ref([{ student_no: '20260000002', student_name: '李四', leave_type: '事假' }])"]
+    ], DIALOG)
+  check(stripComments(scopeLeave.html).includes('包含请假'), '有人请假时「包含请假」出现')
+
+  // 打开「显示照片」：出图，且走的是带鉴权的照片接口、type 取自备证件照
+  const rollPhoto = await renderPatchedMany('/src/components/RollCallDialog.vue', [
+    ...rollBase,
+    ['const showPhoto = ref(false)', 'const showPhoto = ref(true)']
+  ], DIALOG)
+  const photoHtml = stripComments(rollPhoto.html)
+  check(photoHtml.includes('<img'), '打开开关后头像真出现了')
+  check(photoHtml.includes('/api/students/1/photo?type='), '头像走带鉴权的照片接口')
+
+  // 抽签台上仍然不显示头像（那条产品决定没变）
   const draw = await renderPatchedMany('/src/components/DrawDialog.vue', [
     ['const visible = ref(false)', 'const visible = ref(true)'],
     ["const step = ref('setup')", "const step = ref('drawing')"],
@@ -3039,15 +3070,12 @@ console.log('\n▶ 点名与抽签：台上只留姓名学号，不再显示头�
     '抽签「点一回取一个」真渲染出来了（台上的姓名学号都在）')
   check(!drawHtml.includes('<img'), '抽签台上没有头像')
 
-  // 源码兜底：把上面两条断言的范围从「这两个状态」放大到「整个文件」——
-  // 比如哪天给「一次抽取」模式也补个头像，或者把头像块从别处搬回来，这两条会红
-  for (const [file, cls] of [['RollCallDialog', 'rc'], ['DrawDialog', 'dr']]) {
-    const src = readFileSync(`${ROOT}/src/components/${file}.vue`, 'utf8')
-    check(!src.includes('<img') && !src.includes('gaokao_photo') && !src.includes('/photo')
-      && !src.includes(`.${cls}-photo`) && !src.includes(`.${cls}-img`)
-      && !src.includes(`.${cls}-placeholder`),
-      `${file}.vue 里没有图片、照片接口和头像块的样式`)
-  }
+  // 源码兜底：抽签那边不许有照片相关的任何东西（防止哪天把头像块搬过去）
+  const drawSrc = readFileSync(`${ROOT}/src/components/DrawDialog.vue`, 'utf8')
+  check(!drawSrc.includes('<img') && !drawSrc.includes('gaokao_photo') && !drawSrc.includes('/photo')
+    && !drawSrc.includes('.dr-photo') && !drawSrc.includes('.dr-img')
+    && !drawSrc.includes('.dr-placeholder'),
+    'DrawDialog.vue 里没有图片、照片接口和头像块的样式')
 }
 
 console.log('\n▶ 共青团员：点名能选、出卷能筛，判据只有一份')
