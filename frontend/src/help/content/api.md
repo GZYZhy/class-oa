@@ -1,6 +1,6 @@
 # API 参考
 
-> 根据当前代码自动生成 · 版本 4.1.0 · 363 个接口 · 33 个模块。
+> 根据当前代码自动生成 · 版本 4.2.0 · 364 个接口 · 33 个模块。
 
 接口按模块分页面，参数、请求体、嵌套响应字段及访问条件取自路由与 OpenAPI。运行 `python3 scripts/gen_api_docs.py` 可一次更新全部模块、帮助目录和搜索索引。不要手工修改生成页。
 
@@ -45,7 +45,7 @@ curl -H "Authorization: Bearer <令牌>" https://oa.example.com/api/inbox
 | [资料下载](api-resources-33e09f) | 5 |
 | [关于班级](api-about-bdaad1) | 1 |
 | [修改申请](api-change-requests-abfd2c) | 6 |
-| [请假申请](api-leaves-ee5701) | 24 |
+| [请假申请](api-leaves-ee5701) | 25 |
 | [考勤记录](api-attendance-36aae1) | 17 |
 | [签到](api-checkins-6a0e66) | 15 |
 | [意见反馈](api-feedback-3ea03f) | 8 |
