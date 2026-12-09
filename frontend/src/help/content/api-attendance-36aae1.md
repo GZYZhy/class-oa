@@ -293,6 +293,11 @@ GET /api/attendance/overview
 | `items[].absent` | integer | 否 | 默认：`0` |
 | `items[].status` | string | 否 | 默认：`""` |
 | `items[].start_at` | string (date-time) / null | 否 | — |
+| `items[].end_at` | string (date-time) / null | 否 | — |
+| `items[].grace_minutes` | integer | 否 | 默认：`0` |
+| `items[].late_minutes` | integer | 否 | 默认：`0` |
+| `items[].present_until` | string (date-time) / null | 否 | — |
+| `items[].close_at` | string (date-time) / null | 否 | — |
 | `items[].target_count` | integer | 否 | 默认：`0` |
 | `items[].signed_count` | integer | 否 | 默认：`0` |
 | `items[].link` | string | 否 | 默认：`""` |

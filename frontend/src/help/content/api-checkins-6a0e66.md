@@ -28,6 +28,10 @@ GET /api/checkins
 | `items[].created_at` | string (date-time) / null | 否 | — |
 | `items[].start_at` | string (date-time) / null | 否 | — |
 | `items[].end_at` | string (date-time) | 是 | — |
+| `items[].grace_minutes` | integer | 否 | 默认：`0` |
+| `items[].late_minutes` | integer | 否 | 默认：`0` |
+| `items[].present_until` | string (date-time) / null | 否 | 记到的截止边界（含配置宽限）；提前结束时为提前结束时刻 |
+| `items[].close_at` | string (date-time) / null | 否 | 关闭新签到的时刻，含宽限和迟到期；弱网保护单独计算 |
 | `items[].notify_on_start` | boolean | 否 | 默认：`true` |
 | `items[].start_notified_at` | string (date-time) / null | 否 | — |
 | `items[].target_count` | integer | 否 | 默认：`0` |
@@ -59,6 +63,8 @@ POST /api/checkins
 | `targets` | string[] | 是 | 范围内学生的学号；最少项数：`1`；最多项数：`500` |
 | `start_at` | string (date-time) / null | 否 | 开始时间，为空 = 发布即可签 |
 | `end_at` | string (date-time) | 是 | 截止时间 |
+| `grace_minutes` | integer | 否 | 独立宽限期（分钟），截止后仍记到；0关闭；默认：`0`；最小值：`0.0`；最大值：`1440.0` |
+| `late_minutes` | integer | 否 | 独立迟到期（分钟），接在宽限期之后；0关闭；默认：`0`；最小值：`0.0`；最大值：`1440.0` |
 | `require_photo` | boolean | 否 | 是否要求上传一张照片；默认：`false` |
 | `camera_only` | boolean | 否 | 照片是否只能现场拍摄（关闭则可从相册/文件选）；默认：`true` |
 | `notify_on_start` | boolean | 否 | 到开始时间是否提醒范围内的人；默认：`true` |
@@ -84,6 +90,10 @@ POST /api/checkins
 | `created_at` | string (date-time) / null | 否 | — |
 | `start_at` | string (date-time) / null | 否 | — |
 | `end_at` | string (date-time) | 是 | — |
+| `grace_minutes` | integer | 否 | 默认：`0` |
+| `late_minutes` | integer | 否 | 默认：`0` |
+| `present_until` | string (date-time) / null | 否 | 记到的截止边界（含配置宽限）；提前结束时为提前结束时刻 |
+| `close_at` | string (date-time) / null | 否 | 关闭新签到的时刻，含宽限和迟到期；弱网保护单独计算 |
 | `notify_on_start` | boolean | 否 | 默认：`true` |
 | `start_notified_at` | string (date-time) / null | 否 | — |
 | `target_count` | integer | 否 | 默认：`0` |
@@ -105,6 +115,7 @@ POST /api/checkins
 | `targets[].student_no` | string | 是 | — |
 | `targets[].student_name` | string | 是 | — |
 | `targets[].signed_at` | string (date-time) / null | 否 | — |
+| `targets[].arrival_at` | string (date-time) / null | 否 | 本次提交采用的有效进入或上传资格时间 |
 | `targets[].distance_m` | integer / null | 否 | — |
 | `targets[].on_leave` | boolean | 否 | 默认：`false` |
 | `targets[].status` | string | 否 | 默认：`""` |
@@ -144,6 +155,10 @@ GET /api/checkins/public/{code}
 | `created_at` | string (date-time) / null | 否 | — |
 | `start_at` | string (date-time) / null | 否 | — |
 | `end_at` | string (date-time) | 是 | — |
+| `grace_minutes` | integer | 否 | 默认：`0` |
+| `late_minutes` | integer | 否 | 默认：`0` |
+| `present_until` | string (date-time) / null | 否 | 记到的截止边界（含配置宽限）；提前结束时为提前结束时刻 |
+| `close_at` | string (date-time) / null | 否 | 关闭新签到的时刻，含宽限和迟到期；弱网保护单独计算 |
 | `require_photo` | boolean | 否 | 默认：`false` |
 | `camera_only` | boolean | 否 | 默认：`true` |
 | `location` | CheckinLocationResponse / null | 否 | — |
@@ -156,8 +171,11 @@ GET /api/checkins/public/{code}
 | `is_login` | boolean | 否 | 默认：`false` |
 | `is_target` | boolean | 否 | 默认：`false` |
 | `can_sign` | boolean | 否 | 默认：`false` |
-| `grace_until` | string (date-time) / null | 否 | — |
+| `grace_until` | string (date-time) / null | 否 | 已有进入凭证的弱网保护终点，与新增宽限期独立 |
 | `signed_at` | string (date-time) / null | 否 | — |
+| `arrival_at` | string (date-time) / null | 否 | 本次提交采用的有效进入或上传资格时间 |
+| `my_status` | string | 否 | 默认：`""` |
+| `sign_status` | string | 否 | 当前仍有效的资格对应 present 或 late，实际结果以提交响应为准；默认：`""` |
 | `my_distance_m` | integer / null | 否 | — |
 | `on_leave` | boolean | 否 | 默认：`false` |
 
@@ -197,6 +215,10 @@ POST /api/checkins/{checkin_id}/pause
 | `created_at` | string (date-time) / null | 否 | — |
 | `start_at` | string (date-time) / null | 否 | — |
 | `end_at` | string (date-time) | 是 | — |
+| `grace_minutes` | integer | 否 | 默认：`0` |
+| `late_minutes` | integer | 否 | 默认：`0` |
+| `present_until` | string (date-time) / null | 否 | 记到的截止边界（含配置宽限）；提前结束时为提前结束时刻 |
+| `close_at` | string (date-time) / null | 否 | 关闭新签到的时刻，含宽限和迟到期；弱网保护单独计算 |
 | `notify_on_start` | boolean | 否 | 默认：`true` |
 | `start_notified_at` | string (date-time) / null | 否 | — |
 | `target_count` | integer | 否 | 默认：`0` |
@@ -218,6 +240,7 @@ POST /api/checkins/{checkin_id}/pause
 | `targets[].student_no` | string | 是 | — |
 | `targets[].student_name` | string | 是 | — |
 | `targets[].signed_at` | string (date-time) / null | 否 | — |
+| `targets[].arrival_at` | string (date-time) / null | 否 | 本次提交采用的有效进入或上传资格时间 |
 | `targets[].distance_m` | integer / null | 否 | — |
 | `targets[].on_leave` | boolean | 否 | 默认：`false` |
 | `targets[].status` | string | 否 | 默认：`""` |
@@ -262,6 +285,10 @@ POST /api/checkins/{checkin_id}/resume
 | `created_at` | string (date-time) / null | 否 | — |
 | `start_at` | string (date-time) / null | 否 | — |
 | `end_at` | string (date-time) | 是 | — |
+| `grace_minutes` | integer | 否 | 默认：`0` |
+| `late_minutes` | integer | 否 | 默认：`0` |
+| `present_until` | string (date-time) / null | 否 | 记到的截止边界（含配置宽限）；提前结束时为提前结束时刻 |
+| `close_at` | string (date-time) / null | 否 | 关闭新签到的时刻，含宽限和迟到期；弱网保护单独计算 |
 | `notify_on_start` | boolean | 否 | 默认：`true` |
 | `start_notified_at` | string (date-time) / null | 否 | — |
 | `target_count` | integer | 否 | 默认：`0` |
@@ -283,6 +310,7 @@ POST /api/checkins/{checkin_id}/resume
 | `targets[].student_no` | string | 是 | — |
 | `targets[].student_name` | string | 是 | — |
 | `targets[].signed_at` | string (date-time) / null | 否 | — |
+| `targets[].arrival_at` | string (date-time) / null | 否 | 本次提交采用的有效进入或上传资格时间 |
 | `targets[].distance_m` | integer / null | 否 | — |
 | `targets[].on_leave` | boolean | 否 | 默认：`false` |
 | `targets[].status` | string | 否 | 默认：`""` |
@@ -322,6 +350,10 @@ POST /api/checkins/{checkin_id}/close
 | `created_at` | string (date-time) / null | 否 | — |
 | `start_at` | string (date-time) / null | 否 | — |
 | `end_at` | string (date-time) | 是 | — |
+| `grace_minutes` | integer | 否 | 默认：`0` |
+| `late_minutes` | integer | 否 | 默认：`0` |
+| `present_until` | string (date-time) / null | 否 | 记到的截止边界（含配置宽限）；提前结束时为提前结束时刻 |
+| `close_at` | string (date-time) / null | 否 | 关闭新签到的时刻，含宽限和迟到期；弱网保护单独计算 |
 | `notify_on_start` | boolean | 否 | 默认：`true` |
 | `start_notified_at` | string (date-time) / null | 否 | — |
 | `target_count` | integer | 否 | 默认：`0` |
@@ -343,6 +375,7 @@ POST /api/checkins/{checkin_id}/close
 | `targets[].student_no` | string | 是 | — |
 | `targets[].student_name` | string | 是 | — |
 | `targets[].signed_at` | string (date-time) / null | 否 | — |
+| `targets[].arrival_at` | string (date-time) / null | 否 | 本次提交采用的有效进入或上传资格时间 |
 | `targets[].distance_m` | integer / null | 否 | — |
 | `targets[].on_leave` | boolean | 否 | 默认：`false` |
 | `targets[].status` | string | 否 | 默认：`""` |
@@ -387,6 +420,10 @@ POST /api/checkins/{checkin_id}/extend
 | `created_at` | string (date-time) / null | 否 | — |
 | `start_at` | string (date-time) / null | 否 | — |
 | `end_at` | string (date-time) | 是 | — |
+| `grace_minutes` | integer | 否 | 默认：`0` |
+| `late_minutes` | integer | 否 | 默认：`0` |
+| `present_until` | string (date-time) / null | 否 | 记到的截止边界（含配置宽限）；提前结束时为提前结束时刻 |
+| `close_at` | string (date-time) / null | 否 | 关闭新签到的时刻，含宽限和迟到期；弱网保护单独计算 |
 | `notify_on_start` | boolean | 否 | 默认：`true` |
 | `start_notified_at` | string (date-time) / null | 否 | — |
 | `target_count` | integer | 否 | 默认：`0` |
@@ -408,6 +445,7 @@ POST /api/checkins/{checkin_id}/extend
 | `targets[].student_no` | string | 是 | — |
 | `targets[].student_name` | string | 是 | — |
 | `targets[].signed_at` | string (date-time) / null | 否 | — |
+| `targets[].arrival_at` | string (date-time) / null | 否 | 本次提交采用的有效进入或上传资格时间 |
 | `targets[].distance_m` | integer / null | 否 | — |
 | `targets[].on_leave` | boolean | 否 | 默认：`false` |
 | `targets[].status` | string | 否 | 默认：`""` |
@@ -477,6 +515,10 @@ GET /api/checkins/{checkin_id}
 | `created_at` | string (date-time) / null | 否 | — |
 | `start_at` | string (date-time) / null | 否 | — |
 | `end_at` | string (date-time) | 是 | — |
+| `grace_minutes` | integer | 否 | 默认：`0` |
+| `late_minutes` | integer | 否 | 默认：`0` |
+| `present_until` | string (date-time) / null | 否 | 记到的截止边界（含配置宽限）；提前结束时为提前结束时刻 |
+| `close_at` | string (date-time) / null | 否 | 关闭新签到的时刻，含宽限和迟到期；弱网保护单独计算 |
 | `notify_on_start` | boolean | 否 | 默认：`true` |
 | `start_notified_at` | string (date-time) / null | 否 | — |
 | `target_count` | integer | 否 | 默认：`0` |
@@ -498,6 +540,7 @@ GET /api/checkins/{checkin_id}
 | `targets[].student_no` | string | 是 | — |
 | `targets[].student_name` | string | 是 | — |
 | `targets[].signed_at` | string (date-time) / null | 否 | — |
+| `targets[].arrival_at` | string (date-time) / null | 否 | 本次提交采用的有效进入或上传资格时间 |
 | `targets[].distance_m` | integer / null | 否 | — |
 | `targets[].on_leave` | boolean | 否 | 默认：`false` |
 | `targets[].status` | string | 否 | 默认：`""` |
@@ -551,6 +594,10 @@ PATCH /api/checkins/{checkin_id}
 | `created_at` | string (date-time) / null | 否 | — |
 | `start_at` | string (date-time) / null | 否 | — |
 | `end_at` | string (date-time) | 是 | — |
+| `grace_minutes` | integer | 否 | 默认：`0` |
+| `late_minutes` | integer | 否 | 默认：`0` |
+| `present_until` | string (date-time) / null | 否 | 记到的截止边界（含配置宽限）；提前结束时为提前结束时刻 |
+| `close_at` | string (date-time) / null | 否 | 关闭新签到的时刻，含宽限和迟到期；弱网保护单独计算 |
 | `notify_on_start` | boolean | 否 | 默认：`true` |
 | `start_notified_at` | string (date-time) / null | 否 | — |
 | `target_count` | integer | 否 | 默认：`0` |
@@ -572,6 +619,7 @@ PATCH /api/checkins/{checkin_id}
 | `targets[].student_no` | string | 是 | — |
 | `targets[].student_name` | string | 是 | — |
 | `targets[].signed_at` | string (date-time) / null | 否 | — |
+| `targets[].arrival_at` | string (date-time) / null | 否 | 本次提交采用的有效进入或上传资格时间 |
 | `targets[].distance_m` | integer / null | 否 | — |
 | `targets[].on_leave` | boolean | 否 | 默认：`false` |
 | `targets[].status` | string | 否 | 默认：`""` |
@@ -681,9 +729,12 @@ POST /api/checkins/public/{code}/photo
 
 选中照片就传上来，不等点「签到」。
 
-**不能**把文件声明成 `File(...)` 参数：FastAPI 会先收完整个请求体才进函数，
-那样记下的是「传完」时间。这里一进函数就先取时间，作为上传开始时间签进
-令牌；截止前开始传的，哪怕传完已经过点，签到接口也会认。
+在读取请求体前记录上传开始时间；若有仍有效的更早进入凭证，沿用那次资格。
+正常截止和配置宽限期内取得资格记到，迟到期内取得资格记迟到；跨阶段上传
+不改变仍有效的先前资格。原有5分钟弱网保护从对应阶段的边界起计算。
+
+不使用 File(...) 参数，避免等请求体收完才记录时间；返回绑定本人和本场签到的
+签名令牌，提交签到时再检查资格是否仍有效。
 
 ### 路径与查询参数
 
@@ -745,6 +796,10 @@ POST /api/checkins/public/{code}/sign
 | `created_at` | string (date-time) / null | 否 | — |
 | `start_at` | string (date-time) / null | 否 | — |
 | `end_at` | string (date-time) | 是 | — |
+| `grace_minutes` | integer | 否 | 默认：`0` |
+| `late_minutes` | integer | 否 | 默认：`0` |
+| `present_until` | string (date-time) / null | 否 | 记到的截止边界（含配置宽限）；提前结束时为提前结束时刻 |
+| `close_at` | string (date-time) / null | 否 | 关闭新签到的时刻，含宽限和迟到期；弱网保护单独计算 |
 | `require_photo` | boolean | 否 | 默认：`false` |
 | `camera_only` | boolean | 否 | 默认：`true` |
 | `location` | CheckinLocationResponse / null | 否 | — |
@@ -757,8 +812,11 @@ POST /api/checkins/public/{code}/sign
 | `is_login` | boolean | 否 | 默认：`false` |
 | `is_target` | boolean | 否 | 默认：`false` |
 | `can_sign` | boolean | 否 | 默认：`false` |
-| `grace_until` | string (date-time) / null | 否 | — |
+| `grace_until` | string (date-time) / null | 否 | 已有进入凭证的弱网保护终点，与新增宽限期独立 |
 | `signed_at` | string (date-time) / null | 否 | — |
+| `arrival_at` | string (date-time) / null | 否 | 本次提交采用的有效进入或上传资格时间 |
+| `my_status` | string | 否 | 默认：`""` |
+| `sign_status` | string | 否 | 当前仍有效的资格对应 present 或 late，实际结果以提交响应为准；默认：`""` |
 | `my_distance_m` | integer / null | 否 | — |
 | `on_leave` | boolean | 否 | 默认：`false` |
 
