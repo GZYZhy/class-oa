@@ -363,7 +363,10 @@ def _collect(
                 if path.is_file()
             )
     # 签到临时照片的文件名没有场次信息，活动上传窗口内保护整个签到目录。
-    active_checkin = query(Checkin.id).filter(Checkin.end_at >= cutoff).first()
+    from .checkin_service import closing_time
+    # 两个可配置时段各至多一天；不能按原始截止时间误删仍在补传的照片。
+    candidates = query(Checkin).filter(Checkin.end_at >= cutoff - timedelta(days=2)).all()
+    active_checkin = any(closing_time(checkin) >= cutoff for checkin in candidates)
     if active_checkin and CHECKIN_DIR.is_dir():
         refs["checkins"].update(
             path.name for path in CHECKIN_DIR.iterdir() if path.is_file()

@@ -26,6 +26,8 @@ class CheckinCreate(BaseModel):
     # 为空 = 发布即可签（兼容老前端）。新前端总会带上，默认是「现在」
     start_at: datetime | None = Field(None, description="开始时间，为空 = 发布即可签")
     end_at: datetime = Field(..., description="截止时间")
+    grace_minutes: int = Field(0, ge=0, le=1440, description="独立宽限期（分钟），截止后仍记到；0关闭")
+    late_minutes: int = Field(0, ge=0, le=1440, description="独立迟到期（分钟），接在宽限期之后；0关闭")
     require_photo: bool = Field(False, description="是否要求上传一张照片")
     # 默认要求现场拍：签到的意义就是「人确实在这」，从相册里翻一张旧图能绕过去
     camera_only: bool = Field(True, description="照片是否只能现场拍摄（关闭则可从相册/文件选）")
@@ -57,12 +59,13 @@ class CheckinTargetResponse(BaseModel):
     `on_leave` 是「截止时刻持有已批准请假」—— 他们仍然可以签到，签了就更算「到」；
     没签才按请假结算。前端据此在「待签到」旁边标一句「请假中」。
 
-    `status` 是结算后那条考勤明细里的出勤状态（present/leave/absent），未结算为空。
+    `status` 是结算后那条考勤明细里的出勤状态（present/late/leave/absent），未结算为空。
     结算后班委在详情里改状态，读写的都是考勤明细，两边不会各说各话。
     """
     student_no: str
     student_name: str
     signed_at: datetime | None = None
+    arrival_at: datetime | None = Field(None, description="本次提交采用的有效进入或上传资格时间")
     distance_m: int | None = None
     on_leave: bool = False
     status: str = ""
@@ -79,6 +82,10 @@ class CheckinListItem(BaseModel):
     # 为空 = 老数据（发布即可签）
     start_at: datetime | None = None
     end_at: datetime
+    grace_minutes: int = 0
+    late_minutes: int = 0
+    present_until: datetime | None = Field(None, description="记到的截止边界（含配置宽限）；提前结束时为提前结束时刻")
+    close_at: datetime | None = Field(None, description="关闭新签到的时刻，含宽限和迟到期；弱网保护单独计算")
     notify_on_start: bool = True
     start_notified_at: datetime | None = None
     target_count: int = 0
@@ -119,6 +126,10 @@ class CheckinPublicResponse(BaseModel):
     # 为空 = 老数据（发布即可签）
     start_at: datetime | None = None
     end_at: datetime
+    grace_minutes: int = 0
+    late_minutes: int = 0
+    present_until: datetime | None = Field(None, description="记到的截止边界（含配置宽限）；提前结束时为提前结束时刻")
+    close_at: datetime | None = Field(None, description="关闭新签到的时刻，含宽限和迟到期；弱网保护单独计算")
     require_photo: bool = False
     # 只有 require_photo 才有意义：前端据此决定是「拍照」还是「选图」
     camera_only: bool = True
@@ -130,7 +141,10 @@ class CheckinPublicResponse(BaseModel):
     is_target: bool = False
     can_sign: bool = False
     # 已结束、但页面是截止前打开的：补签宽限到这一刻（进行中时为空）
-    grace_until: datetime | None = None
+    grace_until: datetime | None = Field(None, description="已有进入凭证的弱网保护终点，与新增宽限期独立")
     signed_at: datetime | None = None
+    arrival_at: datetime | None = Field(None, description="本次提交采用的有效进入或上传资格时间")
+    my_status: str = ""
+    sign_status: str = Field("", description="当前仍有效的资格对应 present 或 late，实际结果以提交响应为准")
     my_distance_m: int | None = None
     on_leave: bool = False

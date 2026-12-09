@@ -16,6 +16,13 @@ from sqlalchemy import insert, inspect, text
 from .database import SessionLocal, engine
 
 # 需要补的列：(表名, 列名, 列定义)。新库由 create_all 直接建全，这里只服务老库
+CHECKIN_PERIOD_COLUMNS = [
+    ("checkins", "grace_minutes", "INTEGER NOT NULL DEFAULT 0"),
+    ("checkins", "late_minutes", "INTEGER NOT NULL DEFAULT 0"),
+    ("checkin_targets", "arrival_at", "DATETIME"),
+    ("checkin_targets", "attendance_status", "VARCHAR(20) NOT NULL DEFAULT 'present'"),
+]
+
 NEW_COLUMNS = [
     ("collection_questions", "max_files", "INTEGER DEFAULT 3"),
     ("schedules", "related_items", "JSON"),
@@ -533,8 +540,23 @@ def _backfill_schedule_batch_all(conn) -> None:
     )
 
 
+def _migrate_checkin_periods() -> None:
+    """新签到字段两种数据库都补齐，已有行默认零时段、签到按到处理。"""
+    with engine.begin() as conn:
+        inspector = inspect(conn)
+        columns = {}
+        for table, column, ddl in CHECKIN_PERIOD_COLUMNS:
+            if table not in columns:
+                columns[table] = {item["name"] for item in inspector.get_columns(table)} if inspector.has_table(table) else set()
+            if columns[table] and column not in columns[table]:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
+                columns[table].add(column)
+                print(f"[迁移] 已补列 {table}.{column}", flush=True)
+
+
 def run_migrations() -> None:
     """补齐老库缺失的列；新库上什么都不做"""
+    _migrate_checkin_periods()
     if engine.dialect.name != "sqlite":
         # 本次新增列也支持已安装的 MySQL 实例升级。
         columns = {column["name"] for column in inspect(engine).get_columns("schedules")}

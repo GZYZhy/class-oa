@@ -167,6 +167,11 @@ class AttendanceOverviewItem(BaseModel):
     status: str = ""
     # 开始时间，可空（老签到没有这一列）
     start_at: datetime | None = None
+    end_at: datetime | None = None
+    grace_minutes: int = 0
+    late_minutes: int = 0
+    present_until: datetime | None = None
+    close_at: datetime | None = None
     target_count: int = 0
     signed_count: int = 0
     link: str = ""

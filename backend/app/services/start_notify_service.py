@@ -16,7 +16,7 @@ import os
 import threading
 import time
 import traceback
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy import func, or_
 
@@ -221,12 +221,15 @@ def tick(now: datetime | None = None, db=None) -> int:
                     Checkin.start_at.is_(None),
                     Checkin.start_at <= now,
                 ),
-                Checkin.end_at >= now,
+                Checkin.end_at >= now - timedelta(days=2),
                 Checkin.closed_at.is_(None),
             )
             .all()
         )
         for checkin in checkins:
+            from .checkin_service import closing_time
+            if now > closing_time(checkin):
+                continue
             try:
                 _notify_checkin(db, checkin)
                 checkin.start_notified_at = now

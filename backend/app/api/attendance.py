@@ -58,6 +58,8 @@ from ..services.checkin_service import (
     CHECKIN_PENDING,
     approved_leave_nos,
     checkin_status,
+    closing_time,
+    present_deadline,
     finalize_due,
     remove_checkin,
     remove_photos,
@@ -200,7 +202,7 @@ def _date_range(query, start: date | None, end: date | None):
 
 def _checkin_in_range(checkin: Checkin, start: date | None, end: date | None) -> bool:
     """签到的导出日期取「截止那一刻」，与结算生成的考勤记录日期一致"""
-    day = (checkin.closed_at or checkin.end_at).date()
+    day = (closing_time(checkin)).date()
     if start and day < start:
         return False
     if end and day > end:
@@ -636,7 +638,7 @@ def export_attendance(
             .order_by(CheckinTarget.student_no)
             .all()
         )
-        reference = checkin.closed_at or checkin.end_at
+        reference = closing_time(checkin)
         leave_nos = approved_leave_nos(db, [t.student_no for t in targets], reference)
         # 结算后以考勤明细为准：明细里手动改过的状态，导出要跟着变
         status_by_no = (
@@ -649,7 +651,7 @@ def export_attendance(
             else {}
         )
         for target in targets:
-            status = status_by_no.get(target.student_no, "")
+            status = status_by_no.get(target.student_no, (target.attendance_status or "present") if target.signed_at else "")
             values = [
                 reference.strftime("%Y-%m-%d") if reference else "",
                 checkin.title or "",
@@ -658,6 +660,7 @@ def export_attendance(
                 {
                     "pending": "未开始",
                     "ongoing": "进行中",
+                    "paused": "已暂停",
                     "ended": "已结束",
                 }[checkin_status(checkin)],
                 target.student_no,
@@ -797,7 +800,7 @@ def export_checkin_detail(
         .order_by(CheckinTarget.student_no)
         .all()
     )
-    reference = checkin.closed_at or checkin.end_at
+    reference = closing_time(checkin)
     leave_nos = approved_leave_nos(db, [t.student_no for t in targets], reference)
     status_by_no = (
         dict(
@@ -811,7 +814,7 @@ def export_checkin_detail(
     signed = sum(1 for target in targets if target.signed_at)
     status_counts = {"present": 0, "late": 0, "leave": 0, "absent": 0}
     for target in targets:
-        status = status_by_no.get(target.student_no, "")
+        status = status_by_no.get(target.student_no, (target.attendance_status or "present") if target.signed_at else "")
         if status in status_counts:
             status_counts[status] += 1
 
@@ -853,7 +856,7 @@ def export_checkin_detail(
         ws, f"{day} {checkin.title or '签到'} 签到明细", meta, columns
     )
     for target in targets:
-        status = status_by_no.get(target.student_no, "")
+        status = status_by_no.get(target.student_no, (target.attendance_status or "present") if target.signed_at else "")
         values = [
             target.student_no,
             target.student_name or "",
@@ -1020,7 +1023,7 @@ def overview_attendance(
 
     for checkin in checkins:
         # 截止那一刻是这条记录的时间，和日期筛选、导出用同一个口径
-        reference = checkin.closed_at or checkin.end_at
+        reference = closing_time(checkin)
         # 结算后本行换成标准格式：人数从生成的那条考勤明细里取
         counts = by_record.get(checkin.attendance_record_id or 0, {})
         items.append(
@@ -1044,6 +1047,11 @@ def overview_attendance(
                 absent=counts.get("absent", 0),
                 status=checkin_status(checkin),
                 start_at=checkin.start_at,
+                end_at=checkin.end_at,
+                grace_minutes=checkin.grace_minutes or 0,
+                late_minutes=checkin.late_minutes or 0,
+                present_until=min(present_deadline(checkin), closing_time(checkin)),
+                close_at=closing_time(checkin),
                 target_count=targets.get(checkin.id, 0),
                 signed_count=signed.get(checkin.id, 0),
                 # 分享弹窗重新打开时要显示备注和签到要求
@@ -1570,7 +1578,7 @@ def _student_attendance_items(db: Session, student: Student) -> list[MyAttendanc
     )
     for target, checkin in targets:
         # 请假判定看截止（含提前结束）那一刻；列表上的「考勤时间」用签到开始的时间
-        reference = checkin.closed_at or checkin.end_at
+        reference = closing_time(checkin)
         occurred = checkin.start_at or checkin.created_at or reference
         state = checkin_status(checkin)
 
@@ -1591,7 +1599,8 @@ def _student_attendance_items(db: Session, student: Student) -> list[MyAttendanc
             code = final_status
             label = STATUS_LABELS.get(final_status, final_status)
         elif target.signed_at:
-            code, label = "present", "到"
+            code = target.attendance_status or "present"
+            label = STATUS_LABELS.get(code, code)
         elif state == CHECKIN_ENDED:
             on_leave = approved_leave_nos(db, [student.student_no], reference)
             code, label = ("leave", "请假") if on_leave else ("absent", "无应答")

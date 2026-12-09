@@ -5,7 +5,7 @@
 """
 
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 from math import asin, cos, radians, sin, sqrt
 from pathlib import Path
 
@@ -19,6 +19,7 @@ CHECKIN_PENDING = "pending"
 CHECKIN_ONGOING = "ongoing"
 CHECKIN_PAUSED = "paused"
 CHECKIN_ENDED = "ended"
+NETWORK_GRACE = timedelta(minutes=5)
 
 # 签到照片单独一个目录，不和学生照片/请假证明混在一起。
 # 测试用 CHECKIN_DIR 指到临时目录；生产默认落在挂载出来的 data/ 下，备份会一起打包
@@ -27,6 +28,35 @@ CHECKIN_DIR.mkdir(parents=True, exist_ok=True)
 
 # 地球平均半径（米）。距离只用来判「在不在允许范围」，这个精度足够了
 EARTH_RADIUS_M = 6371000
+
+
+def present_deadline(checkin: Checkin) -> datetime:
+    return checkin.end_at + timedelta(minutes=checkin.grace_minutes or 0)
+
+
+def closing_time(checkin: Checkin) -> datetime:
+    return checkin.closed_at or (present_deadline(checkin) + timedelta(minutes=checkin.late_minutes or 0))
+
+
+def arrival_status(checkin: Checkin, arrived: datetime) -> str | None:
+    """新时段的右边界包含在内；未启用新时段时保留旧版严格截止行为。"""
+    if checkin.closed_at is not None and arrived >= checkin.closed_at:
+        return None
+    normal_end = present_deadline(checkin)
+    if arrived < normal_end or ((checkin.grace_minutes or 0) > 0 and arrived == normal_end):
+        return "present"
+    if (checkin.late_minutes or 0) > 0 and arrived <= closing_time(checkin):
+        return "late"
+    return None
+
+
+def protection_until(checkin: Checkin, arrived: datetime) -> datetime | None:
+    """已有的5分钟弱网保护接在所获出勤资格的边界之后，不能无限延期。"""
+    status = arrival_status(checkin, arrived)
+    if status is None:
+        return None
+    boundary = min(present_deadline(checkin), closing_time(checkin)) if status == "present" else closing_time(checkin)
+    return boundary + NETWORK_GRACE
 
 
 def checkin_status(checkin: Checkin, now: datetime | None = None) -> str:
@@ -41,7 +71,8 @@ def checkin_status(checkin: Checkin, now: datetime | None = None) -> str:
     if checkin.finalized_at is not None:
         return CHECKIN_ENDED
     now = now or datetime.now()
-    if now >= checkin.end_at:
+    end = closing_time(checkin)
+    if now > end or (now == end and not ((checkin.grace_minutes or 0) or (checkin.late_minutes or 0))):
         return CHECKIN_ENDED
     if checkin.start_at is not None and now < checkin.start_at:
         return CHECKIN_PENDING
@@ -103,14 +134,15 @@ def finalize_due(db: Session, now: datetime | None = None) -> None:
         .all()
     )
     for checkin in rows:
-        finalize_checkin(db, checkin)
+        if checkin_status(checkin, now) == CHECKIN_ENDED:
+            finalize_checkin(db, checkin)
 
 
 def finalize_checkin(db: Session, checkin: Checkin) -> bool:
     """结算一次签到，生成一条普通考勤记录
 
     规则的唯一出处（用户口径）：
-      - 签到了 → present（**持有有效请假的人签了也算到**）
+      - 签到了 → 按保存的 present / late 结算（请假者签到也按进入阶段计）
       - 没签、且截止时刻在已批准请假区间内 → leave
       - 其余 → absent（页面上的「无应答」）
 
@@ -118,7 +150,7 @@ def finalize_checkin(db: Session, checkin: Checkin) -> bool:
     两个请求同时进来，只有第一个能把 finalized_at 从 NULL 改掉，
     第二个 rowcount=0 直接退出，不会生成两条考勤记录。
     """
-    reference = checkin.closed_at or checkin.end_at
+    reference = closing_time(checkin)
     claimed = (
         db.query(Checkin)
         .filter(Checkin.id == checkin.id, Checkin.finalized_at.is_(None))
@@ -159,7 +191,7 @@ def finalize_checkin(db: Session, checkin: Checkin) -> bool:
                 student_no=t.student_no,
                 student_name=t.student_name,
                 status=(
-                    "present"
+                    (t.attendance_status or "present")
                     if t.signed_at is not None
                     else ("leave" if t.student_no in leave_nos else "absent")
                 ),
