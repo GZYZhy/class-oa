@@ -232,7 +232,7 @@ def evaluate(data: dict, row: WeatherNotifySettings, now: datetime) -> tuple[lis
                 span = f"{peaked[0][0]:%H:%M}–{peaked[-1][0]:%H:%M}"
             hits.append({
                 "code": "rain",
-                "title": f"{label}可能有雨",
+                "title": "可能有雨",
                 "detail": f"{time_prefix}{span} 降雨概率最高 {best[1].get('pop')}%，记得带伞。",
             })
 
@@ -241,7 +241,7 @@ def evaluate(data: dict, row: WeatherNotifySettings, now: datetime) -> tuple[lis
         if snowy:
             hits.append({
                 "code": "snow",
-                "title": f"{label}有降雪",
+                "title": "有降雪",
                 "detail": f"{time_prefix}{snowy[0][0]:%H:%M} 起有降雪，注意路面结冰。",
             })
 
@@ -250,7 +250,7 @@ def evaluate(data: dict, row: WeatherNotifySettings, now: datetime) -> tuple[lis
         if stormy:
             hits.append({
                 "code": "storm",
-                "title": f"{label}有雷阵雨",
+                "title": "有雷阵雨",
                 "detail": f"{time_prefix}{stormy[0][0]:%H:%M} 前后有雷阵雨，尽量减少户外停留。",
             })
 
@@ -259,7 +259,7 @@ def evaluate(data: dict, row: WeatherNotifySettings, now: datetime) -> tuple[lis
         if highs and max(highs) >= row.heat_threshold:
             hits.append({
                 "code": "heat",
-                "title": f"{label}高温",
+                "title": "高温",
                 "detail": f"{label_prefix}最高 {max(highs)}°，注意防暑补水。",
             })
 
@@ -268,7 +268,7 @@ def evaluate(data: dict, row: WeatherNotifySettings, now: datetime) -> tuple[lis
         if lows and min(lows) <= row.cold_threshold:
             hits.append({
                 "code": "cold",
-                "title": f"{label}低温",
+                "title": "低温",
                 "detail": f"{label_prefix}最低 {min(lows)}°，注意保暖。",
             })
 
@@ -277,7 +277,7 @@ def evaluate(data: dict, row: WeatherNotifySettings, now: datetime) -> tuple[lis
         if winds and max(winds) >= row.wind_threshold:
             hits.append({
                 "code": "wind",
-                "title": f"{label}大风",
+                "title": "大风",
                 "detail": f"{label_prefix}阵风可达 {max(winds)} km/h，注意防风。",
             })
 
@@ -399,6 +399,32 @@ def interval_minutes(db=None) -> int:
     )
 
 
+def _join_titles(hits: list[dict], window: str) -> str:
+    """把各条命中拼成一句标题，**时段只写一遍**
+
+    以前每条标题自带时段（「未来 24 小时可能有雨」「未来 24 小时有降雪」
+    「未来 24 小时低温」），拼起来就成了「未来 24 小时…、未来 24 小时…、
+    未来 24 小时…」。时段属于整句，不属于每一条：只在第一条前写一次，
+    后几条直接接「有降雪」「低温」。
+
+    官方预警不套时段（它是「现在正生效」的信息，不是某天的预报），
+    保持自己的标题原样，所以遇到 alert 既不加前缀、也不占用那一次前缀。
+    """
+    label = WINDOWS.get(window, WINDOWS["tomorrow"])
+    parts: list[str] = []
+    labelled = False
+    for hit in hits:
+        if hit.get("code") == "alert":
+            parts.append(hit["title"])
+            continue
+        if not labelled:
+            parts.append(f"{label}{hit['title']}")
+            labelled = True
+        else:
+            parts.append(hit["title"])
+    return "、".join(parts)
+
+
 def _notification_key(hits: list[dict], window: str, date_key: str) -> str:
     """去重键：预报一天一条，官方预警按 id 一条
 
@@ -452,7 +478,7 @@ def run_once(db: Session, now: datetime | None = None) -> int:
                 db.commit()
                 continue
 
-            title = "天气提醒：" + "、".join(h["title"] for h in hits)
+            title = "天气提醒：" + _join_titles(hits, row.window)
             source = data.get("source_label") or "Open-Meteo"
             body = "\n".join(h["detail"] for h in hits) + f"\n（数据：{source}）"
             targets = recipients(db, only_no=row.student_no)
@@ -571,7 +597,7 @@ def banner_state(db: Session, data: dict | None, now: datetime | None = None) ->
 
     return {
         "active": True,
-        "title": "、".join(h["title"] for h in hits),
+        "title": _join_titles(hits, row.window),
         "lines": [h["detail"] for h in hits],
         "codes": [h["code"] for h in hits],
         "alert_color": alert_color,
