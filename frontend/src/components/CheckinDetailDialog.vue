@@ -51,6 +51,11 @@
           </el-button>
         </template>
       </div>
+      <div v-if="detail.grace_minutes || detail.late_minutes" class="cd-line">
+        <span class="cd-label">时间规则</span>
+        <span>宽限 {{ detail.grace_minutes || 0 }} 分钟 · 迟到期 {{ detail.late_minutes || 0 }} 分钟</span>
+        <span class="cd-sub">到 {{ formatDateTime(detail.present_until) }} 记到，{{ formatDateTime(detail.close_at) }} 关闭新签到；有效进入后保留弱网保护</span>
+      </div>
       <div class="cd-line">
         <span class="cd-label">签到情况</span>
         <span>{{ detail.signed_count }} / {{ detail.target_count }} 人已签</span>
@@ -101,7 +106,7 @@
               <el-option label="请假" value="leave" />
               <el-option label="无应答" value="absent" />
             </el-select>
-            <el-tag v-else-if="row.signed_at" type="success" size="small">已签到</el-tag>
+            <el-tag v-else-if="row.signed_at" :type="row.status === 'late' ? 'warning' : 'success'" size="small">{{ row.status === 'late' ? '迟到' : '到' }}</el-tag>
             <el-tag v-else-if="row.on_leave" type="warning" size="small">请假中</el-tag>
             <el-tag v-else type="danger" size="small" effect="plain">未签到</el-tag>
           </template>
@@ -115,6 +120,9 @@
         <el-table-column label="签到时间" width="150">
           <template #default="{ row }">
             {{ row.signed_at ? formatDateTime(row.signed_at) : '—' }}
+            <div v-if="row.arrival_at && formatDateTime(row.arrival_at) !== formatDateTime(row.signed_at)" class="cd-sub">
+              进入 {{ formatDateTime(row.arrival_at) }}
+            </div>
           </template>
         </el-table-column>
         <el-table-column label="照片">

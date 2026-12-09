@@ -32,7 +32,13 @@
       </div>
       <p class="cc-tip">
         {{ created.start_at ? `${formatDateTime(created.start_at)} 开始，` : '' }}截止
-        {{ formatDateTime(created.end_at) }} 自动结束，也可以在考勤记录里手动结束。
+        {{ formatDateTime(created.end_at) }}；
+        <template v-if="created.grace_minutes || created.late_minutes">
+          宽限 {{ created.grace_minutes || 0 }} 分钟，迟到期 {{ created.late_minutes || 0 }} 分钟，
+          {{ formatDateTime(created.close_at || created.end_at) }} 关闭新签到。
+        </template>
+        <template v-else>到点关闭新签到。</template>
+        已有效进入的同学仍享有原有弱网保护，也可以在考勤记录里手动结束。
         {{ created.notify_on_start ? '开始时会提醒范围内的同学。' : '不发送开始提醒。' }}
       </p>
     </div>
@@ -75,12 +81,20 @@
           <el-date-picker
             v-model="form.end_at"
             type="datetime"
-            placeholder="到点自动结束并结算"
+            placeholder="正常签到截止时间"
             format="YYYY-MM-DD HH:mm"
             value-format="YYYY-MM-DD HH:mm"
             style="width: 100%;"
           />
-          <div class="cc-tip">默认 30 分钟，到点自动结束</div>
+          <div class="cc-tip">默认 30 分钟；宽限期、迟到期均为 0 时到点关闭</div>
+        </el-form-item>
+        <el-form-item label="宽限期">
+          <el-input-number v-model="form.grace_minutes" :min="0" :max="1440" :precision="0" controls-position="right" style="width: 130px;" />
+          <span class="cc-tip cc-inline">分钟，0 为关闭；这段时间仍记为「到」</span>
+        </el-form-item>
+        <el-form-item label="迟到期">
+          <el-input-number v-model="form.late_minutes" :min="0" :max="1440" :precision="0" controls-position="right" style="width: 130px;" />
+          <span class="cc-tip cc-inline">分钟，0 为关闭；接在宽限期之后，记为「迟到」</span>
         </el-form-item>
         <el-form-item label="签到照片">
           <el-switch v-model="form.require_photo" />
@@ -241,6 +255,8 @@ function blankForm() {
     remark: '',
     start_at: defaultStart(),
     end_at: defaultEnd(),
+    grace_minutes: 0,
+    late_minutes: 0,
     require_photo: false,
     camera_only: true,
     notify_on_start: true,
@@ -376,6 +392,8 @@ async function handleSubmit() {
     remark: form.remark.trim(),
     start_at: form.start_at,
     end_at: form.end_at,
+    grace_minutes: form.grace_minutes || 0,
+    late_minutes: form.late_minutes || 0,
     require_photo: form.require_photo,
     // 不要求照片时这个开关没意义，后端也会归零，这里先给它一个诚实值
     camera_only: form.require_photo ? form.camera_only : false,

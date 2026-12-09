@@ -32,8 +32,14 @@
           </span>
           <span>截止 {{ formatDateTime(info.end_at) }}</span>
           <span>应到 {{ info.target_count }} 人</span>
+          <span v-if="info.signed_at && info.arrival_at">有效进入 {{ formatDateTime(info.arrival_at) }}</span>
         </div>
 
+        <p v-if="info.grace_minutes || info.late_minutes" class="ck-tip">
+          宽限 {{ info.grace_minutes || 0 }} 分钟，迟到期 {{ info.late_minutes || 0 }} 分钟；
+          {{ formatDateTime(info.present_until) }} 前有效进入记为「到」，
+          {{ formatDateTime(info.close_at) }} 关闭新签到。已有效进入后，登录和上传仍保留原有弱网保护。
+        </p>
         <!-- 签到要求逐条编号列出：地点和照片各是一条 -->
         <ol v-if="requirements.length" class="ck-req">
           <li v-for="(item, i) in requirements" :key="i">{{ item }}</li>
@@ -63,7 +69,7 @@
         <div v-else-if="info.status === 'paused'" class="ck-actions">
           <div v-if="info.signed_at" class="ck-center">
             <p class="ck-tip ck-ok">
-              你已于 {{ formatDateTime(info.signed_at) }} 签到
+              你已于 {{ formatDateTime(info.signed_at) }} 签到（{{ info.my_status === 'late' ? '迟到' : '到' }}）
             </p>
             <a href="#/my-info?tab=attendance">
               <el-button size="large">查看考勤情况</el-button>
@@ -88,7 +94,7 @@
           </p>
           <div v-else-if="info.signed_at" class="ck-center">
             <p class="ck-tip ck-ok">
-              你已于 {{ formatDateTime(info.signed_at) }} 签到
+              你已于 {{ formatDateTime(info.signed_at) }} 签到（{{ info.my_status === 'late' ? '迟到' : '到' }}）
               <template v-if="info.my_distance_m != null">
                 ，距签到地点约 {{ info.my_distance_m }} 米
               </template>
@@ -101,7 +107,7 @@
           <!-- ---------- 签到表单（就在页面里） ---------- -->
           <template v-else>
             <p v-if="info.on_leave" class="ck-tip">
-              你在这次签到时段有已批准的请假。现在签到会记为「到」；不签则记为「请假」
+              你在这次签到时段有已批准的请假。签到按有效进入时间记为「到」或「迟到」；不签则记为「请假」
             </p>
 
             <!-- 地点在上面的要求里已经写明，这里只报本人位置，不重复地点名 -->
@@ -185,6 +191,7 @@
                 :stroke-width="6"
               />
             </template>
+            <p v-if="info.sign_status === 'late'" class="ck-tip ck-warn">当前为迟到签到，将记为「迟到」。</p>
             <!-- 唯一的主按钮居中，和登录、已签到两个状态的按钮对齐 -->
             <div class="ck-center">
               <el-button
@@ -204,7 +211,7 @@
         <div v-else class="ck-actions">
           <div v-if="info.signed_at" class="ck-center">
             <p class="ck-tip ck-ok">
-              你已于 {{ formatDateTime(info.signed_at) }} 签到，记为「到」
+              你已于 {{ formatDateTime(info.signed_at) }} 签到，记为「{{ info.my_status === 'late' ? '迟到' : '到' }}」
             </p>
             <a href="#/my-info?tab=attendance">
               <el-button size="large">查看考勤情况</el-button>
@@ -258,6 +265,7 @@ const info = ref(null)
 const statusText = computed(() => {
   if (info.value?.status === 'pending') return '未开始'
   if (info.value?.status === 'paused') return '已暂停'
+  if (info.value?.status === 'ended' && info.value?.grace_until && !info.value?.signed_at) return '补交保护中'
   return info.value?.status === 'ongoing' ? '进行中' : '已结束'
 })
 const statusTag = computed(() => {
@@ -523,7 +531,7 @@ async function handleSubmit() {
     })
     applyShareMeta(info.value)
     clearPhotoToken()
-    ElMessage.success('签到成功')
+    ElMessage.success(info.value.my_status === 'late' ? '签到成功，记为迟到' : '签到成功')
   } catch (e) {
     // 上一次请求其实已经成功、只是响应在弱网下丢了：再点时后端会说「已签到」。
     // 这不是失败，按成功处理并刷新页面状态，别让人以为没签上。
