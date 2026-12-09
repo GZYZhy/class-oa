@@ -3,7 +3,7 @@
     append-to-body
     v-model="visible"
     title="导入考勤"
-    width="860px"
+    width="min(860px, calc(100vw - 24px))"
     :close-on-click-modal="false"
     @closed="reset"
   >
@@ -21,8 +21,8 @@
         <div class="el-upload__text">把 Excel 拖到这里，或 <em>点击选择</em></div>
         <template #tip>
           <div class="ai-tip">
-            第一行至少要有「学号」或「姓名」列；「序号」「性别」等信息列会忽略，
-            其余列都当作场次，列头就是标题。空白、无、-、/ 表示该场次不在范围内。
+            支持表名称行、场次日期/时间行和本系统导出的考勤明细。表头需有「学号」或「姓名」；
+            预览时可修改场次名和发生时间，仅识别出日期时默认18:00。空白、无、-、/ 表示不在该场次范围内。
           </div>
         </template>
       </el-upload>
@@ -38,10 +38,11 @@
 
       <div class="ai-times">
         <div v-for="session in preview.sessions" :key="session.key" class="ai-time-row">
-          <span class="ai-time-title">{{ session.title }}</span>
+          <el-input v-model="session.title" class="ai-time-title" maxlength="200" placeholder="场次名称" aria-label="场次名称" />
           <el-date-picker
             v-model="times[session.key]"
             type="datetime"
+            :default-time="defaultTime"
             value-format="YYYY-MM-DD HH:mm:ss"
             placeholder="选择发生时间"
             style="width: 230px"
@@ -134,6 +135,7 @@ const file = ref(null)
 const preview = ref(null)
 const result = ref(null)
 const times = reactive({})
+const defaultTime = new Date(2000, 0, 1, 18, 0, 0)
 const previewLoading = ref(false)
 const confirmLoading = ref(false)
 
@@ -164,7 +166,7 @@ async function doPreview() {
   try {
     preview.value = await previewAttendanceImport(file.value)
     preview.value.sessions.forEach((session) => {
-      times[session.key] = ''
+      times[session.key] = session.occurred_at ? session.occurred_at.replace('T', ' ') : ''
     })
     step.value = 2
   } catch (e) {
@@ -186,6 +188,7 @@ async function doImport() {
       token: preview.value.token,
       sessions: preview.value.sessions.map((session) => ({
         key: session.key,
+        title: session.title,
         occurred_at: times[session.key]
       }))
     })
