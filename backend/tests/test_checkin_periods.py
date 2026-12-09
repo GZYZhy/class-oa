@@ -147,3 +147,13 @@ def test_old_database_migration_is_idempotent(monkeypatch):
         assert conn.execute(text('SELECT grace_minutes,late_minutes FROM checkins')).one() == (0,0)
         assert conn.execute(text('SELECT arrival_at,attendance_status FROM checkin_targets')).one() == (None,'present')
     engine.dispose()
+
+
+def test_boundary_request_keeps_qualification_if_lazy_settlement_races(monkeypatch):
+    monkeypatch.setattr(api, 'resolve_session_secret', lambda: 'period-unit-secret')
+    event = checkin()
+    event.finalized_at = closing_time(event)
+    request = Request({'type':'http','headers':[]})
+    at_boundary = END+timedelta(minutes=10)
+    assert api._accepted_arrival(request,event,'student',at_boundary) == at_boundary
+    assert api._accepted_arrival(request,event,'student',at_boundary+timedelta(microseconds=1)) is None
