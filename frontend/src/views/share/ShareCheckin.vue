@@ -37,8 +37,7 @@
 
         <p v-if="info.grace_minutes || info.late_minutes" class="ck-tip">
           宽限 {{ info.grace_minutes || 0 }} 分钟，迟到期 {{ info.late_minutes || 0 }} 分钟；
-          {{ formatDateTime(info.present_until) }} 前有效进入记为「到」，
-          {{ formatDateTime(info.close_at) }} 关闭新签到。已有效进入后，登录和上传仍保留原有弱网保护。
+          {{ formatDateTime(info.close_at) }} 关闭新签到。
         </p>
         <!-- 签到要求逐条编号列出：地点和照片各是一条 -->
         <ol v-if="requirements.length" class="ck-req">
