@@ -53,3 +53,17 @@
 - 新增帮助页要同时在 `catalog.json` 登记唯一 `id`、分组、业务 `route` 与完整的 `tabs`，正文文件名必须与 `id` 一致。
 - 接口变化后运行 `python3 scripts/gen_api_docs.py` 重新生成 API 参考、目录条目与搜索索引，不要手工修改生成页。
 - Wiki 由主分支自动同步，正文只在仓库里改；直接在 Wiki 上改会被下一次同步覆盖。
+
+
+## 版本与 Release
+
+版本号统一在 `backend/app/config.py` 的 `app_version` 修改，新增功能升中间位并将末位归零，例如 `4.2.3 → 4.3.0`。发布时同时更新 [版本记录](changelog)、相关功能帮助及 API 文档。
+
+```bash
+python3 scripts/gen_api_docs.py
+python3 scripts/release_notes.py v4.3.0 > /tmp/class-oa-release-4.3.0.md
+```
+
+Release 正文从版本记录中对应版本自动提取，不再另外维护一份发布说明。提交并核对检查结果后，在发布提交上创建 `v4.3.0` 这样的版本标签。推送标签触发镜像构建；只有 `vX.Y.0` 且 `Y > 0` 的中版本标签，在前后端镜像都构建成功后自动创建或更新 GitHub Release，例如 `v4.3.0`；大版本（例如 `v5.0.0`）与补丁版本（例如 `v4.3.1`）只构建镜像，不自动创建 Release。
+
+标签构建不会等待普通提交的全量 CI，发布前仍需核对该提交的 CI 结果。仅创建本地标签不会上传代码、发布镜像或创建在线 Release；主仓库和标签推送后才会执行上述工作流。
