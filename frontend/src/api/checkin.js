@@ -11,6 +11,7 @@ import request, { progressHandler } from '@/utils/request'
  * 发布一次签到（班委及以上）
  *
  * @param {{title: string, remark: string, end_at: string,
+ *          grace_minutes?: number, late_minutes?: number,
  *          require_photo: boolean, targets: string[],
  *          location?: {lat: number, lng: number, radius_m: number, name: string}}} data
  *   end_at 用 'YYYY-MM-DD HH:mm'（和投票一样，后端按本地时间比）
