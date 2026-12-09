@@ -1,6 +1,124 @@
 # API · 签到
 
-[返回 API 总览](api) · 15 个接口。访问条件来自依赖声明，额外数据范围和状态限制见接口说明。
+[返回 API 总览](api) · 17 个接口。访问条件来自依赖声明，额外数据范围和状态限制见接口说明。
+
+## 验证滚动码并领取签到资格
+
+```http
+POST /api/checkins/public/{code}/claim
+```
+
+**访问条件：** 可匿名访问；登录后可附加本人状态
+
+### 路径与查询参数
+
+| 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
+| --- | --- | --- | --- | --- |
+| `code` | path | 是 | string | — |
+
+### 请求体
+
+媒体类型：`application/json`；请求体必填。
+
+模型：`CheckinClaim`。表中嵌套字段的必需性以所属对象存在为前提。
+
+| 字段路径 | 类型 | 必需 | 说明 / 约束 |
+| --- | --- | --- | --- |
+| `token` | string | 是 | 最短长度：`1`；最长长度：`512` |
+
+### 响应
+
+**200 · 成功**
+
+媒体类型：`application/json`；模型：`CheckinPublicResponse`。
+
+| 字段路径 | 类型 | 必需 | 说明 / 约束 |
+| --- | --- | --- | --- |
+| `code` | string | 是 | — |
+| `mode` | string | 否 | 默认：`"fixed"` |
+| `qr_interval` | integer | 否 | 默认：`30` |
+| `title` | string | 是 | — |
+| `remark` | string | 否 | 默认：`""` |
+| `status` | string | 是 | — |
+| `created_by_name` | string | 否 | 默认：`""` |
+| `created_at` | string (date-time) / null | 否 | — |
+| `start_at` | string (date-time) / null | 否 | — |
+| `end_at` | string (date-time) | 是 | — |
+| `grace_minutes` | integer | 否 | 默认：`0` |
+| `late_minutes` | integer | 否 | 默认：`0` |
+| `present_until` | string (date-time) / null | 否 | 记到的截止边界（含配置宽限）；提前结束时为提前结束时刻 |
+| `close_at` | string (date-time) / null | 否 | 关闭新签到的时刻，含宽限和迟到期；弱网保护单独计算 |
+| `require_photo` | boolean | 否 | 默认：`false` |
+| `camera_only` | boolean | 否 | 默认：`true` |
+| `location` | CheckinLocationResponse / null | 否 | — |
+| `location.lat` | number | 是 | — |
+| `location.lng` | number | 是 | — |
+| `location.radius_m` | integer | 是 | — |
+| `location.name` | string | 否 | 默认：`""` |
+| `target_count` | integer | 否 | 默认：`0` |
+| `link` | string | 否 | 默认：`""` |
+| `is_login` | boolean | 否 | 默认：`false` |
+| `is_target` | boolean | 否 | 默认：`false` |
+| `can_sign` | boolean | 否 | 默认：`false` |
+| `scan_required` | boolean | 否 | 默认：`false` |
+| `grace_until` | string (date-time) / null | 否 | 已有进入凭证的弱网保护终点，与新增宽限期独立 |
+| `signed_at` | string (date-time) / null | 否 | — |
+| `arrival_at` | string (date-time) / null | 否 | 本次提交采用的有效进入或上传资格时间 |
+| `my_status` | string | 否 | 本人最终考勤：present、late、leave、absent；人工更正优先，无记录时为空；默认：`""` |
+| `sign_status` | string | 否 | 当前仍有效的资格对应 present 或 late，实际结果以提交响应为准；默认：`""` |
+| `my_distance_m` | integer / null | 否 | — |
+| `on_leave` | boolean | 否 | 默认：`false` |
+
+[通用认证与错误处理](api)
+
+---
+
+## 获取管理端投屏滚动码（当前码和上一轮有效）
+
+```http
+GET /api/checkins/{checkin_id}/qr
+```
+
+**访问条件：** 班委及以上
+
+### 路径与查询参数
+
+| 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
+| --- | --- | --- | --- | --- |
+| `checkin_id` | path | 是 | integer | — |
+
+### 响应
+
+**200 · 成功**
+
+媒体类型：`application/json`；模型：`CheckinQrResponse`。
+
+| 字段路径 | 类型 | 必需 | 说明 / 约束 |
+| --- | --- | --- | --- |
+| `remark` | string | 否 | 默认：`""` |
+| `end_at` | string (date-time) | 是 | — |
+| `present_until` | string (date-time) | 是 | — |
+| `close_at` | string (date-time) | 是 | — |
+| `require_photo` | boolean | 否 | 默认：`false` |
+| `camera_only` | boolean | 否 | 默认：`true` |
+| `location` | CheckinLocationResponse / null | 否 | — |
+| `location.lat` | number | 是 | — |
+| `location.lng` | number | 是 | — |
+| `location.radius_m` | integer | 是 | — |
+| `location.name` | string | 否 | 默认：`""` |
+| `status` | string | 是 | — |
+| `link` | string | 否 | 默认：`""` |
+| `server_time` | number | 是 | — |
+| `refresh_at` | number / null | 否 | — |
+| `expires_at` | number / null | 否 | — |
+| `signed_count` | integer | 否 | 默认：`0` |
+| `target_count` | integer | 否 | 默认：`0` |
+| `title` | string | 是 | — |
+| `interval` | integer | 是 | — |
+
+[通用认证与错误处理](api)
+
+---
 
 ## 签到列表（班委及以上）
 
@@ -22,6 +140,8 @@ GET /api/checkins
 | `items` | CheckinListItem[] | 是 | — |
 | `items[].id` | integer | 是 | — |
 | `items[].code` | string | 是 | — |
+| `items[].mode` | string | 否 | 默认：`"fixed"` |
+| `items[].qr_interval` | integer | 否 | 默认：`30` |
 | `items[].title` | string | 是 | — |
 | `items[].status` | string | 是 | — |
 | `items[].created_by_name` | string | 否 | 默认：`""` |
@@ -58,6 +178,8 @@ POST /api/checkins
 
 | 字段路径 | 类型 | 必需 | 说明 / 约束 |
 | --- | --- | --- | --- |
+| `mode` | string | 否 | 签到方式：fixed 固定链接；rolling 现场滚动二维码；可选：`fixed`、`rolling`；默认：`"fixed"` |
+| `qr_interval` | integer | 否 | 滚动码刷新间隔（秒），可选20、30、45，默认30；可选：`20`、`30`、`45`；默认：`30` |
 | `title` | string | 是 | 标题；最短长度：`1`；最长长度：`100` |
 | `remark` | string | 否 | 备注，空串 = 没写；默认：`""`；最长长度：`500` |
 | `targets` | string[] | 是 | 范围内学生的学号；最少项数：`1`；最多项数：`500` |
@@ -84,6 +206,8 @@ POST /api/checkins
 | --- | --- | --- | --- |
 | `id` | integer | 是 | — |
 | `code` | string | 是 | — |
+| `mode` | string | 否 | 默认：`"fixed"` |
+| `qr_interval` | integer | 否 | 默认：`30` |
 | `title` | string | 是 | — |
 | `status` | string | 是 | — |
 | `created_by_name` | string | 否 | 默认：`""` |
@@ -148,6 +272,8 @@ GET /api/checkins/public/{code}
 | 字段路径 | 类型 | 必需 | 说明 / 约束 |
 | --- | --- | --- | --- |
 | `code` | string | 是 | — |
+| `mode` | string | 否 | 默认：`"fixed"` |
+| `qr_interval` | integer | 否 | 默认：`30` |
 | `title` | string | 是 | — |
 | `remark` | string | 否 | 默认：`""` |
 | `status` | string | 是 | — |
@@ -171,10 +297,11 @@ GET /api/checkins/public/{code}
 | `is_login` | boolean | 否 | 默认：`false` |
 | `is_target` | boolean | 否 | 默认：`false` |
 | `can_sign` | boolean | 否 | 默认：`false` |
+| `scan_required` | boolean | 否 | 默认：`false` |
 | `grace_until` | string (date-time) / null | 否 | 已有进入凭证的弱网保护终点，与新增宽限期独立 |
 | `signed_at` | string (date-time) / null | 否 | — |
 | `arrival_at` | string (date-time) / null | 否 | 本次提交采用的有效进入或上传资格时间 |
-| `my_status` | string | 否 | 默认：`""` |
+| `my_status` | string | 否 | 本人最终考勤：present、late、leave、absent；人工更正优先，无记录时为空；默认：`""` |
 | `sign_status` | string | 否 | 当前仍有效的资格对应 present 或 late，实际结果以提交响应为准；默认：`""` |
 | `my_distance_m` | integer / null | 否 | — |
 | `on_leave` | boolean | 否 | 默认：`false` |
@@ -209,6 +336,8 @@ POST /api/checkins/{checkin_id}/pause
 | --- | --- | --- | --- |
 | `id` | integer | 是 | — |
 | `code` | string | 是 | — |
+| `mode` | string | 否 | 默认：`"fixed"` |
+| `qr_interval` | integer | 否 | 默认：`30` |
 | `title` | string | 是 | — |
 | `status` | string | 是 | — |
 | `created_by_name` | string | 否 | 默认：`""` |
@@ -279,6 +408,8 @@ POST /api/checkins/{checkin_id}/resume
 | --- | --- | --- | --- |
 | `id` | integer | 是 | — |
 | `code` | string | 是 | — |
+| `mode` | string | 否 | 默认：`"fixed"` |
+| `qr_interval` | integer | 否 | 默认：`30` |
 | `title` | string | 是 | — |
 | `status` | string | 是 | — |
 | `created_by_name` | string | 否 | 默认：`""` |
@@ -344,6 +475,8 @@ POST /api/checkins/{checkin_id}/close
 | --- | --- | --- | --- |
 | `id` | integer | 是 | — |
 | `code` | string | 是 | — |
+| `mode` | string | 否 | 默认：`"fixed"` |
+| `qr_interval` | integer | 否 | 默认：`30` |
 | `title` | string | 是 | — |
 | `status` | string | 是 | — |
 | `created_by_name` | string | 否 | 默认：`""` |
@@ -414,6 +547,8 @@ POST /api/checkins/{checkin_id}/extend
 | --- | --- | --- | --- |
 | `id` | integer | 是 | — |
 | `code` | string | 是 | — |
+| `mode` | string | 否 | 默认：`"fixed"` |
+| `qr_interval` | integer | 否 | 默认：`30` |
 | `title` | string | 是 | — |
 | `status` | string | 是 | — |
 | `created_by_name` | string | 否 | 默认：`""` |
@@ -509,6 +644,8 @@ GET /api/checkins/{checkin_id}
 | --- | --- | --- | --- |
 | `id` | integer | 是 | — |
 | `code` | string | 是 | — |
+| `mode` | string | 否 | 默认：`"fixed"` |
+| `qr_interval` | integer | 否 | 默认：`30` |
 | `title` | string | 是 | — |
 | `status` | string | 是 | — |
 | `created_by_name` | string | 否 | 默认：`""` |
@@ -588,6 +725,8 @@ PATCH /api/checkins/{checkin_id}
 | --- | --- | --- | --- |
 | `id` | integer | 是 | — |
 | `code` | string | 是 | — |
+| `mode` | string | 否 | 默认：`"fixed"` |
+| `qr_interval` | integer | 否 | 默认：`30` |
 | `title` | string | 是 | — |
 | `status` | string | 是 | — |
 | `created_by_name` | string | 否 | 默认：`""` |
@@ -731,7 +870,7 @@ POST /api/checkins/public/{code}/photo
 
 在读取请求体前记录上传开始时间；若有仍有效的更早进入凭证，沿用那次资格。
 正常截止和配置宽限期内取得资格记到，迟到期内取得资格记迟到；跨阶段上传
-不改变仍有效的先前资格。原有5分钟弱网保护从对应阶段的边界起计算。
+不改变仍有效的先前资格。原有5分钟弱网保护从个人取得资格的时刻起计算；过期后仅可在迟到期内续用并记迟到。
 
 不使用 File(...) 参数，避免等请求体收完才记录时间；返回绑定本人和本场签到的
 签名令牌，提交签到时再检查资格是否仍有效。
@@ -789,6 +928,8 @@ POST /api/checkins/public/{code}/sign
 | 字段路径 | 类型 | 必需 | 说明 / 约束 |
 | --- | --- | --- | --- |
 | `code` | string | 是 | — |
+| `mode` | string | 否 | 默认：`"fixed"` |
+| `qr_interval` | integer | 否 | 默认：`30` |
 | `title` | string | 是 | — |
 | `remark` | string | 否 | 默认：`""` |
 | `status` | string | 是 | — |
@@ -812,10 +953,11 @@ POST /api/checkins/public/{code}/sign
 | `is_login` | boolean | 否 | 默认：`false` |
 | `is_target` | boolean | 否 | 默认：`false` |
 | `can_sign` | boolean | 否 | 默认：`false` |
+| `scan_required` | boolean | 否 | 默认：`false` |
 | `grace_until` | string (date-time) / null | 否 | 已有进入凭证的弱网保护终点，与新增宽限期独立 |
 | `signed_at` | string (date-time) / null | 否 | — |
 | `arrival_at` | string (date-time) / null | 否 | 本次提交采用的有效进入或上传资格时间 |
-| `my_status` | string | 否 | 默认：`""` |
+| `my_status` | string | 否 | 本人最终考勤：present、late、leave、absent；人工更正优先，无记录时为空；默认：`""` |
 | `sign_status` | string | 否 | 当前仍有效的资格对应 present 或 late，实际结果以提交响应为准；默认：`""` |
 | `my_distance_m` | integer / null | 否 | — |
 | `on_leave` | boolean | 否 | 默认：`false` |
