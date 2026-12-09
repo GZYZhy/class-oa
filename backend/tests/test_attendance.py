@@ -802,3 +802,61 @@ def test_absent_is_overridden_by_approved_leave(b):
     })
     assert r.status_code == 200, r.text
     assert statuses_of(rid)[ROSTER[1][0]] == "present"
+
+
+def test_import_scope_uses_class_size_when_confirmed(b):
+    """预览后新增学生按确认时计数；以后名单变化不改写历史范围。"""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(['学号','第一次','第二次'])
+    ws.append([ADMIN_NO,'到','到'])
+    ws.append([ROSTER[1][0],'到',None])
+    stream = BytesIO(); wb.save(stream)
+    preview = b.client.post('/api/attendance/import/preview', files={
+        'file':('范围.xlsx',stream.getvalue(),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'),
+    }).json()
+    # 预览时2人，确认时3人，第一场也只能写2人。
+    created=b.client.post('/api/students',json={'student_no':'2024000003','name':'丙','gender':'男'})
+    assert created.status_code==200,created.text
+    result=b.client.post('/api/attendance/import/confirm',json={
+        'token':preview['token'],
+        'sessions':[{'key':s['key'],'occurred_at':'2026-12-09 08:00:00'} for s in preview['sessions']],
+    })
+    assert result.status_code==200,result.text
+    records=b.rows('SELECT id,class_size_at_import FROM attendance_records ORDER BY id')
+    assert [r[1] for r in records]==[3,3]
+    expected={records[0][0]:'2人',records[1][0]:'1人'}
+    # 当前名单后来变回2人，第一场仍不能误标全班。
+    b.run("DELETE FROM students WHERE student_no='2024000003'")
+    for path in ['/api/attendance','/api/attendance/overview']:
+        rows=b.client.get(path).json()['items']
+        assert {row['id']:row['scope_label'] for row in rows}==expected
+    for rid,label in expected.items():
+        assert b.client.get(f'/api/attendance/{rid}').json()['scope_label']==label
+    mine=b.client.get('/api/attendance/mine').json()['items']
+    assert {row['id']:row['scope'] for row in mine}==expected
+    exported=b.client.get('/api/attendance/export')
+    ws=openpyxl.load_workbook(BytesIO(exported.content)).active
+    scope_col=[c.value for c in ws[1]].index('范围')
+    assert {row[scope_col] for row in ws.iter_rows(min_row=2,values_only=True)}=={'2人','1人'}
+    # 历史记录快照未知，不根据当前2人名单推测为全班。
+    b.run('UPDATE attendance_records SET class_size_at_import=NULL')
+    assert b.client.get(f'/api/attendance/{records[0][0]}').json()['scope_label']=='2人'
+
+
+def test_full_import_scope_survives_roster_growth(b):
+    preview=b.client.post('/api/attendance/import/preview',files={
+        'file':('考勤.xlsx',_attendance_xlsx(),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'),
+    }).json()
+    result=b.client.post('/api/attendance/import/confirm',json={
+        'token':preview['token'],
+        'sessions':[{'key':s['key'],'occurred_at':'2026-12-09 08:00:00'} for s in preview['sessions']],
+    })
+    assert result.status_code==200,result.text
+    assert b.client.post('/api/students',json={'student_no':'2024000003','name':'丙'}).status_code==200
+    assert {row['scope_label'] for row in b.client.get('/api/attendance/overview').json()['items']}=={'全班'}
+    rid=b.rows('SELECT id FROM attendance_records ORDER BY id')[0][0]
+    assert b.client.get(f'/api/attendance/{rid}').json()['scope_label']=='全班'
+    # 即便导入人数都是同一性别，也只显示人数，不套用性别/团员范围。
+    b.run('DELETE FROM attendance_items WHERE record_id=? AND student_no=?',rid,ROSTER[1][0])
+    assert b.client.get(f'/api/attendance/{rid}').json()['scope_label']=='1人'

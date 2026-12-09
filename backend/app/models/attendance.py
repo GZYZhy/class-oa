@@ -37,6 +37,7 @@ class AttendanceRecord(Base):
 
     # 导入批次：普通点名 / 签到结算为空；Excel 导入的记录指向同一批次
     import_batch_id = Column(Integer, index=True, comment="导入批次 ID，可空")
+    class_size_at_import = Column(Integer, nullable=True, comment="导入确认时的班级人数快照，历史记录未知时为空")
 
 
 class AttendanceImportBatch(Base):

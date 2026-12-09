@@ -164,9 +164,7 @@ def _to_response(
 ) -> AttendanceRecordResponse:
     """组装一条记录。列表接口不传 items（只给聚合计数），详情接口才传"""
     data = _counts(items or [])
-    label = "导入" if record.import_batch_id else _manual_scope_label(
-        record.scope, len(items or [])
-    )
+    label = _record_scope_label(record, len(items or []))
     return AttendanceRecordResponse(
         id=record.id,
         call_date=record.call_date,
@@ -464,6 +462,7 @@ def confirm_attendance_import(
     items_created = 0
     skipped_sessions = 0
     auto_leave_total = 0
+    class_size = db.query(Student).count()
     for session in preview["sessions"]:
         occurred_at = times[session["key"]]
         rows = [
@@ -481,6 +480,7 @@ def confirm_attendance_import(
             operator_no=user.student_no,
             operator_name=operator_name,
             import_batch_id=batch.id,
+            class_size_at_import=class_size,
         )
         db.add(record)
         db.flush()
@@ -612,7 +612,7 @@ def export_attendance(
                 # （男生 / 临时集合…）统一写成标准简语「N人」
                 (record.scope or "")
                 if (record.scope or "").startswith("签到·")
-                else _manual_scope_label(record.scope, len(items)),
+                else _record_scope_label(record, len(items)),
                 record.called_at.strftime("%Y-%m-%d %H:%M") if record.called_at else "",
                 record.operator_name or "",
                 item.student_no,
@@ -742,7 +742,7 @@ def export_attendance_detail(
         .all()
     )
     counts = _counts(items)
-    scope = _manual_scope_label(record.scope, len(items))
+    scope = _record_scope_label(record, len(items))
     day = record.call_date.strftime("%Y-%m-%d") if record.call_date else ""
     meta = [
         f"点名时刻：{record.called_at:%Y-%m-%d %H:%M}　发起人：{record.operator_name or '—'}"
@@ -985,9 +985,7 @@ def overview_attendance(
                 date=record.call_date,
                 time=record.called_at,
                 title=(record.remark if imported else record.scope) or "",
-                scope_label="导入" if imported else _manual_scope_label(
-                    record.scope, sum(counts.values())
-                ),
+                scope_label=_record_scope_label(record, sum(counts.values())),
                 operator_no=record.operator_no or "",
                 operator_name=record.operator_name or "",
                 remark=record.remark or "",
@@ -1243,7 +1241,7 @@ def list_attendance(
                 id=record.id,
                 call_date=record.call_date,
                 scope=record.scope or "",
-                scope_label=_manual_scope_label(record.scope, sum(counts.values())),
+                scope_label=_record_scope_label(record, sum(counts.values())),
                 called_at=record.called_at,
                 operator_no=record.operator_no or "",
                 operator_name=record.operator_name or "",
@@ -1435,6 +1433,15 @@ def merge_attendance_records(
     return _to_response(record, merged)
 
 
+def _record_scope_label(record: AttendanceRecord, total: int) -> str:
+    if record.import_batch_id or (record.scope or "").strip() == "导入":
+        # 只按导入当时人数判断；历史记录缺少快照时显示人数，不拿当前花名册猜。
+        if record.class_size_at_import is not None and total == record.class_size_at_import:
+            return "全班"
+        return f"{total}人"
+    return _manual_scope_label(record.scope, total)
+
+
 def _manual_scope_label(scope: str, total: int | None = None) -> str:
     """点名的范围 → 标准简语：全班 / 团员 / 班委 / N人
 
@@ -1442,8 +1449,6 @@ def _manual_scope_label(scope: str, total: int | None = None) -> str:
     页面上的「范围」列只认这四个标准说法。给了 total 时，其余范围一律
     写成「N人」；没给 total 的老调用方保持原样（只归一「团员」）。
     """
-    if (scope or "").strip() == "导入":
-        return "导入"
     value = (scope or "").strip()
     if value == "全班":
         return "全班"
@@ -1565,9 +1570,7 @@ def _student_attendance_items(db: Session, student: Student) -> list[MyAttendanc
                 occurred_at=occurred,
                 title=(record.remark or "").strip() or "点名",
                 category="点名",
-                scope=_manual_scope_label(
-                    record.scope, record_totals.get(record.id, 0)
-                ),
+                scope=_record_scope_label(record, record_totals.get(record.id, 0)),
                 status=item.status or "",
                 status_label=STATUS_LABELS.get(item.status or "", item.status or ""),
             )
