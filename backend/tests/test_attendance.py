@@ -859,4 +859,30 @@ def test_full_import_scope_survives_roster_growth(b):
     assert b.client.get(f'/api/attendance/{rid}').json()['scope_label']=='全班'
     # 即便导入人数都是同一性别，也只显示人数，不套用性别/团员范围。
     b.run('DELETE FROM attendance_items WHERE record_id=? AND student_no=?',rid,ROSTER[1][0])
-    assert b.client.get(f'/api/attendance/{rid}').json()['scope_label']=='1人'
+    assert b.client.get(f'/api/attendance/{rid}').json()['scope_label']=='全班'
+
+
+def test_system_export_can_be_reimported_and_preview_title_edited(b):
+    first=make_record(b,remark=' 同名场次 ')
+    second=make_record(b,remark=' 同名场次 ')
+    # 相同场次名与时刻仍必须保持两场，导出编号负责区分。
+    b.run("UPDATE attendance_records SET called_at='2026-12-09 18:23:00',call_date='2026-12-09'")
+    exported=b.client.get('/api/attendance/export')
+    assert exported.status_code==200
+    preview=b.client.post('/api/attendance/import/preview',files={
+        'file':('其他实例考勤.xlsx',exported.content,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'),
+    })
+    assert preview.status_code==200,preview.text
+    data=preview.json()
+    assert len(data['sessions'])==2
+    assert all(s['title']=='同名场次' for s in data['sessions'])
+    assert all(s['occurred_at']=='2026-12-09T18:23:00' for s in data['sessions'])
+    assert all(row['values']=={s['key']:('present' if row['student_no']==ADMIN_NO else 'absent') for s in data['sessions']} for row in data['rows'])
+    sessions=[{'key':s['key'],'title':'修改后的场次' if i==0 else s['title'],
+        'occurred_at':'2026-12-10 19:00:00' if i==0 else s['occurred_at']} for i,s in enumerate(data['sessions'])]
+    result=b.client.post('/api/attendance/import/confirm',json={'token':data['token'],'sessions':sessions})
+    assert result.status_code==200,result.text
+    imported=b.rows('SELECT remark,called_at,scope_label_snapshot FROM attendance_records WHERE import_batch_id IS NOT NULL ORDER BY id')
+    assert imported[0][0]=='修改后的场次' and imported[0][1].startswith('2026-12-10 19:00:00')
+    assert imported[1][0]=='同名场次' and imported[1][1].startswith('2026-12-09 18:23:00')
+    assert all(row[2]=='全班' for row in imported)

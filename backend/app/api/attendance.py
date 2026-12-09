@@ -21,6 +21,7 @@ from openpyxl.utils import get_column_letter
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from ..services.attendance_scope import manual_scope
 from ..database import get_db
 from ..models import (
     AttendanceImportBatch,
@@ -80,15 +81,14 @@ router = APIRouter(prefix="/api/attendance", tags=["考勤记录"])
 # 注意 late 只在「改某人状态」时才会出现，点名的创建接口不收它。
 STATUS_LABELS = {"present": "到", "absent": "无应答", "leave": "请假", "late": "迟到"}
 
-# 导出时写在列上的顺序。最后一列是这次点名上的一句话（库里仍叫 remark），
-# 列表里统一叫「标题」，导出也跟着叫标题；同一批明细的每一行都带同一个值
-EXPORT_COLUMNS = ["日期", "范围", "点名时刻", "操作人", "学号", "姓名", "状态", "标题"]
+# 导出列顺序；标题仍来自 remark，末列编号用于再次导入时区分同名同刻的场次。
+EXPORT_COLUMNS = ["日期", "范围", "点名时刻", "操作人", "学号", "姓名", "状态", "标题", "记录编号"]
 
 # 签到页签的列。「签到情况」是本人签没签，「出勤状态」是结算后考勤明细里的结果。
-# 最后一列是发布时填的「说明」，不叫备注，免得和个人说明混在一起
+# 说明来自发布时填写的内容；末列编号与考勤页签保持一致，回导时去重。
 CHECKIN_EXPORT_COLUMNS = [
     "截止日期", "标题", "发布人", "截止时间", "签到状态",
-    "学号", "姓名", "签到情况", "签到时间", "距离(米)", "出勤状态", "说明",
+    "学号", "姓名", "签到情况", "签到时间", "距离(米)", "出勤状态", "说明", "记录编号",
 ]
 
 
@@ -115,7 +115,9 @@ def _fit_columns(ws, columns: list[str], last_wide: bool = True) -> None:
     for col_idx, label in enumerate(columns, 1):
         ws.column_dimensions[get_column_letter(col_idx)].width = min(len(label) * 2 + 6, 24)
     if last_wide:
-        ws.column_dimensions[get_column_letter(len(columns))].width = 30
+        for index, label in enumerate(columns, 1):
+            if label in ("标题", "说明"):
+                ws.column_dimensions[get_column_letter(index)].width = 30
     ws.freeze_panes = "A2"
 
 
@@ -365,6 +367,7 @@ async def preview_attendance_import(
     user: User = Depends(committee_required),
     db: Session = Depends(get_db),
 ):
+    """支持场次宽表、表名称行、日期/时间行和本系统导出明细；原名保留，日期可修改。"""
     filename = file.filename or "考勤.xlsx"
     if not filename.lower().endswith(".xlsx"):
         raise HTTPException(status_code=400, detail="只支持 .xlsx 文件")
@@ -442,7 +445,12 @@ def confirm_attendance_import(
     preview = ais.load_preview(data.token)
     if not preview:
         raise HTTPException(status_code=400, detail="预览已过期，请重新上传文件")
+    keys = [item.key for item in data.sessions]
+    expected_keys = {session['key'] for session in preview['sessions']}
+    if len(keys) != len(set(keys)) or set(keys) != expected_keys:
+        raise HTTPException(status_code=400, detail="场次列表不完整或重复，请重新预览")
     times = {item.key: item.occurred_at for item in data.sessions}
+    titles = {item.key: item.title for item in data.sessions if item.title is not None}
     missing = [s["title"] for s in preview["sessions"] if not times.get(s["key"])]
     if missing:
         raise HTTPException(status_code=400, detail=f"还没有选择发生时间：{'、'.join(missing)}")
@@ -476,11 +484,12 @@ def confirm_attendance_import(
             call_date=occurred_at.date(),
             called_at=occurred_at,
             scope="导入",
-            remark=session["title"],
+            remark=titles.get(session["key"], session["title"]),
             operator_no=user.student_no,
             operator_name=operator_name,
             import_batch_id=batch.id,
             class_size_at_import=class_size,
+            scope_label_snapshot="全班" if len(rows) == class_size else f"{len(rows)}人",
         )
         db.add(record)
         db.flush()
@@ -596,6 +605,9 @@ def export_attendance(
     ws.title = "考勤记录"
     _write_header(ws, EXPORT_COLUMNS)
 
+    record_ids_in_export = [record.id for record in records]
+    checkin_by_record = dict(db.query(Checkin.attendance_record_id, Checkin.id).filter(
+        Checkin.attendance_record_id.in_(record_ids_in_export)).all()) if record_ids_in_export else {}
     row_idx = 2
     for record in records:
         items = (
@@ -610,7 +622,7 @@ def export_attendance(
                 # 签到结算生成的那条保留「签到·N人」，导出文件里没有类型列，
                 # 去掉前缀就分不出它是签到还是手动点名；手动点名的自定义范围
                 # （男生 / 临时集合…）统一写成标准简语「N人」
-                (record.scope or "")
+                f"签到·{_record_scope_label(record, len(items))}"
                 if (record.scope or "").startswith("签到·")
                 else _record_scope_label(record, len(items)),
                 record.called_at.strftime("%Y-%m-%d %H:%M") if record.called_at else "",
@@ -619,6 +631,7 @@ def export_attendance(
                 item.student_name or "",
                 STATUS_LABELS.get(item.status, item.status),
                 record.remark or "",
+                f"checkin:{checkin_by_record[record.id]}" if record.id in checkin_by_record else f"attendance:{record.id}",
             ]
             for col_idx, value in enumerate(values, 1):
                 cell = ws.cell(row=row_idx, column=col_idx, value=value)
@@ -670,6 +683,7 @@ def export_attendance(
                 target.distance_m if target.distance_m is not None else "",
                 STATUS_LABELS.get(status, status),
                 checkin.remark or "",
+                f"checkin:{checkin.id}",
             ]
             for col_idx, value in enumerate(values, 1):
                 cell = ws2.cell(row=row_idx, column=col_idx, value=value)
@@ -1278,6 +1292,7 @@ def create_attendance(
     record = AttendanceRecord(
         call_date=date.today(),
         scope=data.scope,
+        scope_label_snapshot=manual_scope(data.scope, len(data.records)),
         called_at=datetime.now(),
         remark=(data.remark or "").strip(),
         operator_no=user.student_no,
@@ -1434,92 +1449,16 @@ def merge_attendance_records(
 
 
 def _record_scope_label(record: AttendanceRecord, total: int) -> str:
-    if record.import_batch_id or (record.scope or "").strip() == "导入":
-        # 只按导入当时人数判断；历史记录缺少快照时显示人数，不拿当前花名册猜。
-        if record.class_size_at_import is not None and total == record.class_size_at_import:
-            return "全班"
-        return f"{total}人"
-    return _manual_scope_label(record.scope, total)
+    return record.scope_label_snapshot or f"{total}人"
 
 
 def _manual_scope_label(scope: str, total: int | None = None) -> str:
-    """点名的范围 → 标准简语：全班 / 团员 / 班委 / N人
-
-    原始 scope 是点名时的快捷选项（「男生」「女生」「共青团员」等），
-    页面上的「范围」列只认这四个标准说法。给了 total 时，其余范围一律
-    写成「N人」；没给 total 的老调用方保持原样（只归一「团员」）。
-    """
-    value = (scope or "").strip()
-    if value == "全班":
-        return "全班"
-    if value in ("共青团员", "团员"):
-        return "团员"
-    if value == "班委":
-        return "班委"
-    if total is not None:
-        return f"{total}人"
-    return value or "—"
+    return manual_scope(scope, total or 0)
 
 
 def _checkin_scope_label(db: Session, checkin_id: int, target_count: int) -> str:
-    """把签到的目标集合说成「全班 / 团员 / 班委 / N人」
-
-    **必须是「刚好圈了全部团员 / 全部班委」才这么叫**：只圈了一名团员时，
-    他本人虽然是团员，但这次范围并不等于「团员」，应该如实显示「1人」。
-    """
-    total = db.query(Student).count()
-    if target_count and total and target_count >= total:
-        return "全班"
-    nos = [
-        no
-        for (no,) in db.query(CheckinTarget.student_no).filter(
-            CheckinTarget.checkin_id == checkin_id
-        )
-    ]
-    if not nos:
-        return "0人"
-
-    league_total = (
-        db.query(Student)
-        .filter(Student.political_status == "共青团员")
-        .count()
-    )
-    if league_total and len(nos) == league_total:
-        league = (
-            db.query(Student)
-            .filter(
-                Student.student_no.in_(nos),
-                Student.political_status == "共青团员",
-            )
-            .count()
-        )
-        if league == league_total:
-            return "团员"
-
-    committee_total = (
-        db.query(User)
-        .join(Student, Student.student_no == User.student_no)
-        .filter(
-            User.role.in_(("committee", "admin")),
-            User.is_external == False,  # noqa: E712
-        )
-        .count()
-    )
-    if committee_total and len(nos) == committee_total:
-        committee = (
-            db.query(User)
-            .join(Student, Student.student_no == User.student_no)
-            .filter(
-                User.student_no.in_(nos),
-                User.role.in_(("committee", "admin")),
-                User.is_external == False,  # noqa: E712
-            )
-            .count()
-        )
-        if committee == committee_total:
-            return "班委"
-
-    return f"{len(nos)}人"
+    checkin = db.get(Checkin, checkin_id)
+    return (checkin.scope_label_snapshot if checkin else None) or f"{target_count}人"
 
 
 def _student_attendance_items(db: Session, student: Student) -> list[MyAttendanceItem]:

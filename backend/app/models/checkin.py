@@ -35,6 +35,7 @@ class Checkin(Base):
     code = Column(String(32), unique=True, index=True, comment="链接里的随机码")
 
     mode = Column(String(20), nullable=False, default="fixed", server_default=text("'fixed'"))
+    scope_label_snapshot = Column(String(20), nullable=True, comment="发起时确定的范围标记，之后不重算")
     qr_interval = Column(Integer, nullable=False, default=30, server_default=text("30"))
     qr_version = Column(Integer, nullable=False, default=1, server_default=text("1"))
     title = Column(String(100), comment="标题")

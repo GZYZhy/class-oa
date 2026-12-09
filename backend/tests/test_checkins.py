@@ -1269,7 +1269,7 @@ def test_export_contains_rollcall_and_checkin_sheets(cb):
     # 第二张表带签到本人的时间与最终状态
     header = [c.value for c in wb["签到记录"][1]]
     assert header[:5] == ["截止日期", "标题", "发布人", "截止时间", "签到状态"]
-    assert header[-1] == "说明" and "备注" not in header
+    assert header[-2:] == ["说明", "记录编号"] and "备注" not in header
     rows = list(wb["签到记录"].iter_rows(min_row=2, values_only=True))
     assert len(rows) == 1, rows
     row = dict(zip(header, rows[0]))
@@ -1277,6 +1277,7 @@ def test_export_contains_rollcall_and_checkin_sheets(cb):
     assert row["签到情况"] == "已签到"
     assert row["签到时间"]
     assert row["出勤状态"] == "到"
+    assert row["记录编号"] == f"checkin:{checkin['id']}"
 
 
 # ---------- 合并列表与按勾选导出 ----------
@@ -1467,3 +1468,46 @@ def test_delete_checkin_also_removes_generated_attendance(cb):
     r = cb.client.get(f"/api/checkins/public/{checkin['code']}")
     assert r.status_code == 404
     assert "已被删除" in r.json()["detail"]
+
+
+def test_selected_checkin_export_can_be_reimported(cb):
+    event=_create(cb,[PEOPLE[0][0]],title='晚自习现场考勤')
+    _login(cb,PEOPLE[0][0])
+    assert _sign(cb,event['code']).status_code==200
+    _as_admin(cb)
+    exported=cb.client.get('/api/attendance/export',params={'checkin_ids':str(event['id'])})
+    assert exported.status_code==200,exported.text
+    result=cb.client.post('/api/attendance/import/preview',files={
+        'file':('签到导出.xlsx',exported.content,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'),
+    })
+    assert result.status_code==200,result.text
+    data=result.json()
+    assert len(data['sessions'])==1
+    assert data['sessions'][0]['title']=='晚自习现场考勤'
+    assert data['rows'][0]['values']=={data['sessions'][0]['key']:'present'}
+    # 同时导出两个页签也只应解析为一场签到，不重复导入。
+    both=cb.client.get('/api/attendance/export')
+    result=cb.client.post('/api/attendance/import/preview',files={
+        'file':('全部导出.xlsx',both.content,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'),
+    })
+    assert result.status_code==200,result.text
+    assert len(result.json()['sessions'])==1
+
+
+def test_scope_snapshot_survives_roster_identity_and_role_changes(cb):
+    all_event=_create(cb,[ADMIN,*[no for no,_ in PEOPLE]])
+    for no,_ in PEOPLE[:2]:
+        cb.run("UPDATE students SET political_status='共青团员' WHERE student_no=?",no)
+    league_event=_create(cb,[no for no,_ in PEOPLE[:2]])
+    cb.run("UPDATE users SET role='committee' WHERE student_no=?",PEOPLE[2][0])
+    committee_event=_create(cb,[ADMIN,PEOPLE[2][0]])
+    assert cb.client.post('/api/students',json={'student_no':'2024999999','name':'新同学'}).status_code==200
+    cb.run("UPDATE students SET political_status='群众'")
+    cb.run("UPDATE users SET role='student' WHERE student_no=?",PEOPLE[2][0])
+    items={row['id']:row for row in cb.client.get('/api/attendance/overview').json()['items'] if row['type']=='checkin'}
+    assert items[all_event['id']]['scope_label']=='全班'
+    assert items[league_event['id']]['scope_label']=='团员'
+    assert items[committee_event['id']]['scope_label']=='班委'
+    detail=cb.client.post(f"/api/checkins/{all_event['id']}/close").json()
+    record=cb.client.get(f"/api/attendance/{detail['attendance_record_id']}").json()
+    assert record['scope_label']=='全班'

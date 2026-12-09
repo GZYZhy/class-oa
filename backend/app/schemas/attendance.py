@@ -60,7 +60,7 @@ class AttendanceRecordResponse(BaseModel):
     call_date: date
     scope: str
     # 展示用的标准简语（全班/团员/班委/N人）；原始 scope 仍保留给日志和兼容调用
-    scope_label: str = Field("", description="范围简语；导入考勤按导入时班级总人数判断，全员为全班，其余为N人")
+    scope_label: str = Field("", description="发起时确定并锁定的范围标记；导入仅为全班或N人，人员或明细变化不重算")
     called_at: datetime | None = None
     operator_no: str = ""
     operator_name: str = ""
@@ -100,6 +100,7 @@ class FullAttendanceResponse(BaseModel):
 class AttendanceImportSessionPreview(BaseModel):
     key: str
     title: str
+    occurred_at: datetime | None = Field(None, description="解析出的场次时间；仅日期默认18:00，未识别为空")
 
 
 class AttendanceImportRowPreview(BaseModel):
@@ -120,6 +121,7 @@ class AttendanceImportPreviewResponse(BaseModel):
 
 class AttendanceImportSessionTime(BaseModel):
     key: str
+    title: str | None = Field(None, max_length=200, description="预览阶段修改的场次名，不传则沿用原名")
     occurred_at: datetime
 
 
