@@ -19,68 +19,6 @@
       </div>
     </div>
 
-    <!-- 办件与考勤：这份数据来自三张办件表和考勤表，和学生档案那套统计互不相干 -->
-    <el-row :gutter="20" class="row">
-      <el-col :span="24">
-        <div class="page-card">
-          <h3 class="page-title">办件与考勤（近 6 个月）</h3>
-          <div v-if="!workload" class="wl-empty">暂无数据</div>
-          <template v-else>
-            <div v-for="item in workload.requests" :key="item.key" class="wl-row">
-              <div class="wl-head">
-                <span class="wl-name">{{ item.label }}</span>
-                <span class="wl-total">{{ item.total }} 件</span>
-              </div>
-              <div class="wl-tags">
-                <el-tag
-                  v-for="(count, code) in item.by_status"
-                  v-show="count"
-                  :key="code"
-                  size="small"
-                  type="info"
-                >
-                  {{ workload.status_labels[code] }} {{ count }}
-                </el-tag>
-                <span v-if="!item.total" class="wl-none">还没有申请</span>
-              </div>
-              <div class="wl-avg">
-                {{ item.avg_hours != null
-                  ? `平均 ${item.avg_hours} 小时办结（${item.done_count} 件）`
-                  : '还没有办结的单子' }}
-              </div>
-              <!-- 近 6 个月的量：按这个办件自己的峰值归一，三个办件之间不互相比较 -->
-              <div class="wl-bars">
-                <div
-                  v-for="m in item.monthly"
-                  :key="m.month"
-                  class="wl-bar-wrap"
-                  :title="`${m.month}：${m.count} 件`"
-                >
-                  <div class="wl-bar" :style="{ height: barHeight(item, m.count) + '%' }"></div>
-                  <span class="wl-bar-label">{{ m.month.slice(5) }}</span>
-                </div>
-              </div>
-            </div>
-
-            <div class="wl-sub-title">考勤</div>
-            <el-table :data="workload.attendance" size="small" style="width: 100%;">
-              <el-table-column prop="month" label="月份" width="100" align="center" />
-              <el-table-column prop="records" label="场次" width="80" align="center" />
-              <el-table-column prop="present" label="到" width="70" align="center" />
-              <el-table-column prop="late" label="迟到" width="70" align="center" />
-              <el-table-column prop="leave" label="请假" width="70" align="center" />
-              <el-table-column prop="absent" label="无应答" width="80" align="center" />
-              <el-table-column label="出勤率" min-width="90" align="center">
-                <template #default="{ row }">
-                  {{ row.rate != null ? `${(row.rate * 100).toFixed(1)}%` : '—' }}
-                </template>
-              </el-table-column>
-            </el-table>
-          </template>
-        </div>
-      </el-col>
-    </el-row>
-
     <!-- 第一行：三个构成环 -->
     <el-row :gutter="20" class="row">
       <el-col :xs="24" :md="8">
@@ -224,21 +162,64 @@
       </el-col>
     </el-row>
 
-    <!-- 第六行：考生与资助信息。
-         考生类别 / 科类 / 录取批次 这三项全班通常只有一种写法，
-         画成饼图就是「一整块 100%」；贫困生也只有是/否两瓣。
-         统一压成一排键值，信息照样在，版面立刻清爽。
-         这些都属于班委看不到的敏感字段，整块只给管理员 -->
-    <el-row v-if="userStore.isAdmin" :gutter="20" class="row">
+    <!-- 办件与考勤：这份数据来自三张办件表和考勤表，和学生档案那套统计互不相干 -->
+    <el-row :gutter="20" class="row">
       <el-col :span="24">
         <div class="page-card">
-          <h3 class="page-title">考生与资助信息</h3>
-          <div class="kv-grid">
-            <div v-for="row in infoRows" :key="row.label" class="kv-item">
-              <span class="kv-label">{{ row.label }}</span>
-              <span class="kv-value">{{ row.value }}</span>
+          <h3 class="page-title">办件与考勤（近 6 个月）</h3>
+          <div v-if="!workload" class="wl-empty">暂无数据</div>
+          <template v-else>
+            <div v-for="item in workload.requests" :key="item.key" class="wl-row">
+              <div class="wl-head">
+                <span class="wl-name">{{ item.label }}</span>
+                <span class="wl-total">{{ item.total }} 件</span>
+              </div>
+              <div class="wl-tags">
+                <el-tag
+                  v-for="(count, code) in item.by_status"
+                  v-show="count"
+                  :key="code"
+                  size="small"
+                  type="info"
+                >
+                  {{ workload.status_labels[code] }} {{ count }}
+                </el-tag>
+                <span v-if="!item.total" class="wl-none">还没有申请</span>
+              </div>
+              <div class="wl-avg">
+                {{ item.avg_hours != null
+                  ? `平均 ${item.avg_hours} 小时办结（${item.done_count} 件）`
+                  : '还没有办结的单子' }}
+              </div>
+              <!-- 近 6 个月的量：按这个办件自己的峰值归一，三个办件之间不互相比较 -->
+              <div class="wl-bars">
+                <div
+                  v-for="m in item.monthly"
+                  :key="m.month"
+                  class="wl-bar-wrap"
+                  :title="`${m.month}：${m.count} 件`"
+                >
+                  <div class="wl-bar" :style="{ height: barHeight(item, m.count) + '%' }"></div>
+                  <span class="wl-bar-label">{{ m.month.slice(5) }}</span>
+                </div>
+              </div>
             </div>
-          </div>
+
+            <div class="wl-sub-title">考勤</div>
+            <el-table :data="workload.attendance" size="small" style="width: 100%;">
+              <el-table-column prop="month" label="月份" width="100" align="center" />
+              <el-table-column prop="records" label="场次" width="80" align="center" />
+              <el-table-column prop="present" label="到" width="70" align="center" />
+              <el-table-column prop="late" label="迟到" width="70" align="center" />
+              <el-table-column prop="leave" label="请假" width="70" align="center" />
+              <el-table-column prop="absent" label="无应答" width="80" align="center" />
+              <el-table-column label="出勤率" min-width="90" align="center">
+                <template #default="{ row }">
+                  {{ row.rate != null ? `${(row.rate * 100).toFixed(1)}%` : '—' }}
+                </template>
+              </el-table-column>
+            </el-table>
+          </template>
         </div>
       </el-col>
     </el-row>
@@ -349,19 +330,6 @@ const committeeOrder = computed(() => stats.value?.committee_order || [])
 /* 榜单数据 */
 const classPositions = computed(() => toRanked(stats.value?.class_positions))
 const leaguePositions = computed(() => toRanked(stats.value?.league_positions))
-
-/* 键值行：把「一整块 100%」的三张饼压成文字 */
-function fmtDist(obj) {
-  const list = toRanked(obj)
-  return list.length ? list.map((i) => `${i.name} ${i.value}`).join(' · ') : '—'
-}
-
-const infoRows = computed(() => [
-  { label: '考生类别', value: fmtDist(stats.value?.exam_category) },
-  { label: '科类', value: fmtDist(stats.value?.subject_type) },
-  { label: '录取批次', value: fmtDist(stats.value?.admission_batch) },
-  { label: '贫困生', value: fmtDist(stats.value?.poor_student) }
-])
 
 const overviewCards = computed(() => ([
   { label: '总人数', value: total.value, color: CHART_PALETTE[0] },
@@ -707,34 +675,6 @@ onBeforeUnmount(() => {
   font-size: 12px;
   color: var(--el-text-color-placeholder);
   padding: 6px 0;
-}
-
-/* 键值面板：替代「一整块 100%」的饼图 */
-.kv-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-  gap: 12px;
-}
-
-.kv-item {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 12px 16px;
-  border-radius: 12px;
-  background: var(--el-fill-color-lighter);
-  border: 1px solid var(--app-outline);
-}
-
-.kv-label {
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-}
-
-.kv-value {
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--el-text-color-primary);
 }
 
 /* 手机上屏幕窄，缩一缩内边距和图表高度，少滚动几屏 */

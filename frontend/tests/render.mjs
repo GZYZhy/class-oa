@@ -291,8 +291,8 @@ console.log('\n▶ 多端布局与弱网反馈')
   const dash = readFileSync(`${ROOT}/src/views/Dashboard.vue`, 'utf8')
   check(dash.includes('noticesLoading') && dash.includes('notice-skeleton-row'),
     '通知加载中占住三行骨架，避免先塌一块再弹出来')
-  check(dash.includes('statsError') && dash.includes('loadStats'),
-    '统计失败给一句实话，并且能只重试这一路')
+  check(dash.includes('noticesError') && dash.includes('loadNotices'),
+    '通知失败可以单独重试')
   check(readFileSync(`${ROOT}/src/utils/markdown.js`, 'utf8').includes('loading="lazy"'),
     '正文图片懒加载，不为了下面一张图堵住整篇')
 
@@ -2876,8 +2876,8 @@ console.log('\n▶ 首页：统计卡已移除')
   const src = readFileSync(`${ROOT}/src/views/Dashboard.vue`, 'utf8')
   check(!src.includes('stat-card') && !src.includes('stat-label'),
     '四张统计小卡片已移除')
-  check(src.includes('genderChartRef') && src.includes('性别分布'),
-    '性别分布图仍然保留')
+  check(!src.includes('genderChartRef') && !src.includes('性别分布</h3>') && src.includes('最近通知'),
+    '首页性别图替换为最近通知')
 }
 
 console.log('\n▶ 首页：品牌标签、快捷入口、最新通知')
@@ -2896,7 +2896,7 @@ console.log('\n▶ 首页：品牌标签、快捷入口、最新通知')
   // 最新通知
   check(/getNotices\(\{ limit: NOTICE_COUNT \}\)/.test(src),
     '通知按条数取，不是取回来再切片（每条都带整篇 Markdown 正文）')
-  check(/v-else-if="notices\.length"/.test(src), '没有通知就整块不显示')
+  check(src.includes('class="notice-empty">暂无通知'), '没有通知时保留同尺寸的空卡片')
   check(/v-if="noticesLoading"/.test(src) && src.includes('notice-skeleton-row'),
     '通知还在路上时先占三行骨架，不显示假空状态')
   check(/v-if="userStore\.isLogin && !item\.is_read"/.test(src),
@@ -2920,6 +2920,22 @@ console.log('\n▶ 首页：品牌标签、快捷入口、最新通知')
   check(flags(aboutMeta).public, '关于班级路由不需要登录')
   check(/\{ path: '\/about', title: '关于班级', icon: 'InfoFilled', public: true \}/.test(app),
     '游客的侧边菜单里有「关于班级」')
+}
+
+console.log('\n▶ 首页事务空状态与统一快捷入口')
+{
+  const { html } = await renderPatched('/src/components/DashboardWork.vue', 'onMounted(load)', `
+    loading.value = false
+  `)
+  const src = readFileSync(`${ROOT}/src/components/DashboardWork.vue`, 'utf8')
+  check(html.includes('都完成啦，真棒！') && html.includes('暂时没有投票、收集和待补正的申请'), '近期事项显示新的完成提示')
+  // 空态文案本身能渲染到，但「查看本周日程」是个 router-link ——
+  // 测试桩没装 vue-router，它整段渲染成空注释（同文件里其它链接也都只断源码）
+  check(html.includes('今天暂无日程，休息一下~') && src.includes('>查看本周日程<'),
+    '今日日程空态保留周日程入口')
+  check(src.includes('>我的消息<') && src.includes('>办事中心<')
+    && !src.includes('查看消息') && !src.includes('查看申请'),
+  '快捷入口统一为消息和办事中心')
 }
 
 console.log('\n▶ 分类统计：概览卡点开是哪些人')
@@ -4892,8 +4908,8 @@ console.log('\n▶ 弱网首屏：图表库按需且不挡首页，图标不整�
     `图表类型与交互组件都注册了（缺：${modules.filter((m) => !useBlock.includes(m)).join(', ') || '无'}）`)
 
   const dashSrc = readFileSync(`${ROOT}/src/views/Dashboard.vue`, 'utf8')
-  check(/await import\('@\/utils\/chart'\)/.test(dashSrc),
-    '首页动态引入图表库 —— 人数、生日条幅、最新通知不必等它')
+  check(!dashSrc.includes("@/utils/chart"),
+    '首页移除性别图后不再下载图表库')
   check(!/^\s*import .*'echarts/m.test(dashSrc), '首页顶部没有静态引图表库（那样整页都得等它下完）')
 
   // 分类统计页是懒加载路由，静态引入没有代价；但也得从同一个按需模块拿
@@ -4942,15 +4958,15 @@ console.log('\n▶ 弱网首屏：图表库按需且不挡首页，图标不整�
   check(missing.length === 0,
     `用到的 ${referenced.size} 个图标都登记了（缺：${missing.map(([n, p]) => `${n}@${p}`).join(', ') || '无'}）`)
 
-  // 首页顺势改成真渲染了：图表库动态引入之后，SSR 这条路上根本不会去加载它，
-  // 于是这一页原先「只能断源码」的限制没了，能断到真渲染出来的文案
+  // 首页现在完全不引图表库（性别图已移除），SSR 这条路上自然也不会加载它，
+  // 于是这一页能直接真渲染、断到用户看得见的文案
   const { html, warns } = await render('/src/views/Dashboard.vue')
   const body = stripComments(html)
   check(body.includes('class="dashboard"'), '首页真渲染出来了（图表库动态引入之前这一页渲染不了）')
-  // 图表容器：SSR 里当然是空的（数据要等接口，图要等图表库），
-  // 但容器在不在决定了图有没有地方画 —— 容器被 v-if 掉的话客户端也补不回来。
-  // 政治面貌那张饼图已换成天气卡，所以只剩性别这一个容器
-  check((body.match(/chart-container/g) || []).length === 1, '性别饼图容器还在（政治面貌已换成天气卡）')
+  // 性别图已从首页移除（换成最近通知），页面不再需要任何图表容器 ——
+  // 也没有图表库要等，这条同时说明首页彻底不依赖 ECharts
+  check(!body.includes('chart-container'), '首页不再有图表容器（性别图已移除）')
+  check(body.includes('最近通知'), '首页有最近通知卡')
   // 天气卡：SSR 时 weather 还是 null，走的是「未配置/取不到」那条占位分支，
   // 卡片本身必须渲染出来，否则客户端拿到数据也没地方放
   check(body.includes('weather-card') && body.includes('weather-body'),
@@ -7359,10 +7375,8 @@ console.log('\n▶ 首屏骨架、图表按需与资料卡栅格')
   check(!/id="app"><\/div>/.test(indexHtml), '骨架就在 #app 里，Vue 挂载时自然替换')
 
   const dashboard = readFileSync(`${ROOT}/src/views/Dashboard.vue`, 'utf8')
-  check(dashboard.includes('IntersectionObserver') &&
-    dashboard.includes('watchChart()') &&
-    dashboard.includes("rootMargin: '240px 0px'"),
-  'ECharts 等图表滚到可视范围再下载，不跟首屏抢带宽')
+  check(!dashboard.includes('watchChart()') && !dashboard.includes("@/utils/chart"),
+  '首页无需加载图表库')
 
   const downloads = readFileSync(`${ROOT}/src/views/Downloads.vue`, 'utf8')
   check(downloads.includes('class="resource-grid"') &&
@@ -7423,7 +7437,7 @@ console.log('\n▶ 加载失败时有重试入口，不能被当成空列表')
     tasksError.value = '近期事项暂时无法完整加载'
   `)
   check(work.html.includes('近期事项暂时无法完整加载') && work.html.includes('重新加载'), '首页部分请求失败时明确说明并提供重试')
-  check(!work.html.includes('近期没有需要参与的事项'), '汇总失败时不声称所有事项已处理')
+  check(!work.html.includes('都完成啦，真棒！'), '汇总失败时不声称所有事项已处理')
 
   const workSrc = readFileSync(`${ROOT}src/components/DashboardWork.vue`, 'utf8')
   check(workSrc.includes('tasks.slice(0, 2)'),

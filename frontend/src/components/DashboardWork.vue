@@ -5,19 +5,10 @@
         <el-icon><Message /></el-icon>
         <span>我的消息</span>
         <strong v-if="badges.counts.inbox_unread">{{ badges.counts.inbox_unread }} 条未读</strong>
-        <span v-else class="summary-muted">查看消息</span>
         <el-icon><ArrowRight /></el-icon>
       </router-link>
-      <router-link v-if="user.isCommittee" to="/review" class="summary-link">
-        <el-icon><Checked /></el-icon>
-        <span>审核审批</span>
-        <strong v-if="badges.counts.review_pending">{{ badges.counts.review_pending }} 项待处理</strong>
-        <span v-else class="summary-muted">查看申请</span>
-        <el-icon><ArrowRight /></el-icon>
-      </router-link>
-      <router-link v-else-if="!user.isExternal" to="/my-info?tab=workspace" class="summary-link">
-        <el-icon><Document /></el-icon><span>我的办件</span>
-        <span class="summary-muted">查看进度</span><el-icon><ArrowRight /></el-icon>
+      <router-link to="/service" class="summary-link">
+        <el-icon><Document /></el-icon><span>办事中心</span><el-icon><ArrowRight /></el-icon>
       </router-link>
     </div>
 
@@ -45,8 +36,8 @@
         </ul>
         <div v-else class="work-empty">
           <el-icon><CircleCheck /></el-icon>
-          <strong>近期没有需要参与的事项</strong>
-          <span>进行中的投票、收集和需要补正的申请会显示在这里。</span>
+          <strong>都完成啦，真棒！</strong>
+          <span class="work-empty-description">暂时没有投票、收集和待补正的申请</span>
         </div>
         <router-link v-if="tasks.length > 2" to="/vote" class="work-more">查看其他事项</router-link>
         <p v-if="hasMore" class="work-note">这里只汇总最近发布的事项，历史记录可在对应页面查看。</p>
@@ -72,7 +63,7 @@
         </ul>
         <div v-else class="work-empty">
           <el-icon><Calendar /></el-icon>
-          <strong>今天暂无日程安排</strong>
+          <strong>今天暂无日程，休息一下~</strong>
           <router-link to="/schedule">查看本周日程</router-link>
         </div>
       </section>
@@ -159,8 +150,8 @@ watch(() => user.info?.student_no, load)
 }
 .work-summary {
   display: grid;
-  /* 和下面两栏同一条分隔线，否则「审核审批」会比「今日日程」偏左 */
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  /* 快捷入口与下方两栏保持同一条中线。 */
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   border-bottom: 1px solid var(--app-outline);
   background: var(--app-inset-bg);
 }
@@ -189,17 +180,12 @@ watch(() => user.info?.student_no, load)
   color: var(--el-color-primary);
   margin-left: auto;
 }
-.summary-muted {
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-  margin-left: auto;
-}
 .work-columns {
   display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .work-columns {
-  align-items: start;
+  align-items: stretch;
 }
 .work-section {
   display: flex;
@@ -292,10 +278,12 @@ watch(() => user.info?.student_no, load)
   padding: 8px 0 8px 8px;
 }
 .work-empty {
-  min-height: 76px;
+  min-height: 160px;
+  flex: 1;
+  text-align: center;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
   justify-content: center;
   gap: 6px;
 }
@@ -313,6 +301,7 @@ watch(() => user.info?.student_no, load)
   line-height: 1.8;
   text-decoration: none;
 }
+.work-empty-description { font-weight: 600; }
 .agenda-list li {
   display: flex;
   gap: 16px;
@@ -358,7 +347,7 @@ watch(() => user.info?.student_no, load)
   background: var(--el-fill-color-light);
   border-radius: 7px;
 }
-@media (max-width: 900px) {
+@media (max-width: 900px) and (orientation: portrait) {
   .work-columns {
     grid-template-columns: 1fr;
   }
@@ -367,7 +356,7 @@ watch(() => user.info?.student_no, load)
     border-top: 1px solid var(--app-outline);
   }
   .work-empty {
-    min-height: 70px;
+    min-height: 120px;
   }
 }
 @media (max-width: 520px) {

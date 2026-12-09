@@ -59,59 +59,47 @@
 
     <DashboardWork v-if="userStore.resolved && userStore.isLogin" />
 
-    <!-- 最新通知：接口本来就公开，游客也看得见。
-         未读圆点必须绑在登录态上 —— 后端对游客恒返回 is_read=false，
-         不判断的话游客页会整列都是红点。
-         加载中先占住三行骨架：弱网下「先空一块、再突然长出来」比慢更晃眼 -->
-    <div v-if="noticesLoading" class="page-card notice-card" aria-busy="true">
-      <div class="card-head">
-        <h3 class="page-title">最新通知</h3>
-      </div>
-      <ul class="notice-list">
-        <li v-for="n in 3" :key="n" class="notice-skeleton-row" />
-      </ul>
-    </div>
-
-    <div v-else-if="noticesError" class="page-card notice-card">
-      <h3 class="page-title">最新通知</h3>
-      <ListFeedback :error="noticesError" :loading="noticesLoading" @retry="loadNotices" />
-    </div>
-
-    <div v-else-if="notices.length" class="page-card notice-card">
-      <div class="card-head">
-        <h3 class="page-title">最新通知</h3>
-        <router-link to="/notices" class="more-link">
-          更多<el-icon><ArrowRight /></el-icon>
-        </router-link>
-      </div>
-      <ul class="notice-list">
-        <li v-for="item in notices" :key="item.id">
-          <!-- 点一条直接定位到那一篇（通知页认 ?id=，见 utils/notice.js） -->
-          <router-link :to="`/notices?id=${item.id}`" class="notice-item">
-            <span v-if="userStore.isLogin && !item.is_read" class="notice-dot" title="未读" />
-            <span class="notice-title">{{ item.title }}</span>
-            <span class="notice-date">{{ item.publish_date }}</span>
-          </router-link>
-        </li>
-      </ul>
-    </div>
-
-    <!-- 统计没拿到时不说「0 人」：那是假数据。给一句实话 + 重试 -->
-    <div v-if="statsError" class="stats-error">
-      <el-icon><Warning /></el-icon>
-      <span>首页数据没加载出来，可能是网络不稳</span>
-      <el-button link type="primary" size="small" :loading="statsLoading" @click="loadStats">
-        重试
-      </el-button>
-    </div>
-
-    <!-- 性别分布 + 天气：天气卡替代了原来的政治面貌饼图 -->
-    <el-row :gutter="20" style="margin-top: 24px;">
+    <!-- 最近通知与天气各占一半，通知取代原性别分布卡。 -->
+    <el-row :gutter="20" class="overview-row">
       <el-col :xs="24" :md="12">
-        <div class="page-card chart-card">
-          <h3 class="page-title">性别分布</h3>
-          <div ref="genderChartRef" class="chart-container"></div>
+        <!-- 最近通知：接口本来就公开，游客也看得见。
+             未读圆点必须绑在登录态上 —— 后端对游客恒返回 is_read=false，
+             不判断的话游客页会整列都是红点。
+             加载中先占住三行骨架：弱网下「先空一块、再突然长出来」比慢更晃眼 -->
+        <div v-if="noticesLoading" class="page-card notice-card" aria-busy="true">
+          <div class="card-head">
+            <h3 class="page-title">最近通知</h3>
+          </div>
+          <ul class="notice-list">
+            <li v-for="n in 3" :key="n" class="notice-skeleton-row" />
+          </ul>
         </div>
+
+        <div v-else-if="noticesError" class="page-card notice-card">
+          <h3 class="page-title">最近通知</h3>
+          <ListFeedback :error="noticesError" :loading="noticesLoading" @retry="loadNotices" />
+        </div>
+
+        <div v-else class="page-card notice-card">
+          <div class="card-head">
+            <h3 class="page-title">最近通知</h3>
+            <router-link to="/notices" class="more-link">
+              更多<el-icon><ArrowRight /></el-icon>
+            </router-link>
+          </div>
+          <ul v-if="notices.length" class="notice-list">
+            <li v-for="item in notices" :key="item.id">
+              <!-- 点一条直接定位到那一篇（通知页认 ?id=，见 utils/notice.js） -->
+              <router-link :to="`/notices?id=${item.id}`" class="notice-item">
+                <span v-if="userStore.isLogin && !item.is_read" class="notice-dot" title="未读" />
+                <span class="notice-title">{{ item.title }}</span>
+                <span class="notice-date">{{ item.publish_date }}</span>
+              </router-link>
+            </li>
+          </ul>
+          <div v-else class="notice-empty">暂无通知</div>
+        </div>
+
       </el-col>
       <el-col :xs="24" :md="12">
         <!-- 整卡可点：有新窗口打开天气网站。位置名/经纬度/跳转地址/数据源都在
@@ -200,9 +188,9 @@
 
 <script setup>
 import ListFeedback from '@/components/ListFeedback.vue'
-import { ref, computed, defineAsyncComponent, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
+import { ref, computed, defineAsyncComponent, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { getPublicSummary, getDailyQuote } from '@/api/auth'
+import { getDailyQuote } from '@/api/auth'
 import { getBirthdayToday } from '@/api/birthday'
 import { getWeather } from '@/api/weather'
 import { getNotices } from '@/api/notice'
@@ -244,10 +232,6 @@ watch(
   { immediate: true }
 )
 
-const stats = ref(null)
-// 首页统计的加载/失败：弱网下「0 人」是假数据，宁可显示骨架或一句实话
-const statsLoading = ref(true)
-const statsError = ref(false)
 // 今日生日条幅数据；null 表示还没取到或今天没人过生日（两种情况都不显示）
 const birthday = ref(null)
 // 首页只放最新几条；空数组时整块不渲染
@@ -256,15 +240,11 @@ const notices = ref([])
 const noticesLoading = ref(true)
 const noticesError = ref('')
 
-/** 首页「最新通知」要几条。
+/** 首页「最近通知」要几条。
  *
  * 后端列表接口有 limit 参数，**只取这么多、不是取回来再切片** —— 每条通知都带着
  * 整篇 Markdown 正文，首页为 5 行标题拉回全班历来通知的全文不划算 */
 const NOTICE_COUNT = 5
-
-const genderChartRef = ref(null)
-
-let genderChart = null
 
 // 天气卡：null = 还在路上；回来之后由后端给的 state 决定怎么显示
 const weather = ref(null)
@@ -307,10 +287,6 @@ async function loadWeather() {
     // 接口本身挂了也当作「暂时取不到」：卡片留在原处，不弹错、不影响页面上其它内容
     weather.value = { state: 'error', site_url: '' }
   }
-  // 天气数据一到，右卡会长高（多出明日 + 逐小时），左卡跟着被拉伸 ——
-  // 图表容器尺寸变了，得让 ECharts 重新量一次，否则饼图还按旧高度画
-  await nextTick()
-  genderChart?.resize()
 }
 
 /** 点整卡新开天气网站。没配 WEATHER_SITE_URL 时不可点（见模板上的 clickable） */
@@ -320,130 +296,28 @@ function openWeatherSite() {
   window.open(url, '_blank', 'noopener,noreferrer')
 }
 
-// 图表模块。**故意不在文件顶部 import** —— 它是首屏最重的一件，
-// 动态引进来才能让统计数字先出来（见下面 loadData 里那段注释）。
-// 取回来的是 { default: echarts, renderDonut, ... }，环形图直接调共用的那个，
-// 与分类统计页同一套配色和样式（同是「人数占比」，两页不该长成两家）
-let chartKit = null
-let chartObserver = null
-let chartPending = false
-
-const toList = (obj) => Object.entries(obj || {}).map(([name, value]) => ({ name, value }))
-
-/** 画/重画性别环。颜色随主题，所以切深浅模式时也要再走一遍 */
-function renderCharts() {
-  if (!chartKit || !genderChartRef.value) return
-  genderChart?.dispose()
-  genderChart = chartKit.renderDonut(genderChartRef.value, toList(stats.value?.gender))
-}
-
-/** 真正去下载 ECharts 并画第一版 */
-async function loadChart() {
-  if (chartKit || chartPending) return
-  chartPending = true
-  try {
-    chartKit = await import('@/utils/chart')
-    renderCharts()
-  } finally {
-    chartPending = false
-  }
-}
-
-/**
- * 等图表滚到可视区域（或离屏幕 240px）再下载 ECharts。
- *
- * 它是首屏最重的一件（压缩后仍有一百多 KB），而且首页那张性别环在手机上
- * 本来就在首屏之外；弱网下提前下载会跟统计、天气、通知抢带宽。等用户真
- * 滚到那里再取，首屏能更快出内容。
- */
-function watchChart() {
-  if (chartKit || chartPending || !genderChartRef.value) return
-  if (!('IntersectionObserver' in window)) {
-    loadChart()
-    return
-  }
-  chartObserver = new IntersectionObserver((entries) => {
-    if (!entries.some((entry) => entry.isIntersecting)) return
-    chartObserver?.disconnect()
-    chartObserver = null
-    loadChart()
-  }, { rootMargin: '240px 0px' })
-  chartObserver.observe(genderChartRef.value)
-}
-
-/**
- * 首页统计
- *
- * 单独拆出来是为了「失败后重试」只重拉这一路：天气、通知、图表都不用跟着重跑。
- * 失败时保留 stats=null，模板显示「—」而不是 0 —— 弱网下「0 人」是假数据，
- * 会让人以为班里真没人。
- */
-async function loadStats() {
-  statsLoading.value = true
-  statsError.value = false
-  try {
-    // 首页走公开摘要接口：无需登录，且不含任何敏感字段
-    stats.value = await getPublicSummary()
-    // 图表已经加载过的话，重试成功后要跟着换数据（否则环图停在旧的）
-    renderCharts()
-  } catch (e) {
-    statsError.value = true
-  } finally {
-    statsLoading.value = false
-  }
-}
-
 async function loadNotices() {
   noticesLoading.value = true
   noticesError.value = ''
   try {
     notices.value = await getNotices({ limit: NOTICE_COUNT })
   } catch (e) {
-    noticesError.value = '最新通知加载失败'
+    noticesError.value = '最近通知加载失败'
   } finally {
     noticesLoading.value = false
   }
 }
 
 async function loadData() {
-  // 天气先发出去，**不等它**：它最坏要等后端 3 秒超时，
-  // 串进下面的 await 链会把人数、通知、图表一起拖住
+  // 各区块独立加载，天气慢或失败不会阻塞通知。
   loadWeather()
-
-  // 各区块独立加载，统计接口变慢时仍可先阅读通知。
   await Promise.allSettled([
-    loadStats(),
     getBirthdayToday().then((today) => { birthday.value = today }),
     loadNotices()
   ])
-
-  await nextTick()
-
-  // 上面几个 await 一到手，人数、生日条幅、最新通知已经渲染出来了。
-  // 图表库不在这里等：先观察容器，滚到可视范围再下载（见 watchChart）。
-  watchChart()
 }
 
-function onResize() {
-  genderChart?.resize()
-}
-
-// 深浅模式切换时重画：ECharts 的配色是 init 时从 CSS 变量读的，不重画就停在旧主题
-let themeObserver = null
-
-onMounted(() => {
-  loadData()
-  window.addEventListener('resize', onResize)
-  themeObserver = new MutationObserver(() => renderCharts())
-  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
-})
-
-onBeforeUnmount(() => {
-  window.removeEventListener('resize', onResize)
-  themeObserver?.disconnect()
-  chartObserver?.disconnect()
-  genderChart?.dispose()
-})
+onMounted(loadData)
 </script>
 
 <style scoped>
@@ -624,10 +498,9 @@ onBeforeUnmount(() => {
   opacity: 0.92;
 }
 
-/* 最新通知跟在统计卡后面，间距和图表那行保持一致 */
-.notice-card {
-  margin-top: 20px;
-}
+.overview-row { margin-top: 24px; row-gap: 20px; }
+.notice-card { min-height: 328px; height: 100%; display: flex; flex-direction: column; }
+.notice-empty { flex: 1; display: grid; place-items: center; min-height: 180px; color: var(--el-text-color-secondary); font-size: 14px; }
 
 /* 卡片标题 + 右侧「更多」：标题自带的 margin-bottom 会把这一行撑高，
    这里交给 flex 对齐，margin 压掉 */
@@ -708,34 +581,13 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 
-.chart-container {
-  width: 100%;
-  height: 280px;
-}
-
-/* 同一行里的两张卡等高：右卡高度由内容决定，左卡跟着拉满，图表容器吃掉剩余高度。
-   height:100% 能生效是因为 .el-row 是 flex，.el-col 默认被拉伸 */
-.chart-card,
-.weather-card {
-  height: 100%;
-}
-
-.chart-card {
-  display: flex;
-  flex-direction: column;
-}
-
-.chart-card .chart-container {
-  flex: 1;
-  min-height: 280px;
-}
-
 /* ============ 天气卡 ============
-   占的格子原来放政治面貌饼图。高度不写死：右卡由内容（含逐小时横条）撑开，
-   左卡跟着拉满，两卡始终等高 */
+   和左边的最近通知同处一行：高度不写死，由内容（含逐小时横条）撑开，
+   左卡 height:100% 跟着拉满，两卡始终等高 */
 .weather-card {
   display: flex;
   flex-direction: column;
+  height: 100%;
 }
 
 .weather-card.clickable {
@@ -982,12 +834,7 @@ onBeforeUnmount(() => {
     font-size: 13px;
   }
 
-          .chart-container {
-    min-height: 220px;
-  }
-
-  /* 天气卡跟着图表一起收，两个卡片在手机上一上一下，高度对不齐没人看得出来，
-     但也别占太多屏 */
+  /* 手机中适当压缩天气内容高度。 */
   .weather-body {
     min-height: 200px;
   }
