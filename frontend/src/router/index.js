@@ -67,6 +67,18 @@ const routes = [
     meta: { title: '系统管理', role: 'admin' }
   },
   {
+    path: '/admin-security',
+    name: 'AdminSecurity',
+    component: () => import('@/views/AdminSecurity.vue'),
+    meta: { title: '安全审计', role: 'admin' }
+  },
+  {
+    path: '/admin-ops',
+    name: 'AdminOps',
+    component: () => import('@/views/AdminOps.vue'),
+    meta: { title: '运行维护', role: 'admin' }
+  },
+  {
     path: '/notices',
     name: 'Notices',
     component: () => import('@/views/Notices.vue'),

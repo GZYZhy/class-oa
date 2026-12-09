@@ -285,7 +285,9 @@ const MENU_GROUPS = [
   {
     title: '系统管理',
     items: [
-      { path: '/admin', title: '系统管理', icon: 'Setting', role: 'admin' }
+      { path: '/admin', title: '系统管理', icon: 'Setting', role: 'admin' },
+      { path: '/admin-security', title: '安全审计', icon: 'Lock', role: 'admin' },
+      { path: '/admin-ops', title: '运行维护', icon: 'Monitor', role: 'admin' }
     ]
   }
 ]
