@@ -3,21 +3,28 @@
     append-to-body
     v-model="visible"
     title="全勤名单"
-    width="620px"
+    width="min(620px, calc(100vw - 24px))"
     destroy-on-close
   >
     <div class="fa-toolbar">
-      <el-date-picker
-        v-model="range"
-        type="daterange"
-        value-format="YYYY-MM-DD"
-        range-separator="至"
-        start-placeholder="开始日期"
-        end-placeholder="结束日期"
-      />
-      <el-checkbox v-model="lateCounts">迟到算全勤</el-checkbox>
-      <el-checkbox v-model="leaveCounts">请假算全勤</el-checkbox>
-      <el-button type="primary" :loading="loading" @click="load">统计</el-button>
+      <div class="fa-range">
+        <span class="fa-label">统计周期</span>
+        <el-date-picker
+          v-model="range"
+          type="daterange"
+          value-format="YYYY-MM-DD"
+          range-separator="至"
+          start-placeholder="开始日期"
+          end-placeholder="结束日期"
+        />
+      </div>
+      <div class="fa-settings">
+        <div class="fa-options">
+          <el-checkbox v-model="lateCounts">迟到算全勤</el-checkbox>
+          <el-checkbox v-model="leaveCounts">请假算全勤</el-checkbox>
+        </div>
+        <el-button type="primary" :loading="loading" @click="load">统计</el-button>
+      </div>
     </div>
 
     <div v-loading="loading" class="fa-body">
@@ -135,13 +142,14 @@ watch(() => props.modelValue, (open) => {
 </script>
 
 <style scoped>
-.fa-toolbar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-bottom: 14px;
-}
+.fa-toolbar { display: grid; gap: 12px; margin-bottom: 16px; }
+.fa-range { display: grid; gap: 8px; min-width: 0; }
+.fa-label { color: var(--el-text-color-secondary); font-size: 13px; }
+.fa-range :deep(.el-date-editor) { width: 100%; min-width: 0; box-sizing: border-box; }
+.fa-settings { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.fa-options { display: flex; flex-wrap: wrap; gap: 4px 20px; }
+.fa-options .el-checkbox { margin-right: 0; }
+.fa-settings > .el-button { flex-shrink: 0; }
 .fa-body {
   min-height: 180px;
 }
