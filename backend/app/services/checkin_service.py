@@ -195,6 +195,7 @@ def finalize_checkin(db: Session, checkin: Checkin) -> bool:
     record = AttendanceRecord(
         call_date=reference.date(),
         scope=scope,
+        scope_label_snapshot=checkin.scope_label_snapshot or f"{len(targets)}人",
         called_at=reference,
         operator_no=checkin.created_by_no,
         operator_name=checkin.created_by_name,

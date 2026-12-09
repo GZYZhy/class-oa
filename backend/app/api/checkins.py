@@ -37,6 +37,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..config import resolve_session_secret, settings
+from ..services.attendance_scope import target_scope
 from ..database import get_db
 from ..models import AttendanceItem, Checkin, CheckinTarget, Student, User
 from ..schemas import (
@@ -608,6 +609,7 @@ def create_checkin(
         radius_m=location.radius_m if location else None,
         location_name=location.name.strip() if location else "",
     )
+    checkin.scope_label_snapshot = target_scope(db, nos)
     db.add(checkin)
     db.flush()   # 拿到自增 id，targets 要用
 

@@ -17,6 +17,8 @@ from .database import SessionLocal, engine
 
 # 需要补的列：(表名, 列名, 列定义)。新库由 create_all 直接建全，这里只服务老库
 CHECKIN_PERIOD_COLUMNS = [
+    ("attendance_records", "scope_label_snapshot", "VARCHAR(20)"),
+    ("checkins", "scope_label_snapshot", "VARCHAR(20)"),
     ("attendance_records", "class_size_at_import", "INTEGER"),
     ("checkins", "mode", "VARCHAR(20) NOT NULL DEFAULT 'fixed'"),
     ("checkins", "qr_interval", "INTEGER NOT NULL DEFAULT 30"),
@@ -559,6 +561,29 @@ def _migrate_checkin_periods() -> None:
                 print(f"[迁移] 已补列 {table}.{column}", flush=True)
 
 
+def _backfill_attendance_scopes() -> None:
+    from sqlalchemy.orm import Session
+    from .models import AttendanceRecord, AttendanceItem, Checkin, CheckinTarget, Student
+    from .services.attendance_scope import manual_scope, target_scope
+    with Session(engine) as db:
+        for checkin in db.query(Checkin).filter(Checkin.scope_label_snapshot.is_(None)):
+            numbers = [no for no, in db.query(CheckinTarget.student_no).filter_by(checkin_id=checkin.id)]
+            checkin.scope_label_snapshot = target_scope(db, numbers)
+            if checkin.attendance_record_id:
+                record = db.get(AttendanceRecord, checkin.attendance_record_id)
+                if record and record.scope_label_snapshot is None:
+                    record.scope_label_snapshot = checkin.scope_label_snapshot
+        class_size = db.query(Student).count()
+        for record in db.query(AttendanceRecord).filter(AttendanceRecord.scope_label_snapshot.is_(None)):
+            total = db.query(AttendanceItem).filter_by(record_id=record.id).count()
+            if record.import_batch_id or record.scope == '导入':
+                record.class_size_at_import = class_size
+                record.scope_label_snapshot = '全班' if total == class_size else f'{total}人'
+            else:
+                record.scope_label_snapshot = manual_scope(record.scope, total)
+        db.commit()
+
+
 def run_migrations() -> None:
     """补齐老库缺失的列；新库上什么都不做"""
     _migrate_checkin_periods()
@@ -600,6 +625,7 @@ def run_migrations() -> None:
             f"[迁移] {engine.dialect.name} 日程关联列及收集上传数量已检查，其余历史补列跳过",
             flush=True,
         )
+        _backfill_attendance_scopes()
         return
 
     seed_needed = False
@@ -676,3 +702,5 @@ def run_migrations() -> None:
         _apply_schedule_batch_all_fix(conn)
 
         _rebuild_leave_table(conn)
+
+    _backfill_attendance_scopes()
