@@ -357,7 +357,7 @@ const detail = ref({ items: [], call_date: '', scope: '' })
 
 const detailTitle = computed(() => {
   if (!detail.value.id) return '点名明细'
-  if (detail.value.scope_label === '导入') return `${detail.value.call_date} 导入明细`
+  if (detail.value.scope === '导入') return `${detail.value.call_date} ${detail.value.scope_label} 导入明细`
   return `${detail.value.call_date} ${detail.value.scope_label || detail.value.scope} 点名明细`
 })
 

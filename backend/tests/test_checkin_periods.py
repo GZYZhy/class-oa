@@ -138,6 +138,7 @@ def test_old_database_migration_is_idempotent(monkeypatch):
     with engine.begin() as conn:
         conn.execute(text("INSERT INTO checkins (id,code,title,end_at) VALUES (1,'old','旧签到','2026-12-09 17:50:00')"))
         conn.execute(text("INSERT INTO checkin_targets (id,checkin_id,student_no,signed_at) VALUES (1,1,'old','2026-12-09 17:49:00')"))
+        conn.execute(text("INSERT INTO attendance_records (id,scope) VALUES (1,'导入')"))
         for table,column,_ in migrations.CHECKIN_PERIOD_COLUMNS:
             conn.execute(text(f'ALTER TABLE {table} DROP COLUMN {column}'))
     monkeypatch.setattr(migrations,'engine',engine)
@@ -146,6 +147,7 @@ def test_old_database_migration_is_idempotent(monkeypatch):
     with engine.connect() as conn:
         assert conn.execute(text('SELECT grace_minutes,late_minutes,mode,qr_interval,qr_version FROM checkins')).one() == (0,0,'fixed',30,1)
         assert conn.execute(text('SELECT arrival_at,attendance_status FROM checkin_targets')).one() == (None,'present')
+        assert conn.execute(text('SELECT class_size_at_import FROM attendance_records')).scalar() is None
     engine.dispose()
 
 

@@ -381,7 +381,7 @@ GET /api/attendance
 | `items[].id` | integer | 是 | — |
 | `items[].call_date` | string (date) | 是 | — |
 | `items[].scope` | string | 是 | — |
-| `items[].scope_label` | string | 否 | 默认：`""` |
+| `items[].scope_label` | string | 否 | 范围简语；导入考勤按导入时班级总人数判断，全员为全班，其余为N人；默认：`""` |
 | `items[].called_at` | string (date-time) / null | 否 | — |
 | `items[].operator_no` | string | 否 | 默认：`""` |
 | `items[].operator_name` | string | 否 | 默认：`""` |
@@ -440,7 +440,7 @@ POST /api/attendance
 | `id` | integer | 是 | — |
 | `call_date` | string (date) | 是 | — |
 | `scope` | string | 是 | — |
-| `scope_label` | string | 否 | 默认：`""` |
+| `scope_label` | string | 否 | 范围简语；导入考勤按导入时班级总人数判断，全员为全班，其余为N人；默认：`""` |
 | `called_at` | string (date-time) / null | 否 | — |
 | `operator_no` | string | 否 | 默认：`""` |
 | `operator_name` | string | 否 | 默认：`""` |
@@ -507,7 +507,7 @@ POST /api/attendance/{record_id}/records
 | `id` | integer | 是 | — |
 | `call_date` | string (date) | 是 | — |
 | `scope` | string | 是 | — |
-| `scope_label` | string | 否 | 默认：`""` |
+| `scope_label` | string | 否 | 范围简语；导入考勤按导入时班级总人数判断，全员为全班，其余为N人；默认：`""` |
 | `called_at` | string (date-time) / null | 否 | — |
 | `operator_no` | string | 否 | 默认：`""` |
 | `operator_name` | string | 否 | 默认：`""` |
@@ -623,7 +623,7 @@ GET /api/attendance/{record_id}
 | `id` | integer | 是 | — |
 | `call_date` | string (date) | 是 | — |
 | `scope` | string | 是 | — |
-| `scope_label` | string | 否 | 默认：`""` |
+| `scope_label` | string | 否 | 范围简语；导入考勤按导入时班级总人数判断，全员为全班，其余为N人；默认：`""` |
 | `called_at` | string (date-time) / null | 否 | — |
 | `operator_no` | string | 否 | 默认：`""` |
 | `operator_name` | string | 否 | 默认：`""` |
@@ -681,7 +681,7 @@ PATCH /api/attendance/{record_id}
 | `id` | integer | 是 | — |
 | `call_date` | string (date) | 是 | — |
 | `scope` | string | 是 | — |
-| `scope_label` | string | 否 | 默认：`""` |
+| `scope_label` | string | 否 | 范围简语；导入考勤按导入时班级总人数判断，全员为全班，其余为N人；默认：`""` |
 | `called_at` | string (date-time) / null | 否 | — |
 | `operator_no` | string | 否 | 默认：`""` |
 | `operator_name` | string | 否 | 默认：`""` |
@@ -766,7 +766,7 @@ PATCH /api/attendance/{record_id}/items/{student_no}
 | `id` | integer | 是 | — |
 | `call_date` | string (date) | 是 | — |
 | `scope` | string | 是 | — |
-| `scope_label` | string | 否 | 默认：`""` |
+| `scope_label` | string | 否 | 范围简语；导入考勤按导入时班级总人数判断，全员为全班，其余为N人；默认：`""` |
 | `called_at` | string (date-time) / null | 否 | — |
 | `operator_no` | string | 否 | 默认：`""` |
 | `operator_name` | string | 否 | 默认：`""` |

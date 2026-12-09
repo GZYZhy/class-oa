@@ -17,6 +17,7 @@ from .database import SessionLocal, engine
 
 # 需要补的列：(表名, 列名, 列定义)。新库由 create_all 直接建全，这里只服务老库
 CHECKIN_PERIOD_COLUMNS = [
+    ("attendance_records", "class_size_at_import", "INTEGER"),
     ("checkins", "mode", "VARCHAR(20) NOT NULL DEFAULT 'fixed'"),
     ("checkins", "qr_interval", "INTEGER NOT NULL DEFAULT 30"),
     ("checkins", "qr_version", "INTEGER NOT NULL DEFAULT 1"),
@@ -545,7 +546,7 @@ def _backfill_schedule_batch_all(conn) -> None:
 
 
 def _migrate_checkin_periods() -> None:
-    """新签到字段两种数据库都补齐，已有行默认零时段、签到按到处理。"""
+    """签到及相关考勤字段两种数据库都补齐；历史导入人数未知，保持为空。"""
     with engine.begin() as conn:
         inspector = inspect(conn)
         columns = {}
