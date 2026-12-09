@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.database import Base
 from app.models import Checkin, CheckinTarget, AttendanceItem
-from app.services.checkin_service import arrival_status, checkin_status, closing_time, protection_until, finalize_due
+from app.services.checkin_service import arrival_status, checkin_status, closing_time, protection_until, finalize_due, qualify
 from app.api import checkins as api
 from tests.test_checkins import _world, _create, _login, _sign, _upload_photo, _open_token, PEOPLE
 
@@ -80,7 +80,7 @@ def test_early_close_does_not_add_configured_periods():
     event.closed_at = END-timedelta(minutes=1)
     assert closing_time(event) == event.closed_at
     assert arrival_status(event, END) is None
-    assert protection_until(event, END-timedelta(minutes=2)) == event.closed_at+timedelta(minutes=5)
+    assert protection_until(event, END-timedelta(minutes=2)) == END+timedelta(minutes=3)
 
 
 def test_api_preserves_present_receipt_and_reports_late_before_settlement(backend):
@@ -157,3 +157,15 @@ def test_boundary_request_keeps_qualification_if_lazy_settlement_races(monkeypat
     at_boundary = END+timedelta(minutes=10)
     assert api._accepted_arrival(request,event,'student',at_boundary) == at_boundary
     assert api._accepted_arrival(request,event,'student',at_boundary+timedelta(microseconds=1)) is None
+
+
+@pytest.mark.parametrize('grace,late,opened,submitted,expected', [
+    (5,5,'17:50','17:57','late'),(5,5,'17:50','18:00:01',None),
+    (5,2,'17:50','17:56','late'),(5,2,'17:50','17:57:01',None),
+    (5,2,'17:54','17:58','present'),(5,2,'17:56','18:00','late'),
+    (5,2,'17:56','18:01','late'),(5,2,'17:56','18:01:01',None),
+])
+def test_own_protection_and_late_continuation(grace,late,opened,submitted,expected):
+    at = lambda value: datetime.fromisoformat('2026-12-09 '+value)
+    result = qualify(checkin(grace,late),at(opened),at(submitted))
+    assert (result.status if result else None) == expected

@@ -5,6 +5,7 @@
 """
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -18,6 +19,8 @@ class CheckinLocationIn(BaseModel):
 
 
 class CheckinCreate(BaseModel):
+    mode: Literal["fixed", "rolling"] = "fixed"
+    qr_interval: Literal[20, 30, 45] = 30
     title: str = Field(..., min_length=1, max_length=100, description="标题")
     remark: str = Field("", max_length=500, description="备注，空串 = 没写")
     targets: list[str] = Field(
@@ -75,6 +78,8 @@ class CheckinTargetResponse(BaseModel):
 class CheckinListItem(BaseModel):
     id: int
     code: str
+    mode: str = "fixed"
+    qr_interval: int = 30
     title: str
     status: str
     created_by_name: str = ""
@@ -118,6 +123,8 @@ class CheckinPublicResponse(BaseModel):
     决定页面上显示哪一句提示。`my_distance_m` 只对登录的目标本人有意义。
     """
     code: str
+    mode: str = "fixed"
+    qr_interval: int = 30
     title: str
     remark: str = ""
     status: str
@@ -141,6 +148,7 @@ class CheckinPublicResponse(BaseModel):
     is_target: bool = False
     can_sign: bool = False
     # 已结束、但页面是截止前打开的：补签宽限到这一刻（进行中时为空）
+    scan_required: bool = False
     grace_until: datetime | None = Field(None, description="已有进入凭证的弱网保护终点，与新增宽限期独立")
     signed_at: datetime | None = None
     arrival_at: datetime | None = Field(None, description="本次提交采用的有效进入或上传资格时间")
@@ -148,3 +156,19 @@ class CheckinPublicResponse(BaseModel):
     sign_status: str = Field("", description="当前仍有效的资格对应 present 或 late，实际结果以提交响应为准")
     my_distance_m: int | None = None
     on_leave: bool = False
+
+
+class CheckinClaim(BaseModel):
+    token: str = Field(..., min_length=1, max_length=512)
+
+
+class CheckinQrResponse(BaseModel):
+    status: str
+    link: str = ""
+    server_time: float
+    refresh_at: float | None = None
+    expires_at: float | None = None
+    signed_count: int = 0
+    target_count: int = 0
+    title: str
+    interval: int

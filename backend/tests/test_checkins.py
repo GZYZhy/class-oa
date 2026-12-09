@@ -102,9 +102,11 @@ def _end_at(minutes=30):
 
 def _create(b, targets, *, minutes=30, title="晚点名", remark="宿舍区集合",
             require_photo=False, camera_only=None, location=None, end_at=None,
-            start_at=None, notify_on_start=None, grace_minutes=None, late_minutes=None):
+            start_at=None, notify_on_start=None, grace_minutes=None, late_minutes=None, mode="fixed", qr_interval=30):
     payload = {
         "title": title,
+        "mode": mode,
+        "qr_interval": qr_interval,
         "remark": remark,
         "targets": list(targets),
         "end_at": (end_at or _end_at(minutes)).strftime("%Y-%m-%dT%H:%M:%S"),

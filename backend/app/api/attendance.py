@@ -1046,6 +1046,8 @@ def overview_attendance(
                 leave=counts.get("leave", 0),
                 absent=counts.get("absent", 0),
                 status=checkin_status(checkin),
+                mode=checkin.mode,
+                qr_interval=checkin.qr_interval,
                 start_at=checkin.start_at,
                 end_at=checkin.end_at,
                 grace_minutes=checkin.grace_minutes or 0,
@@ -1714,12 +1716,15 @@ def update_item(
     if not item:
         raise HTTPException(status_code=404, detail="该学生不在这条考勤记录里")
     if item.status == data.status:
+        item.manually_edited = True
+        db.commit()
         # 没变就不写日志，免得日志里全是「张三：到 → 到」
         return _to_response(record, _items_of(db, record_id))
 
     before = STATUS_LABELS.get(item.status, item.status)
     after = STATUS_LABELS.get(data.status, data.status)
     item.status = data.status
+    item.manually_edited = True
     log_operation(
         db,
         user,

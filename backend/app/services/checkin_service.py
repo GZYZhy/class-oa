@@ -6,6 +6,7 @@
 
 import os
 from datetime import datetime, timedelta
+from dataclasses import dataclass
 from math import asin, cos, radians, sin, sqrt
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from ..config import BASE_DIR
 from ..models import AttendanceItem, AttendanceRecord, Checkin, CheckinTarget, LeaveRequest
+from ..models.checkin import CheckinReceipt
 
 CHECKIN_PENDING = "pending"
 CHECKIN_ONGOING = "ongoing"
@@ -40,6 +42,8 @@ def closing_time(checkin: Checkin) -> datetime:
 
 def arrival_status(checkin: Checkin, arrived: datetime) -> str | None:
     """新时段的右边界包含在内；未启用新时段时保留旧版严格截止行为。"""
+    if checkin.start_at is not None and arrived < checkin.start_at:
+        return None
     if checkin.closed_at is not None and arrived >= checkin.closed_at:
         return None
     normal_end = present_deadline(checkin)
@@ -50,13 +54,28 @@ def arrival_status(checkin: Checkin, arrived: datetime) -> str | None:
     return None
 
 
+@dataclass(frozen=True)
+class Qualification:
+    arrived_at: datetime
+    status: str
+    until: datetime
+
+
 def protection_until(checkin: Checkin, arrived: datetime) -> datetime | None:
-    """已有的5分钟弱网保护接在所获出勤资格的边界之后，不能无限延期。"""
+    return arrived + NETWORK_GRACE if arrival_status(checkin, arrived) else None
+
+
+def qualify(checkin: Checkin, arrived: datetime, now: datetime) -> Qualification | None:
+    """先保留原资格的5分钟；过期后只能在仍开放的迟到期续用，不重新计时。"""
     status = arrival_status(checkin, arrived)
-    if status is None:
+    if not status or arrived > now:
         return None
-    boundary = min(present_deadline(checkin), closing_time(checkin)) if status == "present" else closing_time(checkin)
-    return boundary + NETWORK_GRACE
+    until = arrived + NETWORK_GRACE
+    if now <= until:
+        return Qualification(arrived, status, until)
+    if checkin.closed_at is None and arrival_status(checkin, now) == "late":
+        return Qualification(arrived, "late", closing_time(checkin))
+    return None
 
 
 def checkin_status(checkin: Checkin, now: datetime | None = None) -> str:
@@ -232,6 +251,7 @@ def remove_checkin(db: Session, checkin: Checkin) -> list[str]:
     db.query(CheckinTarget).filter(
         CheckinTarget.checkin_id == checkin.id
     ).delete(synchronize_session=False)
+    db.query(CheckinReceipt).filter_by(checkin_id=checkin.id).delete(synchronize_session=False)
     db.delete(checkin)
     return [Path(t.photo_file).name for t in targets if t.photo_file]
 

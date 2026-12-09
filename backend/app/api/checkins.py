@@ -47,6 +47,8 @@ from ..schemas import (
     CheckinLocationResponse,
     CheckinPublicResponse,
     CheckinTitleUpdate,
+    CheckinClaim,
+    CheckinQrResponse,
     CheckinTargetResponse,
 )
 from ..services import display_name, log_operation, notify, recipients, settle_topic
@@ -64,6 +66,8 @@ from ..services.checkin_service import (
     present_deadline,
     closing_time,
     protection_until,
+    Qualification,
+    qualify,
     finalize_checkin,
     finalize_due,
     haversine_m,
@@ -71,6 +75,7 @@ from ..services.checkin_service import (
     remove_photos,
 )
 from ..services.share_service import share_path
+from ..services.rolling_checkin_service import rolling_receipt, validate_frame, sign_frame, frame_number, create_receipt, cookie_name
 from ..utils.links import full_url
 from .deps import (
     committee_required,
@@ -176,6 +181,8 @@ def _list_item(
     return CheckinListItem(
         id=checkin.id,
         code=checkin.code,
+        mode=checkin.mode or "fixed",
+        qr_interval=checkin.qr_interval or 30,
         title=checkin.title or "",
         status=checkin_status(checkin),
         created_by_name=checkin.created_by_name or "",
@@ -244,6 +251,16 @@ def _detail(db: Session, request: Request, checkin: Checkin) -> CheckinDetailRes
     )
 
 
+def _final_status(db, checkin, target):
+    if not target:
+        return ""
+    if checkin.attendance_record_id:
+        item = db.query(AttendanceItem).filter_by(record_id=checkin.attendance_record_id, student_no=target.student_no).first()
+        if item:
+            return item.status
+    return (target.attendance_status or "present") if target.signed_at else ""
+
+
 def _public_response(
     db: Session,
     request: Request,
@@ -270,10 +287,13 @@ def _public_response(
     )
     now = now or datetime.now()
     status = checkin_status(checkin, now)
-    accepted_at = _accepted_arrival(request, checkin, student_no or "", now)
-    open_until = protection_until(checkin, accepted_at) if status == CHECKIN_ENDED and accepted_at else None
+    qualification = _accepted_qualification(db, request, checkin, student_no or "", now)
+    accepted_at = qualification.arrived_at if qualification else None
+    open_until = qualification.until if status == CHECKIN_ENDED and qualification else None
     return CheckinPublicResponse(
         code=checkin.code,
+        mode=checkin.mode or "fixed",
+        qr_interval=checkin.qr_interval or 30,
         title=checkin.title or "",
         remark=checkin.remark or "",
         status=status,
@@ -305,8 +325,9 @@ def _public_response(
         ),
         signed_at=target.signed_at if target else None,
         arrival_at=target.arrival_at if target else None,
-        my_status=(target.attendance_status or "present") if target and target.signed_at else "",
-        sign_status=(arrival_status(checkin, accepted_at) or "") if accepted_at else "",
+        my_status=_final_status(db, checkin, target),
+        scan_required=bool(checkin.mode == "rolling" and not qualification and not (target and target.signed_at)),
+        sign_status=qualification.status if qualification else "",
         my_distance_m=target.distance_m if target else None,
         on_leave=on_leave,
         grace_until=open_until,
@@ -357,7 +378,7 @@ def _photo_token(checkin: Checkin, student_no: str, started_at: datetime, name: 
     return base64.urlsafe_b64encode(f"{payload}:{sig}".encode()).decode()
 
 
-def _read_photo_token(token: str, checkin: Checkin, student_no: str) -> tuple[datetime, str]:
+def _read_photo_token(token: str, checkin: Checkin, student_no: str) -> tuple[Qualification | None, str]:
     """验照片令牌，返回（有效进入/上传资格时间, 文件名）；不合法一律 400"""
     invalid = HTTPException(status_code=400, detail="照片凭证无效，请重新选择照片上传")
     try:
@@ -377,7 +398,7 @@ def _read_photo_token(token: str, checkin: Checkin, student_no: str) -> tuple[da
         or Path(name).name != name
     ):
         raise invalid
-    return datetime.fromtimestamp(float(ts)), name
+    return qualify(checkin, datetime.fromtimestamp(float(ts)), datetime.now()), name
 
 
 def _open_cookie_name(checkin_id: int) -> str:
@@ -424,29 +445,74 @@ def _read_open_token(
     return opened_at
 
 
-def _accepted_arrival(
-    request: Request,
-    checkin: Checkin,
-    student_no: str,
-    now: datetime | None = None,
-    upload_started: datetime | None = None,
-) -> datetime | None:
-    """优先保留仍在弱网保护内的先前凭证，再使用本次进入/提交时间。"""
+def _accepted_qualification(db, request, checkin, student_no, now=None, photo_qualification=None):
     now = now or datetime.now()
     if checkin.paused_at is not None or (checkin.start_at is not None and now < checkin.start_at):
         return None
-    token = request.cookies.get(_open_cookie_name(checkin.id), "")
-    opened = _read_open_token(token, checkin, student_no) if token else None
-    previous = sorted(moment for moment in (opened, upload_started) if moment is not None)
+    if getattr(checkin, "mode", "fixed") == "rolling":
+        opened = rolling_receipt(db, request, checkin, student_no)
+    else:
+        token = request.cookies.get(_open_cookie_name(checkin.id), "")
+        opened = _read_open_token(token, checkin, student_no) if token else None
+    previous = sorted(moment for moment in (opened, photo_qualification.arrived_at if photo_qualification else None) if moment is not None)
     for moment in previous:
-        until = protection_until(checkin, moment)
-        if moment <= now and until and now <= until:
-            return moment
-    # 自动结算可能在本次请求读取数据库期间发生；仍按请求起点判定边界。
-    # 手动/全员结束有 closed_at，不能在结束后新取得资格。
-    if checkin.closed_at is None and arrival_status(checkin, now):
-        return now
+        result = qualify(checkin, moment, now)
+        if result:
+            return result
+    if getattr(checkin, "mode", "fixed") != "rolling" and checkin.closed_at is None:
+        status = arrival_status(checkin, now)
+        if status:
+            return Qualification(now, status, now + NETWORK_GRACE)
     return None
+
+
+def _accepted_arrival(request, checkin, student_no, now=None, upload_started=None):
+    # 测试与旧内部调用的时间适配器，业务判定使用完整资格（包含续用后的迟到状态）。
+    photo = qualify(checkin, upload_started, now or datetime.now()) if upload_started else None
+    result = _accepted_qualification(None, request, checkin, student_no, now, photo)
+    return result.arrived_at if result else None
+
+
+@router.post("/public/{code}/claim", response_model=CheckinPublicResponse, summary="验证滚动码并领取签到资格")
+def claim_checkin(code: str, data: CheckinClaim, request: Request, response: Response,
+                  user: User | None = Depends(get_optional_user), db: Session = Depends(get_db)):
+    now = datetime.now()
+    checkin = _get_by_code(db, code)
+    validate_frame(checkin, data.token, now)
+    student_no = getattr(user, "student_no", "") if user else ""
+    if student_no and not db.query(CheckinTarget.id).filter_by(checkin_id=checkin.id, student_no=student_no).first():
+        raise HTTPException(403, "你不在本次签到范围内")
+    existing = rolling_receipt(db, request, checkin, student_no)
+    # 有效扫码不会被轮询或刷新续期；重新扫到新码可以取得新的资格。
+    if existing is None or now > existing + NETWORK_GRACE:
+        key = create_receipt(db, checkin, student_no, now)
+        response.set_cookie(cookie_name(checkin), key, max_age=max(60, int((closing_time(checkin)+NETWORK_GRACE-now).total_seconds())), path="/api/checkins", httponly=True, samesite="lax", secure=request.url.scheme == "https")
+        # 本次响应也使用新凭证，不等浏览器下一次请求。
+        request._cookies = {**request.cookies, cookie_name(checkin): key}
+    return _public_response(db, request, checkin, is_login=user is not None, student_no=student_no or None, now=now)
+
+
+@router.get("/{checkin_id}/qr", response_model=CheckinQrResponse, summary="获取管理端投屏滚动码（当前码和上一轮有效）")
+def checkin_qr(checkin_id: int, request: Request, user: User = Depends(committee_required), db: Session = Depends(get_db)):
+    now = datetime.now()
+    finalize_due(db, now)
+    checkin = _get_checkin(db, checkin_id)
+    ensure_manage_checkin(checkin, user, "展示滚动码")
+    if checkin.mode != "rolling":
+        raise HTTPException(400, "此签到不是滚动码签到")
+    status = checkin_status(checkin, now)
+    link = ""
+    refresh_at = expires_at = None
+    if status == CHECKIN_ONGOING:
+        from urllib.parse import urlencode
+        anchor = checkin.start_at or checkin.created_at
+        refresh = anchor + timedelta(seconds=(frame_number(checkin, now)+1)*checkin.qr_interval)
+        refresh_at = refresh.timestamp()
+        expires_at = min(refresh+timedelta(seconds=checkin.qr_interval), closing_time(checkin)).timestamp()
+        link = _link(request, checkin) + "?" + urlencode({"qr": sign_frame(checkin, now)})
+    return CheckinQrResponse(status=status, link=link, server_time=now.timestamp(), refresh_at=refresh_at, expires_at=expires_at,
+                             signed_count=_signed_counts(db,[checkin.id]).get(checkin.id,0), target_count=_target_counts(db,[checkin.id]).get(checkin.id,0),
+                             title=checkin.title, interval=checkin.qr_interval)
 
 
 # ---------- 班委端 ----------
@@ -498,6 +564,8 @@ def create_checkin(
     checkin = Checkin(
         code=_new_code(db),
         title=title,
+        mode=data.mode,
+        qr_interval=data.qr_interval,
         remark=data.remark.strip(),
         created_by_no=user.student_no,
         created_by_name=display_name(db, user),
@@ -628,11 +696,10 @@ def public_checkin(
 
     token = request.cookies.get(_open_cookie_name(checkin.id), "")
     previous = _read_open_token(token, checkin, student_no or "") if token else None
-    previous_until = protection_until(checkin, previous) if previous else None
     can_open = checkin_status(checkin, now=now) != CHECKIN_ENDED or (
         checkin.closed_at is None and arrival_status(checkin, now) is not None
     )
-    if can_open and not (previous_until and now <= previous_until):
+    if getattr(checkin, "mode", "fixed") != "rolling" and can_open and arrival_status(checkin, now) and previous is None:
         response.set_cookie(
             _open_cookie_name(checkin.id),
             _open_token(checkin, student_no, now),
@@ -718,6 +785,8 @@ def resume_checkin(
     checkin = _get_checkin(db, checkin_id)
     ensure_manage_checkin(checkin, user, "恢复这次签到")
     was_paused = checkin.paused_at is not None
+    if was_paused:
+        checkin.qr_version = (checkin.qr_version or 1) + 1
     checkin.paused_at = None
     if was_paused:
         log_operation(
@@ -1037,7 +1106,7 @@ async def upload_checkin_photo(
 
     在读取请求体前记录上传开始时间；若有仍有效的更早进入凭证，沿用那次资格。
     正常截止和配置宽限期内取得资格记到，迟到期内取得资格记迟到；跨阶段上传
-    不改变仍有效的先前资格。原有5分钟弱网保护从对应阶段的边界起计算。
+    不改变仍有效的先前资格。原有5分钟弱网保护从个人取得资格的时刻起计算；过期后仅可在迟到期内续用并记迟到。
 
     不使用 File(...) 参数，避免等请求体收完才记录时间；返回绑定本人和本场签到的
     签名令牌，提交签到时再检查资格是否仍有效。
@@ -1049,8 +1118,8 @@ async def upload_checkin_photo(
         raise HTTPException(status_code=400, detail="签到还没开始")
     if checkin.paused_at is not None:
         raise HTTPException(status_code=400, detail="签到已暂停，等发布人恢复后才能签到")
-    accepted_at = _accepted_arrival(request, checkin, student.student_no, started_at)
-    if accepted_at is None:
+    qualification = _accepted_qualification(db, request, checkin, student.student_no, started_at)
+    if qualification is None:
         raise HTTPException(status_code=400, detail="签到已经结束")
 
     target = (
@@ -1074,7 +1143,7 @@ async def upload_checkin_photo(
         raise HTTPException(status_code=400, detail="请选择一张照片")
 
     name = _save_photo(photo)
-    return {"token": _photo_token(checkin, student.student_no, accepted_at, name)}
+    return {"token": _photo_token(checkin, student.student_no, qualification.arrived_at, name)}
 
 
 @router.post(
@@ -1104,18 +1173,19 @@ def sign_checkin(
     # 照片已经先传完了，这里只验令牌。上传统计的是「开始传」的时刻：
     # 截止前开始传、传完才点签到，仍然算数
     photo_file: str | None = None
-    upload_started: datetime | None = None
+    photo_qualification = None
     if photo_token:
-        upload_started, photo_file = _read_photo_token(
+        photo_qualification, photo_file = _read_photo_token(
             photo_token, checkin, student.student_no
         )
         if not (CHECKIN_DIR / photo_file).is_file():
             raise HTTPException(status_code=400, detail="照片已失效，请重新选择上传")
 
-    accepted_at = _accepted_arrival(request, checkin, student.student_no, now, upload_started)
-    if accepted_at is None:
+    qualification = _accepted_qualification(db, request, checkin, student.student_no, now, photo_qualification)
+    if qualification is None:
         raise HTTPException(status_code=400, detail="签到已经结束")
-    signed_status = arrival_status(checkin, accepted_at)
+    accepted_at = qualification.arrived_at
+    signed_status = qualification.status
 
     target = (
         db.query(CheckinTarget)
@@ -1183,17 +1253,13 @@ def sign_checkin(
     # 过了点才签上：结算可能已经跑过，把考勤明细里这个人从「无应答/请假」
     # 改回「到」，否则签到记录和考勤明细会对不上
     if checkin.finalized_at is not None and checkin.attendance_record_id:
-        item = (
-            db.query(AttendanceItem)
-            .filter(
-                AttendanceItem.record_id == checkin.attendance_record_id,
-                AttendanceItem.student_no == student.student_no,
-            )
-            .first()
-        )
-        if item is not None and item.status != signed_status:
-            item.status = signed_status
-            db.commit()
+        # 条件更新防止补交与人工更正并发时覆盖管理员刚保存的结果。
+        db.query(AttendanceItem).filter(
+            AttendanceItem.record_id == checkin.attendance_record_id,
+            AttendanceItem.student_no == student.student_no,
+            AttendanceItem.manually_edited.is_(False),
+        ).update({AttendanceItem.status: signed_status}, synchronize_session=False)
+        db.commit()
 
     # 应到的人都签到了就没必要再等截止：立即结束并结算。
     # 已经结算过的（上面那种过了点才签上的）不用再走一遍。

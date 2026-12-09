@@ -164,6 +164,8 @@ class AttendanceOverviewItem(BaseModel):
     absent: int = 0
 
     # 签到的情况
+    mode: str = "fixed"
+    qr_interval: int = 30
     status: str = ""
     # 开始时间，可空（老签到没有这一列）
     start_at: datetime | None = None

@@ -34,6 +34,9 @@ class Checkin(Base):
     # 12 位 URL 安全随机串。唯一索引兜底：理论上撞了也插不进去
     code = Column(String(32), unique=True, index=True, comment="链接里的随机码")
 
+    mode = Column(String(20), nullable=False, default="fixed", server_default=text("'fixed'"))
+    qr_interval = Column(Integer, nullable=False, default=30, server_default=text("30"))
+    qr_version = Column(Integer, nullable=False, default=1, server_default=text("1"))
     title = Column(String(100), comment="标题")
     remark = Column(String(500), default="", comment="备注，空串 = 没写")
 
@@ -105,3 +108,12 @@ class CheckinTarget(Base):
     distance_m = Column(Integer, comment="离签到地点的距离（米）")
     photo_file = Column(String(100), comment="签到照片文件名（data/checkins 下）")
     ip = Column(String(64), comment="签到时的客户端 IP")
+
+
+class CheckinReceipt(Base):
+    """一次成功扫码的资格；游客登录后只能绑定一个账号。"""
+    __tablename__ = "checkin_receipts"
+    id = Column(String(64), primary_key=True)
+    checkin_id = Column(Integer, index=True, nullable=False)
+    student_no = Column(String(20), nullable=True)
+    arrived_at = Column(DateTime, nullable=False)
