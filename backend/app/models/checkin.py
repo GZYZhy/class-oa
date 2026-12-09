@@ -44,6 +44,8 @@ class Checkin(Base):
     # 可空 = 老数据：发布即可签。新发布的签到总会填上，支持「到点才开始」
     start_at = Column(DateTime, index=True, comment="开始时间，可空 = 发布即可签")
     end_at = Column(DateTime, index=True, comment="截止时间")
+    grace_minutes = Column(Integer, nullable=False, default=0, server_default=text("0"), comment="截止后的宽限分钟，仍记到")
+    late_minutes = Column(Integer, nullable=False, default=0, server_default=text("0"), comment="宽限后的迟到分钟")
     # 是否在开始时刻提醒范围内的人。老版本是发布即发站内信，升级时由迁移
     # 把已有签到标成「已提醒」，不会补发；新发布默认开启，可关掉。
     notify_on_start = Column(
@@ -96,6 +98,8 @@ class CheckinTarget(Base):
     student_name = Column(String(50), comment="姓名（快照）")
 
     signed_at = Column(DateTime, comment="签到时刻，空 = 还没签")
+    arrival_at = Column(DateTime, comment="本次签到采用的有效进入或上传开始时刻")
+    attendance_status = Column(String(20), nullable=False, default="present", server_default=text("'present'"), comment="签到判定：present/late")
     lat = Column(Float, comment="签到时的纬度（GCJ-02）")
     lng = Column(Float, comment="签到时的经度（GCJ-02）")
     distance_m = Column(Integer, comment="离签到地点的距离（米）")

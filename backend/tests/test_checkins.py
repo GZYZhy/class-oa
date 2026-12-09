@@ -102,7 +102,7 @@ def _end_at(minutes=30):
 
 def _create(b, targets, *, minutes=30, title="晚点名", remark="宿舍区集合",
             require_photo=False, camera_only=None, location=None, end_at=None,
-            start_at=None, notify_on_start=None):
+            start_at=None, notify_on_start=None, grace_minutes=None, late_minutes=None):
     payload = {
         "title": title,
         "remark": remark,
@@ -111,6 +111,10 @@ def _create(b, targets, *, minutes=30, title="晚点名", remark="宿舍区集�
         "require_photo": require_photo,
         "location": location,
     }
+    if grace_minutes is not None:
+        payload["grace_minutes"] = grace_minutes
+    if late_minutes is not None:
+        payload["late_minutes"] = late_minutes
     # 不传 = 走 schema 的默认值（现场拍摄），用来验证默认口径
     if camera_only is not None:
         payload["camera_only"] = camera_only

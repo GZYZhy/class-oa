@@ -57,8 +57,13 @@ from ..services.checkin_service import (
     CHECKIN_ONGOING,
     CHECKIN_PAUSED,
     CHECKIN_PENDING,
+    NETWORK_GRACE,
     approved_leave_nos,
     checkin_status,
+    arrival_status,
+    present_deadline,
+    closing_time,
+    protection_until,
     finalize_checkin,
     finalize_due,
     haversine_m,
@@ -83,7 +88,7 @@ MAX_PHOTO_BYTES = 10 * 1024 * 1024
 # 1. 照片是截止前开始传的 —— 慢网络下十几 MB 的照片传几分钟很正常；
 # 2. 页面是截止前打开的 —— 打开时还没登录，找学号、输密码花掉的时间不该让人白跑。
 # 5 分钟：够登录、够传一张图，又不会变成「过了截止还能慢慢签」。
-GRACE = timedelta(minutes=5)
+GRACE = NETWORK_GRACE
 
 
 # ---------- 小工具 ----------
@@ -179,6 +184,10 @@ def _list_item(
         created_at=checkin.created_at,
         start_at=checkin.start_at,
         end_at=checkin.end_at,
+        grace_minutes=checkin.grace_minutes or 0,
+        late_minutes=checkin.late_minutes or 0,
+        present_until=min(present_deadline(checkin), closing_time(checkin)),
+        close_at=closing_time(checkin),
         notify_on_start=bool(checkin.notify_on_start),
         start_notified_at=checkin.start_notified_at,
         target_count=target_count,
@@ -196,7 +205,7 @@ def _detail(db: Session, request: Request, checkin: Checkin) -> CheckinDetailRes
     )
     # 请假按「截止时刻」判：页面在截止前打开时，这标的是「不签会被算成请假」，
     # 而不是「现在就在请假」。结算用的是同一个参考时刻，两处不会打架
-    reference = checkin.closed_at or checkin.end_at
+    reference = closing_time(checkin)
     leave_nos = approved_leave_nos(db, [t.student_no for t in targets], reference)
     # 结算后的出勤状态以考勤明细为准：班委在明细里改过之后，这里要跟着变
     status_by_no: dict[str, str] = {}
@@ -222,9 +231,10 @@ def _detail(db: Session, request: Request, checkin: Checkin) -> CheckinDetailRes
                 student_no=t.student_no,
                 student_name=t.student_name or "",
                 signed_at=t.signed_at,
+                arrival_at=t.arrival_at,
                 distance_m=t.distance_m,
                 on_leave=t.student_no in leave_nos,
-                status=status_by_no.get(t.student_no, ""),
+                status=status_by_no.get(t.student_no, (t.attendance_status or "present") if t.signed_at else ""),
                 photo_url=(
                     f"/api/checkins/{checkin.id}/targets/{t.student_no}/photo"
                     if t.photo_file
@@ -254,7 +264,7 @@ def _public_response(
             )
             .first()
         )
-    reference = checkin.closed_at or checkin.end_at
+    reference = closing_time(checkin)
     on_leave = bool(
         target
         and approved_leave_nos(db, [target.student_no], reference)
@@ -276,6 +286,10 @@ def _public_response(
         created_at=checkin.created_at,
         start_at=checkin.start_at,
         end_at=checkin.end_at,
+        grace_minutes=checkin.grace_minutes or 0,
+        late_minutes=checkin.late_minutes or 0,
+        present_until=min(present_deadline(checkin), closing_time(checkin)),
+        close_at=closing_time(checkin),
         require_photo=bool(checkin.require_photo),
         camera_only=bool(checkin.camera_only),
         location=_location_of(checkin),
@@ -295,6 +309,9 @@ def _public_response(
             and (status == CHECKIN_ONGOING or open_until is not None)
         ),
         signed_at=target.signed_at if target else None,
+        arrival_at=target.arrival_at if target else None,
+        my_status=(target.attendance_status or "present") if target and target.signed_at else "",
+        sign_status=arrival_status(checkin, _accepted_arrival(request, checkin, student_no or "") or datetime.now()) or "",
         my_distance_m=target.distance_m if target else None,
         on_leave=on_leave,
         grace_until=open_until,
@@ -335,10 +352,10 @@ def _save_photo(file: UploadFile) -> str:
 def _photo_token(checkin: Checkin, student_no: str, started_at: datetime, name: str) -> str:
     """把「谁、哪场签到、几点开始传、传成了哪个文件」签成一个令牌
 
-    签到接口凭它判断照片是不是本人、是不是这场、是不是截止前开始传的。
+    时间保存的是上传前最早有效的进入/上传资格；跨过到场或迟到边界仍按该资格判断。
     不签名的话，改一下时间就能把截止后才开始传的照片算成截止前。
     """
-    payload = f"{checkin.id}:{student_no}:{int(started_at.timestamp())}:{name}"
+    payload = f"{checkin.id}:{student_no}:{started_at.timestamp():.6f}:{name}"
     sig = hmac.new(
         resolve_session_secret().encode(), payload.encode(), hashlib.sha256
     ).hexdigest()[:32]
@@ -365,7 +382,7 @@ def _read_photo_token(token: str, checkin: Checkin, student_no: str) -> tuple[da
         or Path(name).name != name
     ):
         raise invalid
-    return datetime.fromtimestamp(int(ts)), name
+    return datetime.fromtimestamp(float(ts)), name
 
 
 def _open_cookie_name(checkin_id: int) -> str:
@@ -376,10 +393,9 @@ def _open_cookie_name(checkin_id: int) -> str:
 def _open_token(checkin: Checkin, student_no: str | None, opened_at: datetime) -> str:
     """把「谁、哪场签到、几点打开的页面」签成 Cookie 凭证
 
-    只证明页面是截止前打开的；到底能不能签，签到接口还会再按截止时间 + 宽限
-    判一次。游客打开时还不知道是谁，学号留空，登录后哪个本班账号都能接上。
+    只证明服务器确认的进入时间；签到接口按所处阶段及原有弱网保护判定。游客打开时还不知道是谁，学号留空，登录后哪个本班账号都能接上。
     """
-    payload = f"{checkin.id}:{student_no or ''}:{int(opened_at.timestamp())}"
+    payload = f"{checkin.id}:{student_no or ''}:{opened_at.timestamp():.6f}"
     sig = hmac.new(
         resolve_session_secret().encode(), payload.encode(), hashlib.sha256
     ).hexdigest()[:32]
@@ -398,7 +414,7 @@ def _read_open_token(
         raw = base64.urlsafe_b64decode(token.encode()).decode()
         payload, sig = raw.rsplit(":", 1)
         cid, no, ts = payload.split(":", 2)
-        opened_at = datetime.fromtimestamp(int(ts))
+        opened_at = datetime.fromtimestamp(float(ts))
     except (ValueError, UnicodeDecodeError, OverflowError, OSError):
         return None
 
@@ -427,11 +443,23 @@ def _open_grace_until(
     opened_at = _read_open_token(token, checkin, student_no)
     if opened_at is None:
         return None
-    reference = checkin.closed_at or checkin.end_at
-    if opened_at >= reference:
-        return None
-    until = reference + GRACE
-    return until if datetime.now() <= until else None
+    until = protection_until(checkin, opened_at)
+    return until if until and opened_at <= datetime.now() <= until else None
+
+
+def _accepted_arrival(request: Request, checkin: Checkin, student_no: str, now: datetime | None = None, upload_started: datetime | None = None) -> datetime | None:
+    """优先保留仍在弱网保护内的先前凭证，再使用本次进入/提交时间。"""
+    now = now or datetime.now()
+    token = request.cookies.get(_open_cookie_name(checkin.id), "")
+    opened = _read_open_token(token, checkin, student_no) if token else None
+    previous = sorted(moment for moment in (opened, upload_started) if moment is not None)
+    for moment in previous:
+        until = protection_until(checkin, moment)
+        if moment <= now and until and now <= until:
+            return moment
+    if checkin_status(checkin, now) == CHECKIN_ONGOING and arrival_status(checkin, now):
+        return now
+    return None
 
 
 # ---------- 班委端 ----------
@@ -489,6 +517,8 @@ def create_checkin(
         created_at=datetime.now(),
         start_at=data.start_at,
         end_at=data.end_at,
+        grace_minutes=data.grace_minutes,
+        late_minutes=data.late_minutes,
         notify_on_start=bool(data.notify_on_start),
         require_photo=data.require_photo,
         # 不要求照片时这个开关没有意义，一律存 False，免得数据里留着矛盾的组合
@@ -607,24 +637,16 @@ def public_checkin(
         student_no=student_no,
     )
 
-    # 截止前打开的都签发「打开过页面」的凭证；未开始也算 —— 有人可能提前点开
-    # 链接，登录回来时已经过点。过了截止再打开的不发 —— 否则就成了随时可以来
-    # 拿一张、补签窗口永远开着的卡。每次打开都重签一次，时间跟着更新
     now = datetime.now()
-    if checkin_status(checkin, now=now) != CHECKIN_ENDED:
-        reference = checkin.closed_at or checkin.end_at
+    token = request.cookies.get(_open_cookie_name(checkin.id), "")
+    previous = _read_open_token(token, checkin, student_no or "") if token else None
+    previous_until = protection_until(checkin, previous) if previous else None
+    if checkin_status(checkin, now=now) != CHECKIN_ENDED and not (previous_until and now <= previous_until):
         response.set_cookie(
             _open_cookie_name(checkin.id),
             _open_token(checkin, student_no, now),
-            # 未开始的签到参考时刻可能还很远，给 cookie 设个 7 天上限，
-            # 免得浏览器直接丢弃超长 max_age
-            max_age=min(
-                7 * 24 * 3600,
-                max(60, int((reference + GRACE - now).total_seconds())),
-            ),
-            path="/api/checkins",
-            httponly=True,
-            samesite="lax",
+            max_age=min(7 * 24 * 3600, max(60, int((closing_time(checkin) + GRACE - now).total_seconds()))),
+            path="/api/checkins", httponly=True, samesite="lax",
         )
     return payload
 
@@ -770,7 +792,7 @@ def extend_checkin(
     if checkin.finalized_at is not None:
         raise HTTPException(status_code=400, detail="这次签到已经结束")
     now = datetime.now()
-    if now >= checkin.end_at:
+    if checkin_status(checkin, now) == CHECKIN_ENDED:
         raise HTTPException(
             status_code=400, detail="已经过了截止时间，不能再延长"
         )
@@ -806,7 +828,7 @@ def remind_checkin(
     和发布时一样，notify 自己会 commit，必须放在这次请求的事务 commit 之后。
     """
     checkin = _get_checkin(db, checkin_id)
-    if checkin.finalized_at is not None or datetime.now() >= checkin.end_at:
+    if checkin_status(checkin) == CHECKIN_ENDED:
         raise HTTPException(status_code=400, detail="这次签到已经结束")
 
     unsigned = (
@@ -1033,11 +1055,8 @@ async def upload_checkin_photo(
         raise HTTPException(status_code=400, detail="签到还没开始")
     if checkin.paused_at is not None:
         raise HTTPException(status_code=400, detail="签到已暂停，等发布人恢复后才能签到")
-    # 截止前打开过页面的，补签宽限内也允许传照片（否则要求照片的签到根本补不上）
-    if (
-        checkin_status(checkin, now=started_at) != CHECKIN_ONGOING
-        and _open_grace_until(request, checkin, student.student_no) is None
-    ):
+    accepted_at = _accepted_arrival(request, checkin, student.student_no, started_at)
+    if accepted_at is None:
         raise HTTPException(status_code=400, detail="签到已经结束")
 
     target = (
@@ -1061,7 +1080,7 @@ async def upload_checkin_photo(
         raise HTTPException(status_code=400, detail="请选择一张照片")
 
     name = _save_photo(photo)
-    return {"token": _photo_token(checkin, student.student_no, started_at, name)}
+    return {"token": _photo_token(checkin, student.student_no, accepted_at, name)}
 
 
 @router.post(
@@ -1098,22 +1117,11 @@ def sign_checkin(
         if not (CHECKIN_DIR / photo_file).is_file():
             raise HTTPException(status_code=400, detail="照片已失效，请重新选择上传")
 
-    reference = checkin.closed_at or checkin.end_at
     now = datetime.now()
-    # 两条有界的迟到理由：照片是截止前开始传的，或者页面是截止前打开的（登录耗时）
-    late_ok = bool(
-        photo_file
-        and upload_started is not None
-        and upload_started < reference
-        and now <= reference + GRACE
-    )
-    late_open = _open_grace_until(request, checkin, student.student_no) is not None
-    if (
-        checkin_status(checkin, now=now) != CHECKIN_ONGOING
-        and not late_ok
-        and not late_open
-    ):
+    accepted_at = _accepted_arrival(request, checkin, student.student_no, now, upload_started)
+    if accepted_at is None:
         raise HTTPException(status_code=400, detail="签到已经结束")
+    signed_status = arrival_status(checkin, accepted_at)
 
     target = (
         db.query(CheckinTarget)
@@ -1156,7 +1164,9 @@ def sign_checkin(
         )
         .update(
             {
-                CheckinTarget.signed_at: datetime.now(),
+                CheckinTarget.signed_at: now,
+                CheckinTarget.arrival_at: accepted_at,
+                CheckinTarget.attendance_status: signed_status,
                 CheckinTarget.lat: lat,
                 CheckinTarget.lng: lng,
                 CheckinTarget.distance_m: distance,
@@ -1187,8 +1197,8 @@ def sign_checkin(
             )
             .first()
         )
-        if item is not None and item.status != "present":
-            item.status = "present"
+        if item is not None and item.status != signed_status:
+            item.status = signed_status
             db.commit()
 
     # 应到的人都签到了就没必要再等截止：立即结束并结算。
