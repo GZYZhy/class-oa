@@ -251,9 +251,13 @@ def test_all_conditions_cross_the_today_and_tomorrow_windows():
     )
     hits, _ = wn.evaluate(data, row, datetime(2026, 10, 25, 8, 0))
     assert [h["code"] for h in hits] == ["rain", "snow", "storm", "heat", "cold", "wind"]
-    # 「未来 24 小时」只在标题里出现一次；详情里不再重复，避免横幅折行
+    # 时段只写在整句标题里一次，每条的 title 只管「是什么」（见 _join_titles）；
+    # 详情里也不再重复，避免横幅折行
     assert all("未来 24 小时" not in h["detail"] for h in hits)
-    assert all(h["title"].startswith("未来 24 小时") for h in hits)
+    assert all("未来 24 小时" not in h["title"] for h in hits)
+    title = wn._join_titles(hits, "next24h")
+    assert title.count("未来 24 小时") == 1, title
+    assert title.startswith("未来 24 小时可能有雨、有降雪"), title
 
     # 明天窗口只能看明天的日期，今天的高温不能算进来
     row.window = "tomorrow"
@@ -325,6 +329,32 @@ def test_official_alerts_are_a_condition_of_their_own():
     assert "预计未来 3 小时降雨量将达 50 毫米以上" in hits[0]["detail"]
     assert "发布暴雨橙色预警信号" not in hits[0]["detail"]
     assert "Severe" not in hits[0]["detail"] and "moderate" not in hits[0]["detail"]
+
+
+def test_banner_title_writes_the_window_only_once(tmp_path):
+    """横幅标题里「未来 24 小时」只出现一次
+
+    线上出现过「未来 24 小时可能有雨、未来 24 小时有降雪、未来 24 小时低温」——
+    每条命中各自带时段前缀，拼起来就重复三遍。时段属于整句，只写在最前面。
+    """
+    engine = create_engine(f"sqlite:///{tmp_path / 'banner_title.db'}")
+    Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine)()
+    try:
+        db.add(WeatherBannerSettings(
+            id=1, enabled=True,
+            conditions=wn.dump_conditions(["rain", "snow", "cold"]),
+            window="next24h", quiet_start=0, quiet_end=0,
+        ))
+        db.commit()
+        state = wn.banner_state(db, _forecast(), datetime(2026, 10, 25, 8, 0))
+        assert state["active"] is True
+        assert state["title"].count("未来 24 小时") == 1, state["title"]
+        assert state["title"].startswith("未来 24 小时可能有雨、有降雪"), state["title"]
+        # 详情里也不该再带时段（否则每条都会折行）
+        assert all("未来 24 小时" not in line for line in state["lines"])
+    finally:
+        db.close()
 
 
 def test_banner_uses_the_strongest_alert_color(tmp_path):
