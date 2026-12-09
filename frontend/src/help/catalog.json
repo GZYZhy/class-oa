@@ -346,27 +346,27 @@
   },
   {
     "id": "admin-logs",
-    "group": "系统管理",
+    "group": "安全审计",
     "title": "操作日志",
-    "route": "/admin",
+    "route": "/admin-security",
     "tabs": [
       "操作日志"
     ]
   },
   {
     "id": "admin-file-access",
-    "group": "系统管理",
+    "group": "安全审计",
     "title": "文件访问日志",
-    "route": "/admin",
+    "route": "/admin-security",
     "tabs": [
       "文件访问日志"
     ]
   },
   {
     "id": "admin-bans",
-    "group": "系统管理",
+    "group": "安全审计",
     "title": "IP 封禁",
-    "route": "/admin",
+    "route": "/admin-security",
     "tabs": [
       "IP 封禁"
     ]
@@ -409,29 +409,29 @@
   },
   {
     "id": "admin-schedule-batches",
-    "group": "系统管理",
+    "group": "运行维护",
     "title": "日程批次",
-    "route": "/admin",
+    "route": "/admin-ops",
     "tabs": [
       "日程批次"
     ]
   },
   {
     "id": "admin-health",
-    "group": "系统管理",
+    "group": "运行维护",
     "title": "数据体检",
-    "route": "/admin",
+    "route": "/admin-ops",
     "tabs": [
       "数据体检"
     ]
   },
   {
     "id": "admin-ops",
-    "group": "系统管理",
-    "title": "运维",
-    "route": "/admin",
+    "group": "运行维护",
+    "title": "全局配置",
+    "route": "/admin-ops",
     "tabs": [
-      "运维"
+      "全局配置"
     ]
   },
   {

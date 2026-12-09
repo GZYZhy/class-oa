@@ -1143,7 +1143,7 @@ console.log('\n▶ 我的日程：点卡片先看详情，详情里才能改')
   check(!hasCell(none, '日期'), '没点卡片时没有详情弹窗')
 }
 
-console.log('\n▶ 系统管理：日程批次面板')
+console.log('\n▶ 运行维护：日程批次面板')
 {
   // 表桩对每行跑 default 插槽，所以这里能真断到行里的内容（见文件头）
   const BATCHES = `batches.value = [
@@ -1170,9 +1170,9 @@ console.log('\n▶ 系统管理：日程批次面板')
   check(panelSrc.includes('<el-pagination') && panelSrc.includes('handlePageChange') &&
     panelSrc.includes('共 {{ total }} 个批次'),
   '批次列表带分页器与总数，不会静默截断到前 N 条')
-  const adminSrc = readFileSync(`${ROOT}src/views/Admin.vue`, 'utf-8')
+  const adminSrc = readFileSync(`${ROOT}src/views/AdminOps.vue`, 'utf-8')
   check(adminSrc.includes('<ScheduleBatchPanel admin-mode />'),
-    '系统管理的批次面板以管理员模式挂载')
+    '运行维护页的批次面板以管理员模式挂载')
   const scheduleApiSrc = readFileSync(`${ROOT}src/api/schedule.js`, 'utf-8')
   check(/export function listBatches\(all = false, page = 1, pageSize = 20\)/.test(scheduleApiSrc) &&
     scheduleApiSrc.includes('page_size: pageSize') &&
@@ -2705,7 +2705,7 @@ console.log('\n▶ 页面铺满工作区：不套定宽的壳，宽屏不留空'
 console.log('\n▶ 系统管理：水印溯源认得电动车申请表与承诺书')
 {
   // 同上一节：这块在 tab 正文里，SSR 下不渲染，走源码断言
-  const src = readFileSync(`${ROOT}/src/views/Admin.vue`, 'utf8')
+  const src = readFileSync(`${ROOT}/src/views/AdminSecurity.vue`, 'utf8')
 
   const at = src.indexOf("watermarkResult.source_type === 'evpass'")
   check(at > 0, '水印结果有电动车这一支')
@@ -2728,7 +2728,7 @@ console.log('\n▶ 系统管理：计票报告与选票的水印溯源按访问�
 {
   // 3.0.12 起这两份也写文件访问日志了，原先那句「不写文件访问日志，水印记录的是
   // 导出人和导出时间」已经不对：核对到就该报动作和 IP
-  const src = readFileSync(`${ROOT}/src/views/Admin.vue`, 'utf8')
+  const src = readFileSync(`${ROOT}/src/views/AdminSecurity.vue`, 'utf8')
 
   const at = src.indexOf("['poll', 'poll_tally'].includes(watermarkResult.source_type)")
   check(at > 0, '水印结果有选票/计票报告这一支')
@@ -2745,7 +2745,7 @@ console.log('\n▶ 系统管理：材料校验按校验码查记录')
 {
   // 纸质件没有 PDF 原件可重算摘要，只能反过来查库：输码 → 调出这条记录
   // 应有的样子 → 拿手里的纸逐项对。这块独立在溯源框下面，不掺水印
-  const src = readFileSync(`${ROOT}/src/views/Admin.vue`, 'utf8')
+  const src = readFileSync(`${ROOT}/src/views/AdminSecurity.vue`, 'utf8')
   const api = readFileSync(`${ROOT}/src/api/admin.js`, 'utf8')
 
   check(src.includes('材料校验：'), '文件访问日志 tab 里有「材料校验」入口')
@@ -2795,7 +2795,7 @@ console.log('\n▶ 系统管理：水印溯源认得请假审批表')
 {
   // 这块在「文件访问日志」那个 tab 的正文里，SSR 下 tab 正文不渲染 —— 照本节
   // 其它几条的老路子走源码断言
-  const src = readFileSync(`${ROOT}/src/views/Admin.vue`, 'utf8')
+  const src = readFileSync(`${ROOT}/src/views/AdminSecurity.vue`, 'utf8')
 
   const leaveBranch = src.slice(src.indexOf("watermarkResult.source_type === 'leave'"))
   check(leaveBranch.length > 0, '水印结果有请假审批表这一支')
@@ -2814,7 +2814,7 @@ console.log('\n▶ 系统管理：水印溯源认得请假审批表')
 
 console.log('\n▶ 系统管理：材料类也写下发记录，核不上时措辞要说得准')
 {
-  const src = readFileSync(`${ROOT}/src/views/Admin.vue`, 'utf8')
+  const src = readFileSync(`${ROOT}/src/views/AdminSecurity.vue`, 'utf8')
   check(src.includes('const MATERIAL_LOG_SOURCES = ['), '有一份「会写下发记录」的材料清单')
   for (const code of ['certificate', 'leave_proof', 'evpass_license', 'student_remark']) {
     check(src.includes(`'${code}'`), `清单里有 ${code}`)
@@ -2839,7 +2839,7 @@ console.log('\n▶ 文件公开：删掉的文件，水印溯源要说得出「�
   // 文件公开里的文件被删时，它的查看/下载记录也一并清了。这时再拿一份流出去的
   // PDF 溯源，公告表里查不到那一行、日志里也核不到 —— 若还照旧显示成
   // 「动作未知 + 文件#5」，那个编号此刻已经指不回任何东西了，得换个说法。
-  const admin = readFileSync(`${ROOT}/src/views/Admin.vue`, 'utf8')
+  const admin = readFileSync(`${ROOT}/src/views/AdminSecurity.vue`, 'utf8')
 
   const generic = admin.indexOf('动作未知')
   check(generic > 0, '通用那一支还在（「动作未知」那个兜底）')
@@ -7261,7 +7261,7 @@ console.log('\n▶ 人机验证：字符图 / 拼图 / Turnstile 三选一')
 
 console.log('\n▶ 数据体检：签字图、文件丢失与孤儿文件清理')
 {
-  const adminSrc = readFileSync(`${ROOT}src/views/Admin.vue`, 'utf8')
+  const adminSrc = readFileSync(`${ROOT}src/views/AdminOps.vue`, 'utf8')
   check(adminSrc.includes('cleanupOrphanFiles') && adminSrc.includes('一键清理'),
     '孤儿文件卡片有「一键清理」')
   check(adminSrc.includes('group.can_cleanup') && adminSrc.includes("row.student_no || '—'"),
@@ -7305,8 +7305,15 @@ console.log('\n▶ 数据体检：签字图、文件丢失与孤儿文件清理'
 
 console.log('\n▶ 运维页：运行时配置与检查更新')
 {
-  const adminSrc = readFileSync(`${ROOT}src/views/Admin.vue`, 'utf8')
-  check(adminSrc.includes('label="运维" name="ops"'), '系统管理里有「运维」页')
+  const adminSrc = readFileSync(`${ROOT}src/views/AdminOps.vue`, 'utf8')
+  check(adminSrc.includes('label="全局配置" name="ops"'), '运行维护页里有「全局配置」页签')
+  // 改了没保存就换页要拦一道：tab 切走和路由跳走都得防（只防一边等于没防）
+  check(adminSrc.includes(':before-leave="confirmLeaveOps"') &&
+    adminSrc.includes('onBeforeRouteLeave(() => confirmLeaveOps())'),
+  '全局配置有未保存改动时，切页签和离开页面都会先确认')
+  check(adminSrc.includes('function collectOpsChanges()') &&
+    adminSrc.includes('const opsDirty = computed(() => Object.keys(collectOpsChanges())'),
+  '「有没有改动」与保存共用同一份判断，不各写一套')
   check(adminSrc.includes('getOpsConfig') && adminSrc.includes('saveOpsConfig'),
     '运维页能读写运行时配置')
   check(adminSrc.includes('checkUpdate') && adminSrc.includes('检查更新'),
@@ -7317,11 +7324,14 @@ console.log('\n▶ 运维页：运行时配置与检查更新')
   check(!adminSrc.includes('location.reload') && !/setInterval\([^)]*checkUpdate/.test(adminSrc),
     '不自动重启、不轮询检查更新')
 
-  // 只有点开运维页才拉配置：普通管理员打开后台不该多打一次接口
+  // 运维是这一页的默认页签，挂载时就得拉配置（切页签不会触发首次加载）；
+  // 数据体检仍只在切到它时才查
   const mountedStart = adminSrc.indexOf('onMounted(() => {')
   const mountedBlock = adminSrc.slice(mountedStart, adminSrc.indexOf('})', mountedStart))
-  check(mountedStart > 0 && !mountedBlock.includes('fetchOpsConfig'),
-    '运维配置只在进入运维页时加载')
+  check(mountedStart > 0 && mountedBlock.includes('fetchOpsConfig'),
+    '默认页签是运维，挂载时加载一次配置')
+  check(/if \(name === 'health'\) fetchHealth\(\)/.test(adminSrc),
+    '数据体检切到才查')
 
   check(adminSrc.includes('env_only'), '仍由环境变量配置的项以只读清单展示')
   check(adminSrc.includes("field.kind === 'secret'") && adminSrc.includes('SECRET_MASK'),
