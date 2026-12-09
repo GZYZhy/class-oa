@@ -33,6 +33,11 @@ def test_rolling_claim_binding_and_resume(backend):
     public=f"/api/checkins/public/{event['code']}"
     qr=b.client.get(root+'/qr')
     assert qr.status_code==200,qr.text
+    assert qr.headers['cache-control']=='no-store'
+    assert qr.json()['remark']==event['remark']
+    assert qr.json()['end_at']==event['end_at']
+    assert qr.json()['close_at']==event['close_at']
+    assert not qr.json()['require_photo']
     from urllib.parse import urlparse,parse_qs
     token=parse_qs(urlparse(qr.json()['link']).query)['qr'][0]
     assert b.rows('SELECT count(*) FROM checkin_receipts')[0][0]==0
@@ -99,3 +104,21 @@ def test_rolling_expired_receipt_late_continuation_and_manual_priority(backend):
     assert result.status_code==200,result.text
     assert result.json()['my_status']=='leave'
     assert b.rows('SELECT status FROM attendance_items WHERE record_id=? AND student_no=?',rid,PEOPLE[1][0])[0][0]=='leave'
+
+
+def test_expired_rolling_receipt_cannot_extend_beyond_late_close(backend):
+    b=_world(backend,'rolling-expired.db',SESSION_SECRET_KEY='rolling-api-secret')
+    event=_create(b,[PEOPLE[0][0]],mode='rolling',grace_minutes=5,late_minutes=2)
+    root=f"/api/checkins/{event['id']}"
+    public=f"/api/checkins/public/{event['code']}"
+    from urllib.parse import urlparse,parse_qs
+    token=parse_qs(urlparse(b.client.get(root+'/qr').json()['link']).query)['qr'][0]
+    _login(b,PEOPLE[0][0])
+    assert b.client.post(public+'/claim',json={'token':token}).status_code==200
+    old=datetime.now()-timedelta(minutes=8)
+    b.run('UPDATE checkins SET end_at=? WHERE id=?',old.isoformat(' '),event['id'])
+    b.run('UPDATE checkin_receipts SET arrived_at=?',old.isoformat(' '))
+    assert not b.client.get(public).json()['can_sign']
+    assert b.client.post(public+'/claim',json={'token':token}).status_code==400
+    assert _sign(b,event['code']).status_code==400
+    assert b.rows('SELECT status FROM attendance_items')[0][0]=='absent'

@@ -9,6 +9,7 @@ import { SITE } from '@/utils/site'
 //   role: 'xxx'      需要该角色及以上（学生名单、分类统计要班委；系统管理要管理员）
 //   studentOnly: true 只有学生账号能进（域外账号没有学生记录，这些页面用不了）
 const routes = [
+  { path: '/checkin-screen/:id', name: 'CheckinScreen', component: () => import('@/views/CheckinScreen.vue'), meta: { title: '滚动码签到投屏', role: 'committee', bare: true } },
   { path: '/help/:topic?', name: 'HelpCenter', component: () => import('@/views/Help.vue'), meta: { title: '帮助中心', public: true, bare: true } },
   { path: '/', redirect: '/dashboard' },
   {

@@ -37,20 +37,20 @@ def test_open_receipt_protection_survives_upload_and_boundary(monkeypatch, opene
     at = lambda text: datetime.fromisoformat('2026-12-09 '+text)
     token = api._open_token(event, 'student', at(opened))
     request = Request({'type':'http', 'headers':[(b'cookie', f'checkin_open_1={token}'.encode())]})
-    accepted = api._accepted_arrival(request, event, 'student', at(submitted))
-    assert (arrival_status(event, accepted) if accepted else None) == expected
+    accepted = api._accepted_qualification(None, request, event, 'student', at(submitted))
+    assert (accepted.status if accepted else None) == expected
     # 上传凭证不依赖 Cookie 仍然保留最初资格。
     empty = Request({'type':'http','headers':[]})
-    accepted_upload = api._accepted_arrival(empty, event, 'student', at(submitted), at(opened))
-    assert (arrival_status(event, accepted_upload) if accepted_upload else None) == expected
+    accepted_upload = api._accepted_qualification(None, empty, event, 'student', at(submitted), qualify(event, at(opened), at(submitted)))
+    assert (accepted_upload.status if accepted_upload else None) == expected
 
 
 def test_forged_and_wrong_account_cannot_gain_present(monkeypatch):
     monkeypatch.setattr(api, 'resolve_session_secret', lambda: 'period-unit-secret')
     token = api._open_token(checkin(), 'other', END)
     request = Request({'type':'http','headers':[(b'cookie', f'checkin_open_1={token}'.encode())]})
-    accepted = api._accepted_arrival(request, checkin(), 'student', END+timedelta(minutes=7))
-    assert arrival_status(checkin(), accepted) == 'late'
+    accepted = api._accepted_qualification(None, request, checkin(), 'student', END+timedelta(minutes=7))
+    assert accepted.status == 'late'
 
 
 def test_late_period_defers_settlement_and_keeps_late_result():
@@ -144,7 +144,7 @@ def test_old_database_migration_is_idempotent(monkeypatch):
     migrations._migrate_checkin_periods()
     migrations._migrate_checkin_periods()
     with engine.connect() as conn:
-        assert conn.execute(text('SELECT grace_minutes,late_minutes FROM checkins')).one() == (0,0)
+        assert conn.execute(text('SELECT grace_minutes,late_minutes,mode,qr_interval,qr_version FROM checkins')).one() == (0,0,'fixed',30,1)
         assert conn.execute(text('SELECT arrival_at,attendance_status FROM checkin_targets')).one() == (None,'present')
     engine.dispose()
 
@@ -155,8 +155,8 @@ def test_boundary_request_keeps_qualification_if_lazy_settlement_races(monkeypat
     event.finalized_at = closing_time(event)
     request = Request({'type':'http','headers':[]})
     at_boundary = END+timedelta(minutes=10)
-    assert api._accepted_arrival(request,event,'student',at_boundary) == at_boundary
-    assert api._accepted_arrival(request,event,'student',at_boundary+timedelta(microseconds=1)) is None
+    assert api._accepted_qualification(None,request,event,'student',at_boundary).arrived_at == at_boundary
+    assert api._accepted_qualification(None,request,event,'student',at_boundary+timedelta(microseconds=1)) is None
 
 
 @pytest.mark.parametrize('grace,late,opened,submitted,expected', [
@@ -169,3 +169,9 @@ def test_own_protection_and_late_continuation(grace,late,opened,submitted,expect
     at = lambda value: datetime.fromisoformat('2026-12-09 '+value)
     result = qualify(checkin(grace,late),at(opened),at(submitted))
     assert (result.status if result else None) == expected
+
+
+def test_before_start_never_provides_a_protected_receipt():
+    event = checkin()
+    event.start_at = END-timedelta(minutes=10)
+    assert qualify(event,event.start_at-timedelta(seconds=1),event.start_at+timedelta(seconds=1)) is None

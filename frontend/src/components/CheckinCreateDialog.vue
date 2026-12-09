@@ -27,7 +27,11 @@
         <el-button type="primary" @click="copyText(created.link)">复制</el-button>
       </div>
       <!-- 投屏用的大二维码：同学在教室里直接扫，不用再去找链接 -->
-      <div v-if="qrDataUrl" class="cc-qr-wrap">
+      <div v-if="created.mode === 'rolling'" class="cc-qr-wrap">
+        <p>固定分享链接用于查看要求和提前登录，签到需要扫描现场滚动二维码。</p>
+        <el-button v-if="canProject" type="primary" @click="openScreen">打开滚动码投屏</el-button>
+      </div>
+      <div v-else-if="qrDataUrl" class="cc-qr-wrap">
         <img :src="qrDataUrl" class="cc-qr" alt="签到二维码" />
       </div>
       <p class="cc-tip">
@@ -47,6 +51,17 @@
       <!-- ---------- 一、基本信息 ---------- -->
       <h4 class="cc-h">一、基本信息</h4>
       <el-form label-width="88px">
+        <el-form-item label="签到方式">
+          <el-radio-group v-model="form.mode">
+            <el-radio-button value="fixed">固定链接</el-radio-button>
+            <el-radio-button value="rolling">滚动二维码</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="form.mode === 'rolling'" label="刷新间隔">
+          <el-select v-model="form.qr_interval" style="width: 150px;">
+            <el-option v-for="seconds in [20, 30, 45]" :key="seconds" :label="seconds + '秒'" :value="seconds" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="标题" required>
           <el-input
             v-model="form.title"
@@ -255,6 +270,8 @@ function blankForm() {
     remark: '',
     start_at: defaultStart(),
     end_at: defaultEnd(),
+    mode: 'fixed',
+    qr_interval: 30,
     grace_minutes: 0,
     late_minutes: 0,
     require_photo: false,
@@ -268,6 +285,8 @@ function blankForm() {
 }
 
 const form = reactive(blankForm())
+
+const canProject = computed(() => justCreated.value || userStore.info?.role === 'admin' || (created.value?.operator_no && created.value.operator_no === userStore.info?.student_no))
 
 const iAmOutOfScope = computed(() => {
   const myNo = userStore.info?.student_no
@@ -314,6 +333,10 @@ function openShare(row) {
   makeQr(row.link)
 }
 
+function openScreen() {
+  window.open('/#/checkin-screen/' + created.value.id, '_blank', 'noopener,noreferrer')
+}
+
 function reset() {
   Object.assign(form, blankForm())
   roster.value = []
@@ -326,7 +349,7 @@ function reset() {
 
 /** 把链接画成带校徽的大二维码；画不出来就只保留链接 */
 async function makeQr(link) {
-  if (!link) return
+  if (!link || created.value?.mode === 'rolling') return
   try {
     qrDataUrl.value = await makeQrDataUrl(link, { logoUrl: SITE.logoUrl })
   } catch (e) {
@@ -392,6 +415,8 @@ async function handleSubmit() {
     remark: form.remark.trim(),
     start_at: form.start_at,
     end_at: form.end_at,
+    mode: form.mode,
+    qr_interval: form.qr_interval,
     grace_minutes: form.grace_minutes || 0,
     late_minutes: form.late_minutes || 0,
     require_photo: form.require_photo,

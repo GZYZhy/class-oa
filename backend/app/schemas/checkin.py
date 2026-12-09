@@ -19,8 +19,8 @@ class CheckinLocationIn(BaseModel):
 
 
 class CheckinCreate(BaseModel):
-    mode: Literal["fixed", "rolling"] = "fixed"
-    qr_interval: Literal[20, 30, 45] = 30
+    mode: Literal["fixed", "rolling"] = Field("fixed", description="签到方式：fixed 固定链接；rolling 现场滚动二维码")
+    qr_interval: Literal[20, 30, 45] = Field(30, description="滚动码刷新间隔（秒），可选20、30、45，默认30")
     title: str = Field(..., min_length=1, max_length=100, description="标题")
     remark: str = Field("", max_length=500, description="备注，空串 = 没写")
     targets: list[str] = Field(
@@ -152,7 +152,7 @@ class CheckinPublicResponse(BaseModel):
     grace_until: datetime | None = Field(None, description="已有进入凭证的弱网保护终点，与新增宽限期独立")
     signed_at: datetime | None = None
     arrival_at: datetime | None = Field(None, description="本次提交采用的有效进入或上传资格时间")
-    my_status: str = ""
+    my_status: str = Field("", description="本人最终考勤：present、late、leave、absent；人工更正优先，无记录时为空")
     sign_status: str = Field("", description="当前仍有效的资格对应 present 或 late，实际结果以提交响应为准")
     my_distance_m: int | None = None
     on_leave: bool = False
@@ -163,6 +163,13 @@ class CheckinClaim(BaseModel):
 
 
 class CheckinQrResponse(BaseModel):
+    remark: str = ""
+    end_at: datetime
+    present_until: datetime
+    close_at: datetime
+    require_photo: bool = False
+    camera_only: bool = True
+    location: CheckinLocationResponse | None = None
     status: str
     link: str = ""
     server_time: float

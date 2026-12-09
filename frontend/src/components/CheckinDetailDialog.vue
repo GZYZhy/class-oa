@@ -8,6 +8,10 @@
       </div>
     </template>
     <div v-loading="loading" class="cd-body">
+      <div v-if="detail.mode === 'rolling'" class="cd-line">
+        <span>滚动码签到 · {{ detail.qr_interval }}秒刷新</span>
+        <el-button v-if="canManage" link type="primary" @click="openScreen">打开投屏</el-button>
+      </div>
       <div class="cd-meta">
         <el-tag
           :type="detail.status === 'pending' || detail.status === 'paused' ? 'warning' : detail.status === 'ongoing' ? 'success' : 'info'"
@@ -158,6 +162,8 @@
 </template>
 
 <script setup>
+function openScreen() { window.open('/#/checkin-screen/' + detail.value.id, '_blank', 'noopener,noreferrer') }
+
 import { computed, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import MapPicker from '@/components/MapPicker.vue'

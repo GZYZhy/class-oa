@@ -1,6 +1,7 @@
 import catalog from "./catalog.json";
 
 export function helpTopic(path, tabs = []) {
+  if (/^\/checkin-screen\//.test(path)) return "attendance";
   const share = path.match(
     /^\/share\/(vote|collect|checkin|notice|resource)\//,
   );
