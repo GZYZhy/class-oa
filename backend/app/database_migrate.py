@@ -17,6 +17,10 @@ from .database import SessionLocal, engine
 
 # 需要补的列：(表名, 列名, 列定义)。新库由 create_all 直接建全，这里只服务老库
 CHECKIN_PERIOD_COLUMNS = [
+    ("checkins", "mode", "VARCHAR(20) NOT NULL DEFAULT 'fixed'"),
+    ("checkins", "qr_interval", "INTEGER NOT NULL DEFAULT 30"),
+    ("checkins", "qr_version", "INTEGER NOT NULL DEFAULT 1"),
+    ("attendance_items", "manually_edited", "BOOLEAN NOT NULL DEFAULT 0"),
     ("checkins", "grace_minutes", "INTEGER NOT NULL DEFAULT 0"),
     ("checkins", "late_minutes", "INTEGER NOT NULL DEFAULT 0"),
     ("checkin_targets", "arrival_at", "DATETIME"),

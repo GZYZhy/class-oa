@@ -125,6 +125,8 @@ from .attendance import (
 )
 from .checkin import (
     CheckinCreate,
+    CheckinClaim,
+    CheckinQrResponse,
     CheckinDetailResponse,
     CheckinListItem,
     CheckinListResponse,
@@ -354,6 +356,8 @@ __all__ = [
     "CertificateRejectRequest",
     "CertificateCorrectRequest",
     "CheckinCreate",
+    "CheckinClaim",
+    "CheckinQrResponse",
     "CheckinDetailResponse",
     "CheckinListItem",
     "CheckinListResponse",

@@ -23,7 +23,7 @@ from .about_setting import AboutSettings
 from .weather_notify import WeatherNotifySettings
 from .weather_banner import WeatherBannerSettings
 from .attendance import AttendanceImportBatch, AttendanceRecord, AttendanceItem
-from .checkin import Checkin, CheckinTarget
+from .checkin import Checkin, CheckinTarget, CheckinReceipt
 from .inbox_message import InboxMessage
 from .poll import (
     Poll,
@@ -49,4 +49,4 @@ from .archive_view_request import ArchiveViewRequest
 from .passkey import PasskeyCredential
 from .two_factor import TwoFactorChallenge, TwoFactorRecoveryCode
 
-__all__ = ["Student", "Announcement", "Notice", "NoticeRead", "User", "ChangeRequest", "OperationLog", "AccountEvent", "IpBan", "LeaveRequest", "Feedback", "PushSubscription", "Resource", "ResourceCategory", "ResourceShareLink", "RuntimeSetting", "FileAccessLog", "EvPassRequest", "ExportRequest", "CertificateRequest", "AccessToken", "BirthdaySettings", "AboutSettings", "WeatherNotifySettings", "WeatherBannerSettings", "AttendanceRecord", "AttendanceItem", "Checkin", "CheckinTarget", "InboxMessage", "Poll", "PollQuestion", "PollTarget", "PollAnswer", "Collection", "CollectionQuestion", "CollectionTarget", "CollectionSubmission", "CollectionAnswer", "GradeTest", "GradeSubject", "GradeItem", "Schedule", "ScheduleBatch", "ICalToken", "SignPhotoRequest", "ArchiveViewRequest", "PasskeyCredential", "TwoFactorChallenge", "TwoFactorRecoveryCode"]
+__all__ = ["Student", "Announcement", "Notice", "NoticeRead", "User", "ChangeRequest", "OperationLog", "AccountEvent", "IpBan", "LeaveRequest", "Feedback", "PushSubscription", "Resource", "ResourceCategory", "ResourceShareLink", "RuntimeSetting", "FileAccessLog", "EvPassRequest", "ExportRequest", "CertificateRequest", "AccessToken", "BirthdaySettings", "AboutSettings", "WeatherNotifySettings", "WeatherBannerSettings", "AttendanceRecord", "AttendanceItem", "Checkin", "CheckinTarget", "CheckinReceipt", "InboxMessage", "Poll", "PollQuestion", "PollTarget", "PollAnswer", "Collection", "CollectionQuestion", "CollectionTarget", "CollectionSubmission", "CollectionAnswer", "GradeTest", "GradeSubject", "GradeItem", "Schedule", "ScheduleBatch", "ICalToken", "SignPhotoRequest", "ArchiveViewRequest", "PasskeyCredential", "TwoFactorChallenge", "TwoFactorRecoveryCode"]

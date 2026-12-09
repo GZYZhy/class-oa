@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import Column, Date, DateTime, Integer, String, UniqueConstraint
+from sqlalchemy import Boolean, text, Column, Date, DateTime, Integer, String, UniqueConstraint
 
 from ..database import Base
 
@@ -77,4 +77,5 @@ class AttendanceItem(Base):
     # 人名冗余一份：学生改名或毕业删档后，历史考勤还读得懂（与 LeaveRequest 同一口径）
     student_name = Column(String(50), comment="姓名")
 
-    status = Column(String(10), comment="present/absent/leave")
+    status = Column(String(10), comment="present/late/absent/leave")
+    manually_edited = Column(Boolean, nullable=False, default=False, server_default=text("0"))
