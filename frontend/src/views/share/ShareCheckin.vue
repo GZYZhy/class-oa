@@ -81,7 +81,7 @@
         </div>
 
         <div v-else-if="info.status === 'ongoing' && info.mode === 'rolling' && info.scan_required && !info.signed_at" class="ck-actions ck-center">
-          <p class="ck-tip ck-warn">请扫描现场滚动二维码取得签到资格</p>
+          <p class="ck-tip ck-warn">请扫描现场二维码完成签到</p>
           <p class="ck-tip">固定分享链接仅用于查看要求、提前登录和查看结果。</p>
           <p v-if="scanError" class="ck-tip ck-warn" role="alert">{{ scanError }}</p>
           <el-button v-if="scanError && scanToken" :loading="loading" @click="load()">重试验证</el-button>
