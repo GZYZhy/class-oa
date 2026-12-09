@@ -63,6 +63,8 @@ POST /api/attendance/import/preview
 
 **访问条件：** 班委及以上
 
+支持场次宽表、表名称行、日期/时间行和本系统导出明细；原名保留，日期可修改。
+
 ### 请求体
 
 媒体类型：`multipart/form-data`；请求体必填。
@@ -87,6 +89,7 @@ POST /api/attendance/import/preview
 | `sessions` | AttendanceImportSessionPreview[] | 是 | — |
 | `sessions[].key` | string | 是 | — |
 | `sessions[].title` | string | 是 | — |
+| `sessions[].occurred_at` | string (date-time) / null | 否 | 解析出的场次时间；仅日期默认18:00，未识别为空 |
 | `rows` | AttendanceImportRowPreview[] | 是 | — |
 | `rows[].row` | integer | 是 | — |
 | `rows[].student_no` | string | 是 | — |
@@ -117,6 +120,7 @@ POST /api/attendance/import/confirm
 | `token` | string | 是 | — |
 | `sessions` | AttendanceImportSessionTime[] | 是 | — |
 | `sessions[].key` | string | 是 | — |
+| `sessions[].title` | string / null | 否 | 预览阶段修改的场次名，不传则沿用原名 |
 | `sessions[].occurred_at` | string (date-time) | 是 | — |
 
 ### 响应
@@ -381,7 +385,7 @@ GET /api/attendance
 | `items[].id` | integer | 是 | — |
 | `items[].call_date` | string (date) | 是 | — |
 | `items[].scope` | string | 是 | — |
-| `items[].scope_label` | string | 否 | 范围简语；导入考勤按导入时班级总人数判断，全员为全班，其余为N人；默认：`""` |
+| `items[].scope_label` | string | 否 | 发起时确定并锁定的范围标记；导入仅为全班或N人，人员或明细变化不重算；默认：`""` |
 | `items[].called_at` | string (date-time) / null | 否 | — |
 | `items[].operator_no` | string | 否 | 默认：`""` |
 | `items[].operator_name` | string | 否 | 默认：`""` |
@@ -440,7 +444,7 @@ POST /api/attendance
 | `id` | integer | 是 | — |
 | `call_date` | string (date) | 是 | — |
 | `scope` | string | 是 | — |
-| `scope_label` | string | 否 | 范围简语；导入考勤按导入时班级总人数判断，全员为全班，其余为N人；默认：`""` |
+| `scope_label` | string | 否 | 发起时确定并锁定的范围标记；导入仅为全班或N人，人员或明细变化不重算；默认：`""` |
 | `called_at` | string (date-time) / null | 否 | — |
 | `operator_no` | string | 否 | 默认：`""` |
 | `operator_name` | string | 否 | 默认：`""` |
@@ -507,7 +511,7 @@ POST /api/attendance/{record_id}/records
 | `id` | integer | 是 | — |
 | `call_date` | string (date) | 是 | — |
 | `scope` | string | 是 | — |
-| `scope_label` | string | 否 | 范围简语；导入考勤按导入时班级总人数判断，全员为全班，其余为N人；默认：`""` |
+| `scope_label` | string | 否 | 发起时确定并锁定的范围标记；导入仅为全班或N人，人员或明细变化不重算；默认：`""` |
 | `called_at` | string (date-time) / null | 否 | — |
 | `operator_no` | string | 否 | 默认：`""` |
 | `operator_name` | string | 否 | 默认：`""` |
@@ -623,7 +627,7 @@ GET /api/attendance/{record_id}
 | `id` | integer | 是 | — |
 | `call_date` | string (date) | 是 | — |
 | `scope` | string | 是 | — |
-| `scope_label` | string | 否 | 范围简语；导入考勤按导入时班级总人数判断，全员为全班，其余为N人；默认：`""` |
+| `scope_label` | string | 否 | 发起时确定并锁定的范围标记；导入仅为全班或N人，人员或明细变化不重算；默认：`""` |
 | `called_at` | string (date-time) / null | 否 | — |
 | `operator_no` | string | 否 | 默认：`""` |
 | `operator_name` | string | 否 | 默认：`""` |
@@ -681,7 +685,7 @@ PATCH /api/attendance/{record_id}
 | `id` | integer | 是 | — |
 | `call_date` | string (date) | 是 | — |
 | `scope` | string | 是 | — |
-| `scope_label` | string | 否 | 范围简语；导入考勤按导入时班级总人数判断，全员为全班，其余为N人；默认：`""` |
+| `scope_label` | string | 否 | 发起时确定并锁定的范围标记；导入仅为全班或N人，人员或明细变化不重算；默认：`""` |
 | `called_at` | string (date-time) / null | 否 | — |
 | `operator_no` | string | 否 | 默认：`""` |
 | `operator_name` | string | 否 | 默认：`""` |
@@ -766,7 +770,7 @@ PATCH /api/attendance/{record_id}/items/{student_no}
 | `id` | integer | 是 | — |
 | `call_date` | string (date) | 是 | — |
 | `scope` | string | 是 | — |
-| `scope_label` | string | 否 | 范围简语；导入考勤按导入时班级总人数判断，全员为全班，其余为N人；默认：`""` |
+| `scope_label` | string | 否 | 发起时确定并锁定的范围标记；导入仅为全班或N人，人员或明细变化不重算；默认：`""` |
 | `called_at` | string (date-time) / null | 否 | — |
 | `operator_no` | string | 否 | 默认：`""` |
 | `operator_name` | string | 否 | 默认：`""` |
