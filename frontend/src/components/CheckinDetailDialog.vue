@@ -9,7 +9,7 @@
     </template>
     <div v-loading="loading" class="cd-body">
       <div v-if="detail.mode === 'rolling'" class="cd-line">
-        <span>滚动码签到 · {{ detail.qr_interval }}秒刷新</span>
+        <span>签到方式：滚动二维码 · {{ detail.qr_interval }}秒刷新</span>
         <el-button v-if="canManage" link type="primary" @click="openScreen">打开投屏</el-button>
       </div>
       <div class="cd-meta">

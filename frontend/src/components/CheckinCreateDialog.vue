@@ -28,8 +28,8 @@
       </div>
       <!-- 投屏用的大二维码：同学在教室里直接扫，不用再去找链接 -->
       <div v-if="created.mode === 'rolling'" class="cc-qr-wrap">
-        <p>固定分享链接用于查看要求和提前登录，签到需要扫描现场滚动二维码。</p>
-        <el-button v-if="canProject" type="primary" @click="openScreen">打开滚动码投屏</el-button>
+        <p>固定分享链接用于查看要求和提前登录，签到需要扫描现场二维码。</p>
+        <el-button v-if="canProject" type="primary" @click="openScreen">打开签到投屏</el-button>
       </div>
       <div v-else-if="qrDataUrl" class="cc-qr-wrap">
         <img :src="qrDataUrl" class="cc-qr" alt="签到二维码" />
