@@ -36,7 +36,7 @@ from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..config import resolve_session_secret
+from ..config import resolve_session_secret, settings
 from ..database import get_db
 from ..models import AttendanceItem, Checkin, CheckinTarget, Student, User
 from ..schemas import (
@@ -65,7 +65,6 @@ from ..services.checkin_service import (
     arrival_status,
     present_deadline,
     closing_time,
-    protection_until,
     Qualification,
     qualify,
     finalize_checkin,
@@ -90,7 +89,7 @@ PHOTO_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
 MAX_PHOTO_BYTES = 10 * 1024 * 1024
 
 # 原有的5分钟弱网保护：页面进入、登录和照片上传使用同一份有效资格。
-# 它与用户配置的宽限期、迟到期独立，接在各自资格边界之后。
+# 它从个人取得资格起计时，与用户配置的宽限期、迟到期独立。
 GRACE = NETWORK_GRACE
 
 
@@ -378,7 +377,7 @@ def _photo_token(checkin: Checkin, student_no: str, started_at: datetime, name: 
     return base64.urlsafe_b64encode(f"{payload}:{sig}".encode()).decode()
 
 
-def _read_photo_token(token: str, checkin: Checkin, student_no: str) -> tuple[Qualification | None, str]:
+def _read_photo_token(token: str, checkin: Checkin, student_no: str, now: datetime | None = None) -> tuple[Qualification | None, str]:
     """验照片令牌，返回（有效进入/上传资格时间, 文件名）；不合法一律 400"""
     invalid = HTTPException(status_code=400, detail="照片凭证无效，请重新选择照片上传")
     try:
@@ -398,7 +397,7 @@ def _read_photo_token(token: str, checkin: Checkin, student_no: str) -> tuple[Qu
         or Path(name).name != name
     ):
         raise invalid
-    return qualify(checkin, datetime.fromtimestamp(float(ts)), datetime.now()), name
+    return qualify(checkin, datetime.fromtimestamp(float(ts)), now or datetime.now()), name
 
 
 def _open_cookie_name(checkin_id: int) -> str:
@@ -445,7 +444,14 @@ def _read_open_token(
     return opened_at
 
 
-def _accepted_qualification(db, request, checkin, student_no, now=None, photo_qualification=None):
+def _accepted_qualification(
+    db: Session | None,
+    request: Request,
+    checkin: Checkin,
+    student_no: str,
+    now: datetime | None = None,
+    photo_qualification: Qualification | None = None,
+) -> Qualification | None:
     now = now or datetime.now()
     if checkin.paused_at is not None or (checkin.start_at is not None and now < checkin.start_at):
         return None
@@ -466,16 +472,15 @@ def _accepted_qualification(db, request, checkin, student_no, now=None, photo_qu
     return None
 
 
-def _accepted_arrival(request, checkin, student_no, now=None, upload_started=None):
-    # 测试与旧内部调用的时间适配器，业务判定使用完整资格（包含续用后的迟到状态）。
-    photo = qualify(checkin, upload_started, now or datetime.now()) if upload_started else None
-    result = _accepted_qualification(None, request, checkin, student_no, now, photo)
-    return result.arrived_at if result else None
-
-
 @router.post("/public/{code}/claim", response_model=CheckinPublicResponse, summary="验证滚动码并领取签到资格")
-def claim_checkin(code: str, data: CheckinClaim, request: Request, response: Response,
-                  user: User | None = Depends(get_optional_user), db: Session = Depends(get_db)):
+def claim_checkin(
+    code: str,
+    data: CheckinClaim,
+    request: Request,
+    response: Response,
+    user: User | None = Depends(get_optional_user),
+    db: Session = Depends(get_db),
+):
     now = datetime.now()
     checkin = _get_by_code(db, code)
     validate_frame(checkin, data.token, now)
@@ -486,33 +491,53 @@ def claim_checkin(code: str, data: CheckinClaim, request: Request, response: Res
     # 有效扫码不会被轮询或刷新续期；重新扫到新码可以取得新的资格。
     if existing is None or now > existing + NETWORK_GRACE:
         key = create_receipt(db, checkin, student_no, now)
-        response.set_cookie(cookie_name(checkin), key, max_age=max(60, int((closing_time(checkin)+NETWORK_GRACE-now).total_seconds())), path="/api/checkins", httponly=True, samesite="lax", secure=request.url.scheme == "https")
+        response.set_cookie(
+            cookie_name(checkin), key,
+            max_age=max(60, int((closing_time(checkin) + NETWORK_GRACE - now).total_seconds())),
+            path="/api/checkins", httponly=True, samesite="lax",
+            secure=settings.session_cookie_secure or request.url.scheme == "https",
+        )
         # 本次响应也使用新凭证，不等浏览器下一次请求。
         request._cookies = {**request.cookies, cookie_name(checkin): key}
     return _public_response(db, request, checkin, is_login=user is not None, student_no=student_no or None, now=now)
 
 
 @router.get("/{checkin_id}/qr", response_model=CheckinQrResponse, summary="获取管理端投屏滚动码（当前码和上一轮有效）")
-def checkin_qr(checkin_id: int, request: Request, user: User = Depends(committee_required), db: Session = Depends(get_db)):
+def checkin_qr(
+    checkin_id: int,
+    request: Request,
+    response: Response,
+    user: User = Depends(committee_required),
+    db: Session = Depends(get_db),
+):
     now = datetime.now()
     finalize_due(db, now)
     checkin = _get_checkin(db, checkin_id)
     ensure_manage_checkin(checkin, user, "展示滚动码")
     if checkin.mode != "rolling":
         raise HTTPException(400, "此签到不是滚动码签到")
+    response.headers["Cache-Control"] = "no-store"
     status = checkin_status(checkin, now)
     link = ""
     refresh_at = expires_at = None
     if status == CHECKIN_ONGOING:
         from urllib.parse import urlencode
         anchor = checkin.start_at or checkin.created_at
-        refresh = anchor + timedelta(seconds=(frame_number(checkin, now)+1)*checkin.qr_interval)
+        refresh = anchor + timedelta(seconds=(frame_number(checkin, now) + 1) * checkin.qr_interval)
         refresh_at = refresh.timestamp()
         expires_at = min(refresh+timedelta(seconds=checkin.qr_interval), closing_time(checkin)).timestamp()
         link = _link(request, checkin) + "?" + urlencode({"qr": sign_frame(checkin, now)})
-    return CheckinQrResponse(status=status, link=link, server_time=now.timestamp(), refresh_at=refresh_at, expires_at=expires_at,
-                             signed_count=_signed_counts(db,[checkin.id]).get(checkin.id,0), target_count=_target_counts(db,[checkin.id]).get(checkin.id,0),
-                             title=checkin.title, interval=checkin.qr_interval)
+    return CheckinQrResponse(
+        status=status, link=link, server_time=now.timestamp(),
+        refresh_at=refresh_at, expires_at=expires_at,
+        signed_count=_signed_counts(db, [checkin.id]).get(checkin.id, 0),
+        target_count=_target_counts(db, [checkin.id]).get(checkin.id, 0),
+        title=checkin.title, interval=checkin.qr_interval,
+        remark=checkin.remark or "", end_at=checkin.end_at,
+        present_until=min(present_deadline(checkin), closing_time(checkin)),
+        close_at=closing_time(checkin), require_photo=bool(checkin.require_photo),
+        camera_only=bool(checkin.camera_only), location=_location_of(checkin),
+    )
 
 
 # ---------- 班委端 ----------
@@ -1176,7 +1201,7 @@ def sign_checkin(
     photo_qualification = None
     if photo_token:
         photo_qualification, photo_file = _read_photo_token(
-            photo_token, checkin, student.student_no
+            photo_token, checkin, student.student_no, now
         )
         if not (CHECKIN_DIR / photo_file).is_file():
             raise HTTPException(status_code=400, detail="照片已失效，请重新选择上传")

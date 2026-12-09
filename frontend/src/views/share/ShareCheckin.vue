@@ -69,7 +69,7 @@
         <div v-else-if="info.status === 'paused'" class="ck-actions">
           <div v-if="info.signed_at" class="ck-center">
             <p class="ck-tip ck-ok">
-              你已于 {{ formatDateTime(info.signed_at) }} 签到（{{ info.my_status === 'late' ? '迟到' : '到' }}）
+              你已于 {{ formatDateTime(info.signed_at) }} 签到（{{ attendanceLabel(info.my_status) }}）
             </p>
             <a href="#/my-info?tab=attendance">
               <el-button size="large">查看考勤情况</el-button>
@@ -80,6 +80,13 @@
           </p>
         </div>
 
+        <div v-else-if="info.status === 'ongoing' && info.mode === 'rolling' && info.scan_required && !info.signed_at" class="ck-actions ck-center">
+          <p class="ck-tip ck-warn">请扫描现场滚动二维码取得签到资格</p>
+          <p class="ck-tip">固定分享链接仅用于查看要求、提前登录和查看结果。</p>
+          <p v-if="scanError" class="ck-tip ck-warn" role="alert">{{ scanError }}</p>
+          <el-button v-if="scanError && scanToken" :loading="loading" @click="load()">重试验证</el-button>
+          <a v-if="!info.is_login" :href="loginHref"><el-button type="primary">提前登录</el-button></a>
+        </div>
         <!-- ---------- 进行中；或已结束但页面是截止前打开的（补签宽限） ---------- -->
         <div v-else-if="info.status === 'ongoing' || info.grace_until" class="ck-actions">
           <template v-if="!info.is_login">
@@ -94,7 +101,7 @@
           </p>
           <div v-else-if="info.signed_at" class="ck-center">
             <p class="ck-tip ck-ok">
-              你已于 {{ formatDateTime(info.signed_at) }} 签到（{{ info.my_status === 'late' ? '迟到' : '到' }}）
+              你已于 {{ formatDateTime(info.signed_at) }} 签到（{{ attendanceLabel(info.my_status) }}）
               <template v-if="info.my_distance_m != null">
                 ，距签到地点约 {{ info.my_distance_m }} 米
               </template>
@@ -211,13 +218,14 @@
         <div v-else class="ck-actions">
           <div v-if="info.signed_at" class="ck-center">
             <p class="ck-tip ck-ok">
-              你已于 {{ formatDateTime(info.signed_at) }} 签到，记为「{{ info.my_status === 'late' ? '迟到' : '到' }}」
+              你已于 {{ formatDateTime(info.signed_at) }} 签到，记为「{{ attendanceLabel(info.my_status) }}」
             </p>
             <a href="#/my-info?tab=attendance">
               <el-button size="large">查看考勤情况</el-button>
             </a>
           </div>
           <p v-else-if="!info.is_login" class="ck-tip ck-center">这次签到已经结束</p>
+          <p v-else-if="info.my_status" class="ck-tip ck-center">你没有提交签到，最终考勤记为「{{ attendanceLabel(info.my_status) }}」</p>
           <p v-else-if="info.on_leave" class="ck-tip ck-center">
             你没有签到，但截止时持有已批准的请假，记为「请假」
           </p>
@@ -238,7 +246,7 @@ import MapPicker from '@/components/MapPicker.vue'
 import CameraCaptureDialog from '@/components/CameraCaptureDialog.vue'
 import ShareLayout from '@/components/share/ShareLayout.vue'
 import ShareState from '@/components/share/ShareState.vue'
-import { getCheckinPublic, signCheckin, uploadCheckinPhoto } from '@/api/checkin'
+import { getCheckinPublic, signCheckin, uploadCheckinPhoto, claimCheckin } from '@/api/checkin'
 import { compressImage } from '@/utils/imageCompress'
 import {
   GEO_STAGE_LOW,
@@ -261,6 +269,10 @@ const error = ref('')
 // 404 = 链接不对，或这次签到已经被发布人删了：页面不显示「读取失败」，而是明说链接失效
 const notFound = ref(false)
 const info = ref(null)
+const attendanceLabel = (value) => ({ present: '到', late: '迟到', leave: '请假', absent: '无应答' }[value] || '到')
+const scanError = ref('')
+// 验证后从地址栏去掉临时参数；显式分享与复制始终只提供固定链接。
+let scanToken = String(route.query.qr || new URLSearchParams(typeof window !== 'undefined' ? window.location?.search || '' : '').get('qr') || '')
 
 const statusText = computed(() => {
   if (info.value?.status === 'pending') return '未开始'
@@ -394,7 +406,22 @@ async function load({ retry = true } = {}) {
   // 不再单独问一次登录态：公开信息接口凭 Cookie 自己带上 is_login / is_target，
   // 弱网下少一个来回。真需要用户存储的页面（登录后的布局）挂载时会自己拉
   try {
-    const data = await getCheckinPublic(code.value)
+    let data
+    if (scanToken) {
+      const token = scanToken
+      try { data = await claimCheckin(code.value, token); scanToken = ''; scanError.value = '' }
+      catch (e) {
+        const status = e?.response?.status
+        if ((!status || status >= 500) && retry) throw e
+        if (status && status < 500) scanToken = ''
+        scanError.value = errText(e, '二维码验证失败，请扫描现场最新二维码')
+      }
+      const url = new URL(window.location.href)
+      url.searchParams.delete('qr')
+      url.hash = url.hash.replace(/([?&])qr=[^&]*&?/, '$1').replace(/[?&]$/, '')
+      history.replaceState(history.state, '', url.pathname + url.search + url.hash)
+    }
+    if (!data) data = await getCheckinPublic(code.value)
     if (seq !== loadSeq) return
     info.value = data
     applyCardMeta(data)

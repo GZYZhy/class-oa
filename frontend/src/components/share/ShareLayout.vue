@@ -111,6 +111,8 @@ defineProps({
 }
 
 .share-back {
+  flex-shrink: 0;
+  white-space: nowrap;
   margin-left: auto;
   font-size: 14px;
   color: var(--el-color-primary);

@@ -6616,7 +6616,7 @@ console.log('\n▶ 签到：公开链接页（不登录也能看，登录后才�
   check(detailSrc.includes('updateAttendanceItem('), '结算后可在签到详情里直接改出勤状态')
   check(detailSrc.includes('label="出勤状态"'), '签到详情把状态列成可改的下拉框')
   check(detailSrc.includes('FileViewer'), '签到照片复用证明材料那个预览框')
-  check(!detailSrc.includes('window.open'), '照片不再另开新窗口')
+  check(!detailSrc.match(/function openPhoto\([^]*?window\.open/), '照片不再另开新窗口')
   check(detailSrc.includes('detail.attendance_record_id'), '改的是结算生成的那条考勤明细')
   check(detailSrc.includes('updateCheckinTitle(detail.value.id')
     && detailSrc.includes('>修改<'),

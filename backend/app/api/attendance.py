@@ -1397,11 +1397,13 @@ def merge_attendance_records(
                 student_no=row.student_no,
                 student_name=row.name,
                 status=wanted,
+                manually_edited=True,
             )
             db.add(item)
             existing[row.student_no] = item
             changes.append(f"{row.name or row.student_no}({row.student_no})：新增")
             continue
+        item.manually_edited = True
         if item.status == wanted:
             continue
         changes.append(

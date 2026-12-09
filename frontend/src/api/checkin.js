@@ -131,3 +131,11 @@ export function signCheckin(code, { lat, lng, photoToken } = {}) {
     headers: { 'Content-Type': 'multipart/form-data' }
   })
 }
+
+
+export function getCheckinQr(id) {
+  return request({ url: `/checkins/${id}/qr`, method: 'get', timeout: 8000 })
+}
+export function claimCheckin(code, token) {
+  return request({ url: `/checkins/public/${code}/claim`, method: 'post', data: { token } })
+}
