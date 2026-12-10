@@ -324,27 +324,15 @@
             />
           </div>
         </el-form-item>
-        <el-form-item v-if="geoOpen" label="经纬度">
-          <div class="geo-field">
-            <el-input-number
-              v-model="editForm.lat"
-              :min="-90"
-              :max="90"
-              :precision="6"
-              :controls="false"
-              placeholder="纬度"
-              style="width: 48%"
-            />
-            <el-input-number
-              v-model="editForm.lng"
-              :min="-180"
-              :max="180"
-              :precision="6"
-              :controls="false"
-              placeholder="经度"
-              style="width: 48%"
-            />
-          </div>
+        <el-form-item v-if="geoOpen" label="坐标">
+          <!-- 配了高德 Key 就点选或搜索；没配时组件自己降级成填经纬度 -->
+          <MapPicker
+            :model-value="schedulePoint"
+            :radius="0"
+            :auto-locate="false"
+            @update:model-value="onPointChange"
+            @place="onPlaceName"
+          />
         </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="editForm.description" type="textarea" :rows="2" placeholder="选填" />
@@ -425,6 +413,25 @@
             <el-radio :value="false">仅我自己的</el-radio>
           </el-radio-group>
         </el-form-item>
+        <!-- 配套签到：只在新建、非全天、有班委权限时给。
+             开关旁边那枚按钮是改设置的，不改就按日程推导 -->
+        <el-form-item
+          v-if="!editDialog.isEdit && userStore.isCommittee && !isExternal && !editForm.all_day"
+          label="配套签到"
+        >
+          <el-switch v-model="editForm.with_checkin" />
+          <el-button
+            v-if="editForm.with_checkin"
+            link
+            type="primary"
+            size="small"
+            style="margin-left: 8px;"
+            @click="checkinDialog = true"
+          >
+            设置
+          </el-button>
+        </el-form-item>
+
         <ScheduleRelated v-if="editDialog.visible" :key="editDialog.currentId || 'new'"
           v-model="editForm.related_items" editable :schedule-id="editDialog.currentId" />
       </el-form>
@@ -435,6 +442,15 @@
         <el-button type="primary" @click="handleSave" :loading="saving">保存</el-button>
       </template>
     </el-dialog>
+
+    <CheckinCompanionDialog
+      v-model="checkinDialog"
+      v-model:config="checkinConfig"
+      :schedule-title="editForm.title"
+      :schedule-start="scheduleStartLabel"
+      :schedule-lat="editForm.lat"
+      :schedule-lng="editForm.lng"
+    />
 
     <!-- 学生选择器（简化版：输入框 + 搜索，后续可优化） -->
     <el-dialog append-to-body v-model="studentPicker.open" title="选择学生" width="600px">
@@ -786,6 +802,8 @@
 
 <script setup>
 import ScheduleRelated from '@/components/ScheduleRelated.vue'
+import CheckinCompanionDialog from '@/components/CheckinCompanionDialog.vue'
+import MapPicker from '@/components/MapPicker.vue'
 import ListFeedback from '@/components/ListFeedback.vue'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import { usePageState } from '@/composables/usePageState'
@@ -1506,14 +1524,72 @@ const defaultForm = () => ({
   scope_mode: 'self',  // self / all / selected
   scope: 'all',        // 编辑范围
   share: true,         // 编辑分配出去的日程时，默认改所有人的表
+  with_checkin: false, // 新建时顺带建一场配套签到
 })
 
 // 经纬度收在地点后面那个小箭头里，默认收起。
 // 必须在 editForm 之前声明：下面调 openEdit 的路径（以及渲染测试在 setup 里直接
 // 调 openEdit）会立刻读到它，声明在后面就是 TDZ
 const geoOpen = ref(false)
+
+// MapPicker 只认 { lat, lng } 一个对象，表单里是两个独立字段，这里做桥接
+const schedulePoint = computed(() => (
+  editForm.value.lat != null && editForm.value.lng != null
+    ? { lat: editForm.value.lat, lng: editForm.value.lng }
+    : null
+))
+
+function onPointChange(point) {
+  editForm.value.lat = point?.lat ?? null
+  editForm.value.lng = point?.lng ?? null
+}
+
+/** 选完点顺手带出地名；已经手填过名字就别覆盖 */
+function onPlaceName(name) {
+  if (name && !editForm.value.location.trim()) editForm.value.location = name
+}
 const editForm = ref(defaultForm())
 const saving = ref(false)
+
+// ---------- 配套签到 ----------
+// 配置项留空表示「跟日程走」，提交时由后端按日程推导，前端不重复算一遍
+const checkinDialog = ref(false)
+const checkinConfig = ref({})
+
+/** 「日程开始时刻」的字符串形式，配套签到拿它算默认开始/截止 */
+const scheduleStartLabel = computed(() => {
+  const form = editForm.value
+  if (!form.date || !form.start_time) return ''
+  return `${form.date} ${form.start_time}`
+})
+
+/** 提交时把设置转成后端认识的形状 */
+function checkinPayload() {
+  const conf = checkinConfig.value
+  const useLocation = !!conf.useLocation && editForm.value.lat != null
+  return {
+    mode: conf.mode || 'fixed',
+    qr_interval: conf.qr_interval || 30,
+    title: (conf.title || '').trim(),
+    remark: conf.remark || '',
+    start_at: conf.start_at || null,
+    end_at: conf.end_at || null,
+    grace_minutes: conf.grace_minutes ?? 5,
+    late_minutes: conf.late_minutes ?? 5,
+    notify_on_start: conf.notify_on_start !== false,
+    require_photo: !!conf.require_photo,
+    camera_only: conf.camera_only !== false,
+    location: useLocation
+      ? {
+          lat: editForm.value.lat,
+          lng: editForm.value.lng,
+          radius_m: conf.radius_m || 500,
+          name: editForm.value.location || '',
+        }
+      : null,
+  }
+}
+
 
 function openCreate(date = null, time = null) {
   if (viewAs.value) return
@@ -1731,6 +1807,7 @@ async function handleSave() {
   }
 
   saving.value = true
+  let created = null
   try {
     if (form.all_day) {
       // 用户在缩小范围的确认框里点了取消：这次不保存，弹窗留着让他改回去
@@ -1769,18 +1846,43 @@ async function handleSave() {
           ...formFields(), ...times, all_day: false, ...targetFields(),
         })
       } else {
-        await createSchedule({ ...formFields(), ...times, all_day: false, ...targetFields() })
+        // 新建时可顺带建配套签到；配置项留空的由后端按日程推导
+        const wantCheckin = editForm.value.with_checkin && userStore.isCommittee && !isExternal.value
+        created = await createSchedule({
+          ...formFields(), ...times, all_day: false, ...targetFields(),
+          with_checkin: wantCheckin,
+          checkin: wantCheckin ? checkinPayload() : null,
+        })
       }
     }
-    ElMessage.success(saveToast())
     editDialog.value.visible = false
     loadSchedules()
+    reportCheckin(created)
   } catch (e) {
     // request.js 的拦截器不弹提示，不接住的话失败就是「点了保存什么都没发生」
     ElMessage.error(errText(e, '保存失败'))
   } finally {
     saving.value = false
   }
+}
+
+/**
+ * 新建成功后的提示
+ *
+ * 带配套签到时要说清结果：签到没建成（比如日程时间已经过去）不能让用户
+ * 以为它建好了，单独报一句错。
+ */
+function reportCheckin(saved) {
+  const checkin = saved?.checkin
+  if (!checkin) {
+    ElMessage.success(saveToast())
+    return
+  }
+  if (checkin.error) {
+    ElMessage.warning(`日程已创建，配套签到未创建：${checkin.error}`)
+    return
+  }
+  ElMessage.success('已创建，配套签到同步发布')
 }
 
 /** 保存成功的提示：下发了就说清改了几个人，不然用户不知道别人的表动没动 */
@@ -2826,7 +2928,7 @@ async function handleResetToken() {
   word-break: break-word;
 }
 
-/* 地点那一行：输入框 + 展开经纬度的小箭头 */
+/* 地点那一行：输入框 + 展开地图选点的小箭头 */
 .loc-field {
   display: flex;
   align-items: center;
@@ -2837,12 +2939,5 @@ async function handleResetToken() {
 .loc-arrow {
   padding: 0 4px;
   color: var(--el-text-color-secondary);
-}
-
-.geo-field {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
 }
 </style>

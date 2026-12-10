@@ -41,7 +41,11 @@ from ..models.schedule import (
     SOURCE_BATCH,
     SOURCE_PERSONAL,
 )
-from ..schemas.schedule import AttendanceScheduleOption
+from ..schemas.schedule import (
+    AttendanceScheduleOption,
+    ScheduleCheckinDefaults,
+    ScheduleOccurrenceRef,
+)
 from ..schemas import (
     ICalTokenResponse,
     ScheduleBatchListResponse,
@@ -418,7 +422,10 @@ def create_external_schedule(
 
     related.validate_items(db, [item.model_dump() for item in data.related_items], user)
     sched_data = data.model_dump(
-        exclude={"target_all", "target_student_ids", "share_from"}
+        exclude={
+            "target_all", "target_student_ids", "share_from",
+            "with_checkin", "checkin",
+        }
     )
     # 老调用点 / 只传标题的脚本不带 target_*：保持原来的「全体学生」；
     # 明确传了指定名单才走部分分配
@@ -529,6 +536,7 @@ def schedule_related(
 @router.post("", response_model=ScheduleResponse)
 def create_schedule(
     data: ScheduleCreate,
+    request: Request,
     background: BackgroundTasks,
     student: Student = Depends(get_current_student),
     user: User = Depends(get_current_user),
@@ -588,7 +596,10 @@ def create_schedule(
         log_operation(db, user, f"新建日程：{data.title}")
         # 返回第一天那条：跨天的全天事件库里是好几条，这个接口对外仍是一「条」
         first = tpls[0]
-        return ss._to_instance(first, first.start_time.date())
+        result = ss._to_instance(first, first.start_time.date())
+        return _maybe_companion_checkin(
+            db, request, background, user, data, result, [student.id]
+        )
 
     # 班委批量创建
     if share_ids:
@@ -634,7 +645,10 @@ def create_schedule(
     )
     if tpl:
         # 刚给这几个人各建了一条，人数就是学生数（target_ids 已去重）
-        return ss._to_instance(tpl, tpl.start_time.date(), len(target_ids))
+        result = ss._to_instance(tpl, tpl.start_time.date(), len(target_ids))
+        return _maybe_companion_checkin(
+            db, request, background, user, data, result, target_ids
+        )
     # 极端情况：操作人那条没找到（不应该发生），返回第一条数据
     return {
         "id": 0,
@@ -655,6 +669,80 @@ def create_schedule(
         "source_batch_id": batch.id,
         "instance_date": data.start_time.date(),
     }
+
+
+def _maybe_companion_checkin(
+    db, request, background, user, data, result, target_ids
+):
+    """按请求在日程建成之后补一场配套签到
+
+    范围直接取刚建出来的那批学生，所以和日程一致；其余项走
+    ScheduleCheckinDefaults 的默认值，前端要改就从那里传。
+
+    签到没建成（比如日程开始时间在过去）不让整个请求失败：日程已经落库了，
+    把它当成「日程建成、签到没建成」返回，前端照实提示一句。
+    """
+    if not data.with_checkin:
+        return result
+    # 全天日程没有具体时刻，卡不出「开始前十分钟」，也就没有签到的意义
+    if data.all_day:
+        result["checkin"] = {"id": 0, "code": "", "link": "", "error": "全天日程不能建配套签到"}
+        return result
+    if not is_committee(user) or not target_ids:
+        return result
+
+    from .checkins import create_checkin
+    from ..schemas.checkin import CheckinCreate, CheckinLocationIn
+
+    conf = data.checkin or ScheduleCheckinDefaults()
+    nos = [
+        no
+        for (no,) in db.query(Student.student_no)
+        .filter(Student.id.in_(target_ids))
+        .order_by(Student.student_no)
+    ]
+    if not nos:
+        result["checkin"] = {"id": 0, "code": "", "link": "", "error": "范围内没有学生"}
+        return result
+
+    start_at = conf.start_at or (data.start_time - timedelta(minutes=10))
+    payload = CheckinCreate(
+        schedule=ScheduleOccurrenceRef(
+            schedule_id=result["id"], instance_date=result["instance_date"]
+        ),
+        mode=conf.mode,
+        qr_interval=conf.qr_interval,
+        title=(conf.title.strip() or data.title)[:100],
+        remark=conf.remark,
+        targets=nos,
+        start_at=start_at,
+        end_at=conf.end_at or data.start_time,
+        grace_minutes=conf.grace_minutes,
+        late_minutes=conf.late_minutes,
+        require_photo=conf.require_photo,
+        camera_only=conf.camera_only,
+        notify_on_start=conf.notify_on_start,
+        location=(
+            CheckinLocationIn(**conf.location.model_dump())
+            if conf.location
+            else None
+        ),
+    )
+    try:
+        detail = create_checkin(
+            data=payload, request=request, background=background, user=user, db=db
+        )
+    except HTTPException as e:
+        result["checkin"] = {
+            "id": 0, "code": "", "link": "", "error": str(e.detail),
+        }
+        return result
+    # create_checkin 返回的是 CheckinDetailResponse（pydantic 对象），按属性取
+    result["checkin"] = {
+        "id": detail.id, "code": detail.code,
+        "link": detail.link or "", "error": "",
+    }
+    return result
 
 
 def _resolve_target_students(
