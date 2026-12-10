@@ -36,8 +36,23 @@ class _LocalTime:
 
 # ---------- 日程基础 ----------
 
+class AttendanceScheduleOption(BaseModel):
+    id: int
+    title: str
+    start_time: datetime
+    end_time: datetime
+    all_day: bool = False
+    instance_date: date
+    target_student_nos: list[str]
+
+
+class ScheduleOccurrenceRef(BaseModel):
+    schedule_id: int = Field(..., gt=0, description="关联日程模板ID")
+    instance_date: date = Field(..., description="关联的具体发生日期，重复日程只关联这一次")
+
+
 class ScheduleRelatedItem(BaseModel):
-    kind: Literal["notice", "vote", "collect", "checkin", "resource"]
+    kind: Literal["notice", "vote", "collect", "checkin", "attendance", "resource"]
     id: int = Field(..., gt=0)
 
 

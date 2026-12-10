@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from ..config import BASE_DIR
 from ..models import AttendanceItem, AttendanceRecord, Checkin, CheckinTarget, LeaveRequest
 from ..models.checkin import CheckinReceipt
+from ..models.schedule import ScheduleAttendanceLink
 
 CHECKIN_PENDING = "pending"
 CHECKIN_ONGOING = "ongoing"
@@ -253,6 +254,7 @@ def remove_checkin(db: Session, checkin: Checkin) -> list[str]:
         CheckinTarget.checkin_id == checkin.id
     ).delete(synchronize_session=False)
     db.query(CheckinReceipt).filter_by(checkin_id=checkin.id).delete(synchronize_session=False)
+    db.query(ScheduleAttendanceLink).filter_by(checkin_id=checkin.id).delete(synchronize_session=False)
     db.delete(checkin)
     return [Path(t.photo_file).name for t in targets if t.photo_file]
 

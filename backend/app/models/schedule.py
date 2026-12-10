@@ -179,3 +179,14 @@ class ICalToken(Base):
 
     created_at = Column(DateTime, default=datetime.now, comment="创建时间")
     last_accessed_at = Column(DateTime, nullable=True, comment="最后访问时间")
+
+
+class ScheduleAttendanceLink(Base):
+    """一次考勤对应一个具体日程实例，同源日程的学生副本共用关联。"""
+    __tablename__ = 'schedule_attendance_links'
+    id = Column(Integer, primary_key=True)
+    schedule_id = Column(Integer, nullable=False, index=True)
+    schedule_series_id = Column(String(64), nullable=True, index=True)
+    instance_date = Column(Date, nullable=False, index=True)
+    attendance_record_id = Column(Integer, nullable=True, unique=True)
+    checkin_id = Column(Integer, nullable=True, unique=True)

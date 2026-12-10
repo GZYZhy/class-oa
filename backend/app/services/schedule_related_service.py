@@ -7,6 +7,8 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from ..models import (
+    AttendanceRecord,
+    AttendanceItem,
     Checkin,
     CheckinTarget,
     Collection,
@@ -29,6 +31,7 @@ MODELS = {
     "vote": Poll,
     "collect": Collection,
     "checkin": Checkin,
+    "attendance": AttendanceRecord,
     "resource": Resource,
 }
 LABELS = {
@@ -36,6 +39,7 @@ LABELS = {
     "vote": "投票",
     "collect": "收集",
     "checkin": "签到",
+    "attendance": "点名",
     "resource": "资料",
 }
 STATUS_LABELS = {
@@ -57,6 +61,8 @@ def visible_query(db: Session, kind: str, user: User):
         return poll_service.filter_visible(db, query, user.student_no, admin)
     if kind == "collect":
         return collection_service.filter_visible(db, query, user.student_no, admin)
+    if kind == "attendance" and ROLE_RANK.get(user.role, 0) < ROLE_RANK["committee"]:
+        query = query.filter(AttendanceRecord.id.in_(db.query(AttendanceItem.record_id).filter(AttendanceItem.student_no == user.student_no)))
     if kind == "checkin" and ROLE_RANK.get(user.role, 0) < ROLE_RANK["committee"]:
         query = query.filter(
             or_(
@@ -137,6 +143,11 @@ def resolve_items(db: Session, refs: list[dict], user: User) -> list[dict]:
                         else None,
                         download_name=download_name(row),
                     )
+                elif kind == "attendance":
+                    own = db.query(AttendanceItem).filter_by(record_id=row.id, student_no=user.student_no).first()
+                    labels = {"present":"到", "late":"迟到", "leave":"请假", "absent":"无应答"}
+                    data.update(title=row.remark or "点名", hint=labels.get(own.status, "") if own else "已记录",
+                        scope_label=row.scope_label_snapshot or "", url=f"/#/attendance?record={row.id}" if committee else "/#/my-info?tab=attendance")
                 else:
                     target = (
                         db.query(CheckinTarget)
@@ -204,7 +215,7 @@ def search_items(db: Session, kind: str, keyword: str, user: User) -> dict:
         raise HTTPException(400, "不支持的关联类型")
     model = MODELS[kind]
     query = visible_query(db, kind, user)
-    match = keyword_like(keyword, model.name if kind == "resource" else model.title)
+    match = keyword_like(keyword, model.name if kind == "resource" else model.remark if kind == "attendance" else model.title)
     if match is not None:
         query = query.filter(match)
     rows = query.order_by(model.id.desc()).limit(21).all()
@@ -220,6 +231,7 @@ def mark_scope_differences(
         "vote": (PollTarget, PollTarget.poll_id),
         "collect": (CollectionTarget, CollectionTarget.collection_id),
         "checkin": (CheckinTarget, CheckinTarget.checkin_id),
+        "attendance": (AttendanceItem, AttendanceItem.record_id),
     }
     for kind, (model, parent_id) in targets.items():
         ids = [
