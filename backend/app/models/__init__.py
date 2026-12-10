@@ -43,7 +43,7 @@ from .collection import (
     CollectionTarget,
 )
 from .grade import GradeItem, GradeSubject, GradeTest
-from .schedule import Schedule, ScheduleBatch, ICalToken
+from .schedule import Schedule, ScheduleBatch, ICalToken, ScheduleAttendanceLink
 from .sign_photo_request import SignPhotoRequest
 from .archive_view_request import ArchiveViewRequest
 from .passkey import PasskeyCredential

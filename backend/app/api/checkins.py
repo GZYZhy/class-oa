@@ -38,6 +38,7 @@ from sqlalchemy.orm import Session
 
 from ..config import resolve_session_secret, settings
 from ..services.attendance_scope import target_scope
+from ..services import schedule_attendance_service as schedule_attendance
 from ..database import get_db
 from ..models import AttendanceItem, Checkin, CheckinTarget, Student, User
 from ..schemas import (
@@ -551,6 +552,7 @@ def create_checkin(
     user: User = Depends(committee_required),
     db: Session = Depends(get_db),
 ):
+    schedule_event = schedule_attendance.resolve(db, user, data.schedule)
     title = data.title.strip()
     if not title:
         raise HTTPException(status_code=400, detail="标题不能为空")
@@ -612,6 +614,7 @@ def create_checkin(
     checkin.scope_label_snapshot = target_scope(db, nos)
     db.add(checkin)
     db.flush()   # 拿到自增 id，targets 要用
+    schedule_attendance.attach(db, schedule_event, checkin_id=checkin.id)
 
     # 姓名从 Student 表取，不信任前端传的名字
     db.add_all(

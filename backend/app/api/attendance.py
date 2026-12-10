@@ -21,9 +21,11 @@ from openpyxl.utils import get_column_letter
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..services.attendance_scope import manual_scope
+from ..services.attendance_scope import manual_scope, target_scope
+from ..services import schedule_attendance_service as schedule_attendance
 from ..database import get_db
 from ..models import (
+    ScheduleAttendanceLink,
     AttendanceImportBatch,
     AttendanceItem,
     AttendanceRecord,
@@ -1199,6 +1201,7 @@ def batch_delete_attendance(
         db.query(AttendanceItem).filter(
             AttendanceItem.record_id == record.id
         ).delete(synchronize_session=False)
+        db.query(ScheduleAttendanceLink).filter_by(attendance_record_id=record.id).delete(synchronize_session=False)
         db.delete(record)
         if record.id in selected_record_ids:
             handled += 1
@@ -1283,6 +1286,7 @@ def create_attendance(
     同时写一条操作日志（action=点名）—— 「谁在什么时候点了谁的名」这件事
     仍然是操作日志的价值所在，只是现在明细也有地方存了。
     """
+    schedule_event = schedule_attendance.resolve(db, user, data.schedule)
     seen: set[str] = set()
     for row in data.records:
         if row.student_no in seen:
@@ -1292,7 +1296,7 @@ def create_attendance(
     record = AttendanceRecord(
         call_date=date.today(),
         scope=data.scope,
-        scope_label_snapshot=manual_scope(data.scope, len(data.records)),
+        scope_label_snapshot=target_scope(db, [row.student_no for row in data.records]) if data.scope == "日程范围" else manual_scope(data.scope, len(data.records)),
         called_at=datetime.now(),
         remark=(data.remark or "").strip(),
         operator_no=user.student_no,
@@ -1301,6 +1305,7 @@ def create_attendance(
     db.add(record)
     # 先 flush 拿到自增 id，明细要用
     db.flush()
+    schedule_attendance.attach(db, schedule_event, attendance_id=record.id)
 
     # 后端兜一层请假联动：前端点名时会把请假的人直接以 leave 提交，但前端拉不到
     # 请假列表（网络抖一下）就整份名单都没联动 —— 这里按「点名这一刻」再对一次，
@@ -1767,6 +1772,7 @@ def delete_attendance(
     else:
         # 先删明细再删主记录：SQLite 默认不开外键约束，靠这里的顺序保证不留孤儿行
         db.query(AttendanceItem).filter(AttendanceItem.record_id == record_id).delete()
+        db.query(ScheduleAttendanceLink).filter_by(attendance_record_id=record.id).delete(synchronize_session=False)
         db.delete(record)
         db.commit()
     return {"message": "已删除"}

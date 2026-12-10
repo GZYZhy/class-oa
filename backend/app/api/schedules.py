@@ -30,6 +30,7 @@ from fastapi import (
 from fastapi.responses import PlainTextResponse
 from sqlalchemy.orm import Session
 
+from types import SimpleNamespace
 from ..database import get_db
 from ..models import Schedule, ScheduleBatch, Student, User
 from ..models.schedule import (
@@ -40,6 +41,7 @@ from ..models.schedule import (
     SOURCE_BATCH,
     SOURCE_PERSONAL,
 )
+from ..schemas.schedule import AttendanceScheduleOption
 from ..schemas import (
     ICalTokenResponse,
     ScheduleBatchListResponse,
@@ -55,6 +57,7 @@ from ..schemas import (
 )
 from ..services import account_name, log_operation, notify, recipients
 from ..utils.links import full_url
+from ..services import schedule_attendance_service as schedule_attendance
 from ..services import schedule_related_service as related
 from ..services import schedule_service as ss
 from ..services import schedule_import_service as sis
@@ -469,6 +472,14 @@ def get_schedule(
     return ss._to_instance(tpl, instance_date, counts.get(tpl.source_series_id, 1))
 
 
+@router.get("/attendance-options", response_model=list[AttendanceScheduleOption], summary="创建考勤时可选的日程实例及参与范围")
+def attendance_options(
+    day: date = Query(..., description="选择日程发生日期"),
+    user: User = Depends(committee_required), db: Session = Depends(get_db),
+):
+    return schedule_attendance.options(db, user, day)
+
+
 @router.get("/related/options", summary="可关联的现有内容")
 def related_options(
     kind: str = Query(...),
@@ -482,6 +493,7 @@ def related_options(
 @router.get("/item/{schedule_id}/related", summary="日程关联内容及我的进度")
 def schedule_related(
     schedule_id: int,
+    instance_date: Optional[date] = Query(None, description="具体日程日期，用于展示本场关联考勤"),
     view_student_id: Optional[int] = Query(None),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -497,10 +509,17 @@ def schedule_related(
     if not allowed:
         raise HTTPException(404, "日程不存在")
     # 即使班委在查看别人的日历，关联内容仍按当前账号权限下发。
-    items = related.resolve_items(db, tpl.related_items or [], user)
-    group = Schedule.source_series_id == tpl.source_series_id if tpl.source_series_id else Schedule.id == tpl.id
-    schedule_nos = {no for (no,) in db.query(Student.student_no).join(
-        Schedule, Schedule.student_id == Student.id).filter(group).distinct()}
+    refs = list(tpl.related_items or [])
+    existing = {(item["kind"], item["id"]) for item in refs}
+    refs.extend(item for item in schedule_attendance.refs(db, tpl, instance_date) if (item["kind"], item["id"]) not in existing)
+    items = related.resolve_items(db, refs, user)
+    if instance_date is not None:
+        event = schedule_attendance.resolve(db, user, SimpleNamespace(schedule_id=tpl.id, instance_date=instance_date))
+        schedule_nos = set(event['target_student_nos'])
+    else:
+        group = Schedule.source_series_id == tpl.source_series_id if tpl.source_series_id else Schedule.id == tpl.id
+        schedule_nos = {no for (no,) in db.query(Student.student_no).join(
+            Schedule, Schedule.student_id == Student.id).filter(group).distinct()}
     related.mark_scope_differences(db, items, schedule_nos)
     return items
 

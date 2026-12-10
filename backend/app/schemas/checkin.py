@@ -7,6 +7,8 @@
 from datetime import datetime
 from typing import Literal
 
+from .schedule import ScheduleOccurrenceRef
+
 from pydantic import BaseModel, Field
 
 
@@ -19,6 +21,7 @@ class CheckinLocationIn(BaseModel):
 
 
 class CheckinCreate(BaseModel):
+    schedule: ScheduleOccurrenceRef | None = Field(None, description="可选关联一条具体日程")
     mode: Literal["fixed", "rolling"] = Field("fixed", description="签到方式：fixed 固定链接；rolling 现场滚动二维码")
     qr_interval: Literal[20, 30, 45] = Field(30, description="滚动码刷新间隔（秒），可选20、30、45，默认30")
     title: str = Field(..., min_length=1, max_length=100, description="标题")
