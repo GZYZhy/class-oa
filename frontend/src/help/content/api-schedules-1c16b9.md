@@ -1,6 +1,6 @@
 # API · 日程
 
-[返回 API 总览](api) · 26 个接口。访问条件来自依赖声明，额外数据范围和状态限制见接口说明。
+[返回 API 总览](api) · 27 个接口。访问条件来自依赖声明，额外数据范围和状态限制见接口说明。
 
 ## List Schedules
 
@@ -931,6 +931,8 @@ DELETE /api/schedules/item/{schedule_id}
 删除日程
 
 share 为真时，同一条原始日程在其他学生表里的副本一起删。
+delete_attendance 为真时，把这场挂着的签到与考勤一并删掉；为假则只解开关联，
+那些签到与考勤照旧存在、链接照旧能用。
 
 ### 路径与查询参数
 
@@ -940,6 +942,39 @@ share 为真时，同一条原始日程在其他学生表里的副本一起删�
 | `scope` | query | 否 | string | 删除范围：single/forward/all；默认：`"all"` |
 | `instance_date` | query | 是 | string (date) | 实例日期 |
 | `share` | query | 否 | boolean | 是否一并从其他学生的表里删掉（仅限分配者）；默认：`false` |
+| `delete_attendance` | query | 否 | boolean | 是否连带删除这场日程关联的签到与考勤；默认：`false` |
+
+### 响应
+
+**200 · 成功**
+
+媒体类型：`application/json`；模型：`未声明`。
+
+此响应未声明字段模型，请结合接口说明与实际响应使用；不能据此认定为空响应。
+
+[通用认证与错误处理](api)
+
+---
+
+## 这条日程关联的签到与考勤
+
+```http
+GET /api/schedules/item/{schedule_id}/attendance-links
+```
+
+**访问条件：** 需登录；需绑定学生档案
+
+删除日程前先问一声：这场还挂着哪些签到和考勤
+
+只给操作人自己的那条日程算，别人的表与他无关。
+
+### 路径与查询参数
+
+| 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
+| --- | --- | --- | --- | --- |
+| `schedule_id` | path | 是 | integer | — |
+| `scope` | query | 否 | string | 删除范围：single/forward/all；默认：`"all"` |
+| `instance_date` | query | 是 | string (date) | 实例日期 |
 
 ### 响应
 
