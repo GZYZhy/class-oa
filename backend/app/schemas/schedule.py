@@ -75,6 +75,47 @@ class ScheduleBase(_LocalTime, BaseModel):
     notify_minutes_before: int = Field(10, ge=1, le=1440, description="提前多少分钟提醒")
 
 
+class ScheduleCheckinLocation(BaseModel):
+    """配套签到的定位范围；坐标由前端给（通常是日程自己的地点）"""
+
+    lat: float = Field(..., ge=-90, le=90)
+    lng: float = Field(..., ge=-180, le=180)
+    radius_m: int = Field(500, ge=100, le=10000)
+    name: str = Field("", max_length=200)
+
+
+class ScheduleCheckinDefaults(BaseModel):
+    """随日程一起创建的那场签到可覆盖的项
+
+    全部有默认值，前端不传就按下面这套来：固定链接、标题同日程、
+    备注空、开始取日程前 10 分钟、截止取日程时刻、宽限与迟到各 5 分钟、
+    提醒开启、不要求照片与定位。
+    """
+
+    mode: Literal["fixed", "rolling"] = Field("fixed", description="fixed 固定链接；rolling 现场滚动码")
+    qr_interval: Literal[20, 30, 45] = Field(30, description="滚动码刷新间隔（秒）")
+    # 空串 = 用日程标题
+    title: str = Field("", max_length=100, description="签到标题，空则用日程标题")
+    remark: str = Field("", max_length=500, description="备注")
+    start_at: Optional[datetime] = Field(None, description="开始时间，空则取日程前 10 分钟")
+    end_at: Optional[datetime] = Field(None, description="截止时间，空则取日程时刻")
+    grace_minutes: int = Field(5, ge=0, le=1440)
+    late_minutes: int = Field(5, ge=0, le=1440)
+    notify_on_start: bool = True
+    require_photo: bool = False
+    camera_only: bool = True
+    location: Optional[ScheduleCheckinLocation] = None
+
+
+class ScheduleCheckinResult(BaseModel):
+    """配套签到的结果。error 非空表示日程建成了、签到没建成"""
+
+    id: int = 0
+    code: str = ""
+    link: str = ""
+    error: str = ""
+
+
 class ScheduleCreate(ScheduleBase):
     """新建日程
 
@@ -89,6 +130,11 @@ class ScheduleCreate(ScheduleBase):
     # 用于「编辑全天事件时新增的天数」——原来发给谁，新的一天就发给谁
     share_from: Optional[int] = Field(
         None, description="沿用这条日程当初的目标学生（班委用）",
+    )
+    # 建日程的同时建一场配套签到（只有班委及以上、非全天日程才生效）
+    with_checkin: bool = Field(False, description="同时创建配套签到")
+    checkin: Optional[ScheduleCheckinDefaults] = Field(
+        None, description="配套签到的覆盖项，不传用默认值",
     )
 
 
@@ -149,6 +195,8 @@ class ScheduleResponse(BaseModel):
     share_count: int = 1
     # 本次实例是重复序列中的第几个实例日期（用于 scope=single/forward 判断）
     instance_date: date
+    # 本次请求顺带创建的签到；没要求建就是 null
+    checkin: Optional[ScheduleCheckinResult] = None
 
     class Config:
         from_attributes = True

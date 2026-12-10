@@ -929,9 +929,9 @@ console.log('\n▶ 我的日程：分配出去的日程能选改谁的表')
   check(labels(own).includes('开启通知'), '对照组确实渲染出了编辑弹窗')
   check(!labels(own).includes('改谁的表'), '个人日程没有「改谁的表」')
 
-  // 地点后面那个小箭头：默认收起，展开后才是经纬度两格。本来就有坐标的直接展开，
+  // 地点后面那个小箭头：默认收起，展开后才是地图选点。本来就有坐标的直接展开，
   // 不然编辑一条带坐标的日程时，用户根本不知道下面还藏着东西
-  check(!labels(own).includes('经纬度'), '没坐标时经纬度收着，不占版面')
+  check(!labels(own).includes('坐标'), '没坐标时坐标区收着，不占版面')
   const geoEvt = EVT({
     id: 6, title: '图书馆', all_day: false, instance_date: '2026-10-08',
     start_time: '2026-10-08T08:00:00', end_time: '2026-10-08T09:00:00',
@@ -939,9 +939,14 @@ console.log('\n▶ 我的日程：分配出去的日程能选改谁的表')
   })
   const { html: geo } = await renderPatched('/src/views/Schedule.vue', MARKER,
     editWith(geoEvt), { ElDialog: ElDialogStub })
-  check(labels(geo).includes('经纬度'), '有坐标的日程展开经纬度那两格')
+  check(labels(geo).includes('坐标'), '有坐标的日程展开坐标区')
+  // 测试环境没有高德 Key，MapPicker 按设计降级成手填经纬度 —— 正好验到回落这一路
   check(geo.includes('placeholder="纬度"') && geo.includes('placeholder="经度"'),
-    '展开后是纬度 / 经度两格')
+    '没配高德时坐标区退化成纬度 / 经度两格')
+  const geoSource = readFileSync(`${ROOT}src/views/Schedule.vue`, 'utf-8')
+  check(geoSource.includes("import MapPicker from '@/components/MapPicker.vue'") &&
+    geoSource.includes('<MapPicker'),
+  '配了高德就用地图选点，和签到、天气共用同一个组件')
   const geoOpenSrc = readFileSync(`${ROOT}src/views/Schedule.vue`, 'utf-8')
   check(/@click="geoOpen = !geoOpen"/.test(geoOpenSrc), '地点那一行的箭头能展开/收起')
 
