@@ -231,7 +231,7 @@
         </el-descriptions-item>
       </el-descriptions>
       <ScheduleRelated v-if="detailDialog.visible" :key="detailDialog.evt?.id"
-        :model-value="detailDialog.evt?.related_items || []" :schedule-id="detailDialog.evt?.id"
+        :model-value="detailDialog.evt?.related_items || []" :schedule-id="detailDialog.evt?.id" :instance-date="detailDialog.evt?.instance_date"
         :view-student-id="viewAs?.id" />
       <template #footer>
         <!-- 域外账号只有只读日历：详情里不给编辑/删除，避免点进去才吃 403 -->

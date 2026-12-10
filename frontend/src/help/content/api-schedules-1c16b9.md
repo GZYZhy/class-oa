@@ -1,6 +1,6 @@
 # API · 日程
 
-[返回 API 总览](api) · 25 个接口。访问条件来自依赖声明，额外数据范围和状态限制见接口说明。
+[返回 API 总览](api) · 26 个接口。访问条件来自依赖声明，额外数据范围和状态限制见接口说明。
 
 ## List Schedules
 
@@ -36,7 +36,7 @@ GET /api/schedules
 | `[].lng` | number / null | 否 | — |
 | `[].description` | string | 否 | 默认：`""` |
 | `[].related_items` | ScheduleRelatedItem[] | 否 | — |
-| `[].related_items[].kind` | string | 是 | 可选：`notice`、`vote`、`collect`、`checkin`、`resource` |
+| `[].related_items[].kind` | string | 是 | 可选：`notice`、`vote`、`collect`、`checkin`、`attendance`、`resource` |
 | `[].related_items[].id` | integer | 是 | 须大于：`0.0` |
 | `[].start_time` | string (date-time) | 是 | — |
 | `[].end_time` | string (date-time) | 是 | — |
@@ -82,7 +82,7 @@ POST /api/schedules
 | `lng` | number / null | 否 | 经度（GCJ-02），与 lat 同时给 |
 | `description` | string | 否 | 备注；默认：`""` |
 | `related_items` | ScheduleRelatedItem[] | 否 | 最多项数：`30` |
-| `related_items[].kind` | string | 是 | 可选：`notice`、`vote`、`collect`、`checkin`、`resource` |
+| `related_items[].kind` | string | 是 | 可选：`notice`、`vote`、`collect`、`checkin`、`attendance`、`resource` |
 | `related_items[].id` | integer | 是 | 须大于：`0.0` |
 | `start_time` | string (date-time) | 是 | 开始时间 |
 | `end_time` | string (date-time) | 是 | 结束时间 |
@@ -112,7 +112,7 @@ POST /api/schedules
 | `lng` | number / null | 否 | — |
 | `description` | string | 否 | 默认：`""` |
 | `related_items` | ScheduleRelatedItem[] | 否 | — |
-| `related_items[].kind` | string | 是 | 可选：`notice`、`vote`、`collect`、`checkin`、`resource` |
+| `related_items[].kind` | string | 是 | 可选：`notice`、`vote`、`collect`、`checkin`、`attendance`、`resource` |
 | `related_items[].id` | integer | 是 | 须大于：`0.0` |
 | `start_time` | string (date-time) | 是 | — |
 | `end_time` | string (date-time) | 是 | — |
@@ -166,7 +166,7 @@ GET /api/schedules/search
 | `[].lng` | number / null | 否 | — |
 | `[].description` | string | 否 | 默认：`""` |
 | `[].related_items` | ScheduleRelatedItem[] | 否 | — |
-| `[].related_items[].kind` | string | 是 | 可选：`notice`、`vote`、`collect`、`checkin`、`resource` |
+| `[].related_items[].kind` | string | 是 | 可选：`notice`、`vote`、`collect`、`checkin`、`attendance`、`resource` |
 | `[].related_items[].id` | integer | 是 | 须大于：`0.0` |
 | `[].start_time` | string (date-time) | 是 | — |
 | `[].end_time` | string (date-time) | 是 | — |
@@ -217,7 +217,7 @@ GET /api/schedules/view/{student_id}
 | `[].lng` | number / null | 否 | — |
 | `[].description` | string | 否 | 默认：`""` |
 | `[].related_items` | ScheduleRelatedItem[] | 否 | — |
-| `[].related_items[].kind` | string | 是 | 可选：`notice`、`vote`、`collect`、`checkin`、`resource` |
+| `[].related_items[].kind` | string | 是 | 可选：`notice`、`vote`、`collect`、`checkin`、`attendance`、`resource` |
 | `[].related_items[].id` | integer | 是 | 须大于：`0.0` |
 | `[].start_time` | string (date-time) | 是 | — |
 | `[].end_time` | string (date-time) | 是 | — |
@@ -267,7 +267,7 @@ GET /api/schedules/view/{student_id}/search
 | `[].lng` | number / null | 否 | — |
 | `[].description` | string | 否 | 默认：`""` |
 | `[].related_items` | ScheduleRelatedItem[] | 否 | — |
-| `[].related_items[].kind` | string | 是 | 可选：`notice`、`vote`、`collect`、`checkin`、`resource` |
+| `[].related_items[].kind` | string | 是 | 可选：`notice`、`vote`、`collect`、`checkin`、`attendance`、`resource` |
 | `[].related_items[].id` | integer | 是 | 须大于：`0.0` |
 | `[].start_time` | string (date-time) | 是 | — |
 | `[].end_time` | string (date-time) | 是 | — |
@@ -524,7 +524,7 @@ GET /api/schedules/external
 | `[].lng` | number / null | 否 | — |
 | `[].description` | string | 否 | 默认：`""` |
 | `[].related_items` | ScheduleRelatedItem[] | 否 | — |
-| `[].related_items[].kind` | string | 是 | 可选：`notice`、`vote`、`collect`、`checkin`、`resource` |
+| `[].related_items[].kind` | string | 是 | 可选：`notice`、`vote`、`collect`、`checkin`、`attendance`、`resource` |
 | `[].related_items[].id` | integer | 是 | 须大于：`0.0` |
 | `[].start_time` | string (date-time) | 是 | — |
 | `[].end_time` | string (date-time) | 是 | — |
@@ -572,7 +572,7 @@ POST /api/schedules/external
 | `lng` | number / null | 否 | 经度（GCJ-02），与 lat 同时给 |
 | `description` | string | 否 | 备注；默认：`""` |
 | `related_items` | ScheduleRelatedItem[] | 否 | 最多项数：`30` |
-| `related_items[].kind` | string | 是 | 可选：`notice`、`vote`、`collect`、`checkin`、`resource` |
+| `related_items[].kind` | string | 是 | 可选：`notice`、`vote`、`collect`、`checkin`、`attendance`、`resource` |
 | `related_items[].id` | integer | 是 | 须大于：`0.0` |
 | `start_time` | string (date-time) | 是 | 开始时间 |
 | `end_time` | string (date-time) | 是 | 结束时间 |
@@ -602,7 +602,7 @@ POST /api/schedules/external
 | `lng` | number / null | 否 | — |
 | `description` | string | 否 | 默认：`""` |
 | `related_items` | ScheduleRelatedItem[] | 否 | — |
-| `related_items[].kind` | string | 是 | 可选：`notice`、`vote`、`collect`、`checkin`、`resource` |
+| `related_items[].kind` | string | 是 | 可选：`notice`、`vote`、`collect`、`checkin`、`attendance`、`resource` |
 | `related_items[].id` | integer | 是 | 须大于：`0.0` |
 | `start_time` | string (date-time) | 是 | — |
 | `end_time` | string (date-time) | 是 | — |
@@ -651,7 +651,7 @@ GET /api/schedules/external/search
 | `[].lng` | number / null | 否 | — |
 | `[].description` | string | 否 | 默认：`""` |
 | `[].related_items` | ScheduleRelatedItem[] | 否 | — |
-| `[].related_items[].kind` | string | 是 | 可选：`notice`、`vote`、`collect`、`checkin`、`resource` |
+| `[].related_items[].kind` | string | 是 | 可选：`notice`、`vote`、`collect`、`checkin`、`attendance`、`resource` |
 | `[].related_items[].id` | integer | 是 | 须大于：`0.0` |
 | `[].start_time` | string (date-time) | 是 | — |
 | `[].end_time` | string (date-time) | 是 | — |
@@ -728,7 +728,7 @@ GET /api/schedules/item/{schedule_id}
 | `lng` | number / null | 否 | — |
 | `description` | string | 否 | 默认：`""` |
 | `related_items` | ScheduleRelatedItem[] | 否 | — |
-| `related_items[].kind` | string | 是 | 可选：`notice`、`vote`、`collect`、`checkin`、`resource` |
+| `related_items[].kind` | string | 是 | 可选：`notice`、`vote`、`collect`、`checkin`、`attendance`、`resource` |
 | `related_items[].id` | integer | 是 | 须大于：`0.0` |
 | `start_time` | string (date-time) | 是 | — |
 | `end_time` | string (date-time) | 是 | — |
@@ -788,7 +788,7 @@ share 为真时，同一条原始日程在其他学生表里的副本一起改�
 | `lng` | number / null | 否 | — |
 | `description` | string / null | 否 | — |
 | `related_items` | ScheduleRelatedItem[] / null | 否 | — |
-| `related_items[].kind` | string | 是 | 可选：`notice`、`vote`、`collect`、`checkin`、`resource` |
+| `related_items[].kind` | string | 是 | 可选：`notice`、`vote`、`collect`、`checkin`、`attendance`、`resource` |
 | `related_items[].id` | integer | 是 | 须大于：`0.0` |
 | `start_time` | string (date-time) / null | 否 | — |
 | `end_time` | string (date-time) / null | 否 | — |
@@ -816,7 +816,7 @@ share 为真时，同一条原始日程在其他学生表里的副本一起改�
 | `lng` | number / null | 否 | — |
 | `description` | string | 否 | 默认：`""` |
 | `related_items` | ScheduleRelatedItem[] | 否 | — |
-| `related_items[].kind` | string | 是 | 可选：`notice`、`vote`、`collect`、`checkin`、`resource` |
+| `related_items[].kind` | string | 是 | 可选：`notice`、`vote`、`collect`、`checkin`、`attendance`、`resource` |
 | `related_items[].id` | integer | 是 | 须大于：`0.0` |
 | `start_time` | string (date-time) | 是 | — |
 | `end_time` | string (date-time) | 是 | — |
@@ -867,6 +867,40 @@ share 为真时，同一条原始日程在其他学生表里的副本一起删�
 
 ---
 
+## 创建考勤时可选的日程实例及参与范围
+
+```http
+GET /api/schedules/attendance-options
+```
+
+**访问条件：** 班委及以上
+
+### 路径与查询参数
+
+| 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
+| --- | --- | --- | --- | --- |
+| `day` | query | 是 | string (date) | 选择日程发生日期 |
+
+### 响应
+
+**200 · 成功**
+
+媒体类型：`application/json`；模型：`AttendanceScheduleOption[]`。
+
+| 字段路径 | 类型 | 必需 | 说明 / 约束 |
+| --- | --- | --- | --- |
+| `[].id` | integer | 是 | — |
+| `[].title` | string | 是 | — |
+| `[].start_time` | string (date-time) | 是 | — |
+| `[].end_time` | string (date-time) | 是 | — |
+| `[].all_day` | boolean | 否 | 默认：`false` |
+| `[].instance_date` | string (date) | 是 | — |
+| `[].target_student_nos` | string[] | 是 | — |
+
+[通用认证与错误处理](api)
+
+---
+
 ## 可关联的现有内容
 
 ```http
@@ -907,6 +941,7 @@ GET /api/schedules/item/{schedule_id}/related
 | 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
 | --- | --- | --- | --- | --- |
 | `schedule_id` | path | 是 | integer | — |
+| `instance_date` | query | 否 | string (date) / null | 具体日程日期，用于展示本场关联考勤 |
 | `view_student_id` | query | 否 | integer / null | — |
 
 ### 响应

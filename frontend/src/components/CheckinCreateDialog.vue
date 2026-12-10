@@ -50,6 +50,7 @@
     <div v-else class="cc-body">
       <!-- ---------- 一、基本信息 ---------- -->
       <h4 class="cc-h">一、基本信息</h4>
+      <AttendanceSchedulePicker :model-value="selectedSchedule" @update:model-value="applySchedule" />
       <el-form label-width="88px">
         <el-form-item label="签到方式">
           <el-radio-group v-model="form.mode">
@@ -90,7 +91,7 @@
             value-format="YYYY-MM-DD HH:mm"
             style="width: 100%;"
           />
-          <div class="cc-tip">默认现在；设为将来时间则到点才能签到</div>
+          <div class="cc-tip">{{ selectedSchedule ? '已按日程开始前10分钟填入，可修改' : '默认现在；设为将来时间则到点才能签到' }}</div>
         </el-form-item>
         <el-form-item label="截止时间" required>
           <el-date-picker
@@ -101,7 +102,7 @@
             value-format="YYYY-MM-DD HH:mm"
             style="width: 100%;"
           />
-          <div class="cc-tip">默认 30 分钟；宽限期、迟到期均为 0 时到点关闭</div>
+          <div class="cc-tip">{{ selectedSchedule ? '已按日程开始时刻填入，可修改' : '默认 30 分钟；宽限期、迟到期均为 0 时到点关闭' }}</div>
         </el-form-item>
         <el-form-item label="宽限期">
           <el-input-number v-model="form.grace_minutes" :min="0" :max="1440" :precision="0" controls-position="right" style="width: 130px;" />
@@ -220,6 +221,8 @@
 import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import MapPicker from '@/components/MapPicker.vue'
+import AttendanceSchedulePicker from '@/components/AttendanceSchedulePicker.vue'
+import { checkinDefaultsFromSchedule, scheduleReference } from '@/utils/attendance-schedule'
 import { createCheckin } from '@/api/checkin'
 import { getRoster } from '@/api/vote'
 import { copyText } from '@/utils/clipboard'
@@ -284,6 +287,15 @@ function blankForm() {
   }
 }
 
+const selectedSchedule = ref(null)
+function applySchedule(event) {
+  selectedSchedule.value = event
+  if (!event) return
+  try { Object.assign(form, checkinDefaultsFromSchedule(event)) }
+  catch (e) { ElMessage.error(e.message) }
+  if (event.title.length > 100) ElMessage.warning('日程标题较长，请将签到标题调整到100字以内')
+}
+
 const form = reactive(blankForm())
 
 const canProject = computed(() => justCreated.value || userStore.info?.role === 'admin' || (created.value?.operator_no && created.value.operator_no === userStore.info?.student_no))
@@ -311,6 +323,7 @@ const createdRequirements = computed(() => {
 })
 
 function open() {
+  selectedSchedule.value = null
   Object.assign(form, blankForm())
   roster.value = []
   point.value = null
@@ -338,6 +351,7 @@ function openScreen() {
 }
 
 function reset() {
+  selectedSchedule.value = null
   Object.assign(form, blankForm())
   roster.value = []
   point.value = null
@@ -362,7 +376,7 @@ async function fetchRoster() {
   try {
     const { items } = await getRoster()
     roster.value = items
-    form.targets = items.map((s) => s.student_no) // 默认全选
+    form.targets = selectedSchedule.value ? selectedSchedule.value.target_student_nos.filter(no => items.some(s => s.student_no === no)) : items.map((s) => s.student_no) // 未关联时默认全选
   } catch (e) {
     roster.value = []
     form.targets = []
@@ -391,6 +405,7 @@ function onPlace(name) {
 
 /** 提交前校验，一条条报。后端仍会再验一遍（它才是唯一的闸） */
 function firstError() {
+  if (form.title.trim().length > 100) return '签到标题不能超过100字'
   if (!form.title.trim()) return '请填写标题'
   if (!form.start_at) return '请选择开始时间'
   if (!form.end_at) return '请选择截止时间'
@@ -411,6 +426,7 @@ async function handleSubmit() {
   if (problem) return ElMessage.warning(problem)
 
   const payload = {
+    schedule: scheduleReference(selectedSchedule.value),
     title: form.title.trim(),
     remark: form.remark.trim(),
     start_at: form.start_at,
