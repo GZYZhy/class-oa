@@ -4779,6 +4779,60 @@ console.log('\n▶ 材料预览小窗：Word 能看个文字，不还原排版�
   check(stripComments(html).includes('只抽取了文字内容示意'), 'Word 弹框里能看见「只抽文字」的说明')
 }
 
+console.log('\n▶ 预览框翻页：左右触控 + 底部浮动栏，和 PdfViewer 一致')
+{
+  const viewer = readFileSync(`${ROOT}/src/components/FileViewer.vue`, 'utf8')
+  const pdfViewer = readFileSync(`${ROOT}/src/components/PdfViewer.vue`, 'utf8')
+
+  // 工具条那对文字按钮在手机上不好点也占地方，翻页改由左右热区承担
+  const pdfBranch = viewer.slice(viewer.indexOf("fileType === 'pdf'"), viewer.indexOf('<!-- Word：只抽文字示意'))
+  check(pdfBranch.includes('page-hit-left') && pdfBranch.includes('page-hit-right'),
+    'PDF 预览有左右两侧的点击热区')
+  check(pdfBranch.includes('pdf-bottom-bar') && pdfBranch.includes('{{ currentPage }} / {{ totalPages }}'),
+    '底部浮动栏显示页码并提供翻页')
+  check(!/上一页[\s\S]{0,40}<\/el-button>[\s\S]{0,200}viewer-toolbar/.test(pdfBranch.slice(0, 400)),
+    '工具条不再放「上一页/下一页」文字按钮')
+  check(/v-if="totalPages > 1"[\s\S]{0,80}page-hit-left/.test(pdfBranch),
+    '单页文件不画热区（没有可翻的页，画出来只是碍眼）')
+
+  // 两个查看器的交互要一致，不然同一份 PDF 在两处手感不同
+  for (const cls of ['page-hit', 'hit-icon']) {
+    check(viewer.includes(`class="${cls}`) && pdfViewer.includes(cls),
+      `FileViewer 与 PdfViewer 都有 ${cls}`)
+  }
+}
+
+console.log('\n▶ 成品是压缩包：不弹「不支持预览」，直接下载')
+{
+  // 成品允许 zip / rar / 7z（整包扫描件常这么交），这些在预览框里只有一句
+  // 「不支持」，而下载按钮以前还被 fileType !== 'unknown' 一起藏掉 —— 点开就是死路
+  const viewer = readFileSync(`${ROOT}/src/components/FileViewer.vue`, 'utf8')
+  check(!viewer.includes("showDownload && fileType !== 'unknown'"),
+    '不能再把「未知类型」的下载按钮藏起来')
+  check(viewer.includes("class=\"unsupported-download\"") &&
+    viewer.includes('@click="handleDownload"'),
+  '不能预览时，下载按钮就摆在中间')
+
+  const dl = readFileSync(`${ROOT}/src/utils/download.js`, 'utf8')
+  check(/export function canPreviewFile/.test(dl), '能不能预览由 canPreviewFile 统一判')
+
+  const { canPreviewFile } = await server.ssrLoadModule('/src/utils/download.js')
+  check(canPreviewFile('证明.pdf') && canPreviewFile('扫描件.zip') === false,
+    'PDF 能预览，压缩包不能')
+  check(canPreviewFile('材料.docx') && canPreviewFile('依据.rar') === false,
+    'Word 能预览，rar 不能')
+  check(canPreviewFile('照片.JPG') && canPreviewFile('包.7Z') === false,
+    '后缀大小写不影响判断')
+
+  const cert = readFileSync(`${ROOT}/src/views/Certificate.vue`, 'utf8')
+  check(/if \(!canPreviewFile\(name\)\) \{[\s\S]{0,120}downloadResult\(row, index, name\)/
+    .test(cert), '点成品遇压缩包直接下载，不开预览框')
+  check(/if \(!canPreviewFile\(item\?\.name\)\) \{[\s\S]{0,120}downloadAttachment\(row, index/
+    .test(cert), '依据/范本遇压缩包同样直接下载')
+  check(cert.includes('function downloadResult(') && cert.includes('function downloadAttachment('),
+    '两条直接下载各自走 downloadFile，带 ?download=1 记成「下载」')
+}
+
 console.log('\n▶ Word 文字抽取：docx 走 zip+XML，doc 走 CFB，坏了要说人话')
 {
   const { extractWordText } = await server.ssrLoadModule('/src/utils/docText.js')

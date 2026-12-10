@@ -88,3 +88,15 @@ export async function previewFile(url) {
   // 一个 blob 引用留到刷新页面为止，代价很小，不值得为它引一套回收逻辑
   window.open(URL.createObjectURL(blob), '_blank')
 }
+
+/**
+ * 这个文件名能不能在 FileViewer 里预览
+ *
+ * 判据与 FileViewer 的 fileType 保持一致：图片、PDF、Word、纯文本能看，
+ * 其余（zip / rar / 7z / 未知）一律不能。不能预览的直接下载，别让人点开
+ * 一个「不支持预览」的空壳子。
+ */
+export function canPreviewFile(name) {
+  return /\.(png|jpe?g|gif|bmp|webp|heic|heif|pdf|docx?|txt|md|markdown)$/i
+    .test(name || '')
+}

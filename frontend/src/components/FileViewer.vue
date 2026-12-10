@@ -61,15 +61,10 @@
       <!-- PDF -->
       <div v-else-if="fileType === 'pdf'" class="pdf-wrap">
         <div class="viewer-toolbar">
-          <el-button size="small" :disabled="currentPage <= 1" @click="prevPage">
-            <el-icon><ArrowLeft /></el-icon>上一页
-          </el-button>
+          <!-- 翻页移到左右热区与底部浮动栏；工具条只留页码 -->
           <span class="page-info">
             第 {{ currentPage }} / {{ totalPages }} 页
           </span>
-          <el-button size="small" :disabled="currentPage >= totalPages" @click="nextPage">
-            下一页<el-icon><ArrowRight /></el-icon>
-          </el-button>
           <span class="toolbar-divider" />
           <el-button size="small" :disabled="scale <= 0.5" @click="zoomOut">
             <el-icon><ZoomOut /></el-icon>
@@ -80,13 +75,49 @@
           </el-button>
           <el-button size="small" @click="fitWidth">适应宽度</el-button>
         </div>
-        <div
-          ref="pdfContainerRef"
-          v-loading="loadingPdf"
-          :element-loading-text="loadingText"
-          class="pdf-canvas-wrap"
-        >
-          <canvas ref="pdfCanvasRef" class="pdf-canvas" />
+        <div class="pdf-stage">
+          <div
+            ref="pdfContainerRef"
+            v-loading="loadingPdf"
+            :element-loading-text="loadingText"
+            class="pdf-canvas-wrap"
+          >
+            <canvas ref="pdfCanvasRef" class="pdf-canvas" />
+          </div>
+          <!--
+            翻页交给左右两侧的点击热区 + 底部浮动栏（与 PdfViewer 同一套交互）：
+            工具条上那两个文字按钮在手机上不好点，也占地方。
+            单页文件不画这些 —— 没有可翻的页，画出来只是碍眼。
+          -->
+          <div
+            v-if="totalPages > 1"
+            class="page-hit page-hit-left"
+            :class="{ disabled: currentPage <= 1 }"
+            aria-label="上一页"
+            @click="prevPage"
+          >
+            <el-icon class="hit-icon"><ArrowLeft /></el-icon>
+          </div>
+          <div
+            v-if="totalPages > 1"
+            class="page-hit page-hit-right"
+            :class="{ disabled: currentPage >= totalPages }"
+            aria-label="下一页"
+            @click="nextPage"
+          >
+            <el-icon class="hit-icon"><ArrowRight /></el-icon>
+          </div>
+          <div v-if="totalPages > 1" class="pdf-bottom-bar">
+            <el-button size="small" :disabled="currentPage <= 1" @click="prevPage">
+              <el-icon><ArrowLeft /></el-icon>
+              上一页
+            </el-button>
+            <span class="pdf-bottom-text">{{ currentPage }} / {{ totalPages }}</span>
+            <el-button size="small" :disabled="currentPage >= totalPages" @click="nextPage">
+              下一页
+              <el-icon><ArrowRight /></el-icon>
+            </el-button>
+          </div>
         </div>
       </div>
 
@@ -131,15 +162,26 @@
       </div>
 
       <!-- 不支持的类型 -->
+      <!-- 压缩包等：不假装能预览，直接把下载摆在中间 -->
       <div v-else class="unsupported-wrap">
         <el-icon class="unsupported-icon"><Warning /></el-icon>
-        <p>不支持在线预览此文件类型</p>
-        <p class="unsupported-tip">请点击右上角下载按钮保存后查看</p>
+        <p>此文件不能在线预览</p>
+        <el-button
+          v-if="showDownload"
+          type="primary"
+          :loading="downloading"
+          class="unsupported-download"
+          @click="handleDownload"
+        >
+          <el-icon v-if="!downloading"><Download /></el-icon>
+          {{ downloading && downloadPercent !== null ? downloadPercent + '%' : '下载文件' }}
+        </el-button>
+        <p v-else class="unsupported-tip">请联系管理员获取</p>
       </div>
     </div>
 
     <template #footer>
-      <span v-if="showDownload && fileType !== 'unknown'">
+      <span v-if="showDownload">
         <el-button type="primary" :loading="downloading" @click="handleDownload">
           <el-icon v-if="!downloading"><Download /></el-icon>
           <!-- 慢网络下大文件传得久，把百分比写出来免得让人以为卡死了 -->
@@ -637,6 +679,14 @@ onBeforeUnmount(() => {
   text-align: center;
 }
 
+/* 画布外层：给左右热区当定位基准，并撑满工具条以下的剩余高度 */
+.pdf-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
 .pdf-canvas-wrap {
   position: relative;
   flex: 1;
@@ -645,6 +695,88 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
   display: flex;
   justify-content: center;
+}
+
+/* 左右点击翻页热区：与 PdfViewer 共用同一套观感 */
+.page-hit {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 25%;
+  z-index: 10;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  opacity: 0.3;
+  transition: opacity 0.2s;
+}
+
+.page-hit:hover {
+  opacity: 1;
+}
+
+/* 到头时整个热区让位（单页根本不渲染这两个，见模板里的 v-if） */
+.page-hit.disabled {
+  cursor: default;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.page-hit-left {
+  left: 0;
+  justify-content: flex-start;
+  padding-left: 12px;
+}
+
+.page-hit-right {
+  right: 0;
+  justify-content: flex-end;
+  padding-right: 12px;
+}
+
+.hit-icon {
+  font-size: 32px;
+  color: rgba(0, 0, 0, 0.25);
+  background: rgba(255, 255, 255, 0.6);
+  border-radius: 50%;
+  padding: 8px;
+}
+
+/* 底部浮动翻页栏：固定在画布下沿，不随内容滚动 */
+.pdf-bottom-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 11;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 12px;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(8px);
+  border-radius: 24px;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.12);
+}
+
+.pdf-bottom-text {
+  font-size: 13px;
+  color: var(--el-text-color-regular);
+  min-width: 60px;
+  text-align: center;
+}
+
+/* 手机上把热区调小一点、翻页栏收紧，别把小屏挤满 */
+@media (max-width: 640px) {
+  .hit-icon {
+    font-size: 24px;
+    padding: 6px;
+  }
+  .pdf-bottom-bar {
+    bottom: 10px;
+    gap: 8px;
+    padding: 4px 8px;
+  }
 }
 
 .pdf-canvas {
@@ -736,5 +868,10 @@ onBeforeUnmount(() => {
 .unsupported-tip {
   font-size: 12px;
   color: var(--el-text-color-disabled);
+}
+
+/* 不能预览时主按钮就摆在正中间，比让人去页脚找更好找 */
+.unsupported-download {
+  margin-top: 14px;
 }
 </style>
