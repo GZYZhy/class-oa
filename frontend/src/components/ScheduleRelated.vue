@@ -1,7 +1,7 @@
 <template>
-  <section v-if="editable || modelValue.length" class="schedule-related" aria-label="关联内容">
+  <section v-if="editable || modelValue.length || details.length || loadError" class="schedule-related" aria-label="关联内容">
     <el-collapse v-model="expanded">
-      <el-collapse-item name="related" :title="`关联内容${modelValue.length ? `（${modelValue.length}）` : '（选填）'}`">
+      <el-collapse-item name="related" :title="`关联内容${items.length ? `（${items.length}）` : editable ? '（选填）' : ''}`">
         <p v-if="editable" class="related-note">选择已有内容，按下方顺序展示。各项沿用原参与范围和权限，请核对范围是否与日程一致。</p>
         <ListFeedback :error="loadError" :loading="loading" @retry="load" />
         <ul v-if="!loading" class="related-list">
@@ -68,10 +68,11 @@ const props = defineProps({
   modelValue: { type: Array, default: () => [] },
   editable: Boolean,
   scheduleId: { type: Number, default: null },
-  viewStudentId: { type: Number, default: null }
+  viewStudentId: { type: Number, default: null },
+  instanceDate: { type: String, default: '' }
 })
 const emit = defineEmits(['update:modelValue'])
-const kinds = { notice: '通知', vote: '投票', collect: '收集', checkin: '签到', resource: '资料' }
+const kinds = { notice: '通知', vote: '投票', collect: '收集', checkin: '签到', attendance: '点名', resource: '资料' }
 const expanded = ref(props.modelValue.length ? ['related'] : [])
 const kind = ref('notice')
 const keyword = ref('')
@@ -88,7 +89,7 @@ const latestLoad = useLatestRequest()
 const latestSearch = useLatestRequest()
 const cache = ref({})
 const keyOf = (item) => `${item.kind}-${item.id}`
-const items = computed(() => props.modelValue.map((ref) => details.value.find((item) => keyOf(item) === keyOf(ref))
+const items = computed(() => !props.editable && details.value.length ? details.value : props.modelValue.map((ref) => details.value.find((item) => keyOf(item) === keyOf(ref))
   || cache.value[keyOf(ref)] || { ...ref, title: loadError.value ? '内容加载失败' : '关联内容', kind_label: kinds[ref.kind] }))
 
 async function load() {
@@ -96,11 +97,14 @@ async function load() {
   details.value = []
   loadError.value = ''
   loading.value = false
-  if (!props.scheduleId || !props.modelValue.length) return
+  if (!props.scheduleId || (props.editable && !props.modelValue.length)) return
   loading.value = true
   try {
-    const data = await getScheduleRelated(props.scheduleId, props.viewStudentId)
-    if (latestLoad.isCurrent(id)) details.value = data
+    const data = await getScheduleRelated(props.scheduleId, props.viewStudentId, props.instanceDate)
+    if (latestLoad.isCurrent(id)) {
+      details.value = data
+      if (!props.editable && data.length && !expanded.value.length) expanded.value = ['related']
+    }
   } catch (error) {
     if (latestLoad.isCurrent(id)) loadError.value = errText(error, '关联内容加载失败')
   } finally {
@@ -151,7 +155,7 @@ async function download(item) {
     ElMessage.error(errText(error, '下载失败'))
   }
 }
-watch(() => [props.scheduleId, props.viewStudentId], load, { immediate: true })
+watch(() => [props.scheduleId, props.viewStudentId, props.instanceDate], load, { immediate: true })
 </script>
 
 <style scoped>

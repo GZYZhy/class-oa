@@ -283,6 +283,7 @@
 import ListFeedback from '@/components/ListFeedback.vue'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import { usePageState } from '@/composables/usePageState'
+import { useRoute } from 'vue-router'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import CheckinCreateDialog from '@/components/CheckinCreateDialog.vue'
@@ -315,6 +316,7 @@ import { errText } from '@/utils/request'
 // 窄屏 + 平板竖屏下操作列固定在右边，宽度一大就把日期、类型这些关键列压在
 // 遮罩下面，所以只直显一个主操作，其余收进「更多」下拉。
 // 阈值用 1100：iPad 竖屏（810/820/834）也算「摆不下三个按钮」的那档
+const route = useRoute()
 const compactOps = useIsMobile(1100)
 const MOBILE_PRIMARY = '明细'
 
@@ -786,6 +788,8 @@ async function doExport() {
 }
 
 onMounted(() => {
+  const linkedRecord = Number(route.query.record)
+  if (Number.isInteger(linkedRecord) && linkedRecord > 0) openDetail({ id: linkedRecord })
   fetchList()
   startAutoRefresh()
 })

@@ -178,6 +178,9 @@ POST /api/checkins
 
 | 字段路径 | 类型 | 必需 | 说明 / 约束 |
 | --- | --- | --- | --- |
+| `schedule` | ScheduleOccurrenceRef / null | 否 | 可选关联一条具体日程 |
+| `schedule.schedule_id` | integer | 是 | 关联日程模板ID；须大于：`0.0` |
+| `schedule.instance_date` | string (date) | 是 | 关联的具体发生日期，重复日程只关联这一次 |
 | `mode` | string | 否 | 签到方式：fixed 固定链接；rolling 现场滚动二维码；可选：`fixed`、`rolling`；默认：`"fixed"` |
 | `qr_interval` | integer | 否 | 滚动码刷新间隔（秒），可选20、30、45，默认30；可选：`20`、`30`、`45`；默认：`30` |
 | `title` | string | 是 | 标题；最短长度：`1`；最长长度：`100` |

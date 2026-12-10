@@ -426,6 +426,9 @@ POST /api/attendance
 
 | 字段路径 | 类型 | 必需 | 说明 / 约束 |
 | --- | --- | --- | --- |
+| `schedule` | ScheduleOccurrenceRef / null | 否 | 可选关联一条具体日程 |
+| `schedule.schedule_id` | integer | 是 | 关联日程模板ID；须大于：`0.0` |
+| `schedule.instance_date` | string (date) | 是 | 关联的具体发生日期，重复日程只关联这一次 |
 | `scope` | string | 是 | 点名范围：全班 / 男生 / 女生 / 共青团员；最长长度：`10` |
 | `remark` | string | 否 | 本次点名标题，可空；默认：`""`；最长长度：`200` |
 | `records` | AttendanceItemIn[] | 是 | 被点到的每个人；最少项数：`1` |

@@ -10,6 +10,7 @@
   >
     <!-- 第一步：选范围 -->
     <div v-if="step === 'scope'" v-loading="loading" class="rc-scope">
+      <AttendanceSchedulePicker :model-value="selectedSchedule" align-label="按日程范围点名" :disabled="loading" @update:model-value="selectSchedule" @align="alignSchedule" />
       <p class="rc-tip">选择点名范围</p>
 
       <!-- 排除名单要说清楚是谁、为什么，不然「全班 34 人」对不上花名册会让人怀疑数字错了 -->
@@ -146,6 +147,10 @@
     <!-- 第三步：汇总。应到 = 逐个点到的人 + 本范围内请假的人，
          口径和「考勤记录」页完全一致（那边也是从明细里数出来的） -->
     <div v-else-if="step === 'result'" class="rc-result">
+      <el-alert v-if="reportError" type="error" :closable="false" :title="reportError">
+        <el-button link type="primary" :loading="reportSaving" @click="reportResult">重试保存</el-button>
+        <el-button v-if="selectedSchedule && !savedId" link type="primary" :disabled="reportSaving" @click="selectedSchedule = null; reportResult()">不关联日程并保存</el-button>
+      </el-alert>
       <div v-if="!absentList.length && !leaveCount" class="rc-all-present">
         <el-icon style="font-size: 40px; color: #67c23a;"><CircleCheck /></el-icon>
         <p>全部到齐（共 {{ scopeTotal }} 人）</p>
@@ -186,6 +191,8 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { getStudentList } from '@/api/student'
+import AttendanceSchedulePicker from '@/components/AttendanceSchedulePicker.vue'
+import { scheduleReference } from '@/utils/attendance-schedule'
 import { createAttendance, mergeAttendanceRecords } from '@/api/attendance'
 import { getLeaveList } from '@/api/leave'
 // 名单规则与抽签共用，规则说明见 utils/roster.js
@@ -200,6 +207,11 @@ const loading = ref(false)
 // scope=选范围，calling=逐个点名，result=汇总
 const step = ref('scope')
 const baseScope = ref('全班')
+const selectedSchedule = ref(null)
+function selectSchedule(event) {
+  selectedSchedule.value = event
+  if (event) title.value = event.title
+}
 const title = ref('')
 const roster = ref([])   // 能参与点名的名单（open 时一次性拉回，已滤掉在校状态非正常的）
 const excluded = ref([]) // 被滤掉的人，只用来在第一步提示一句
@@ -223,6 +235,8 @@ const scopeStudents = ref([])
 // 后面的「重点全部」也不能再把他们叫回来 —— 所以这份名单要活到本场结束
 const skippedNos = ref(new Set())
 // 这一场已经落库的 id：第一轮走创建，之后每轮都并进它
+const reportError = ref('')
+const reportSaving = ref(false)
 const savedId = ref(null)
 // 这是本场的第几轮，只在界面上提示一句
 const rounds = ref(1)
@@ -305,6 +319,7 @@ function reset() {
   step.value = 'scope'
   baseScope.value = '全班'
   title.value = ''
+  selectedSchedule.value = null
   roster.value = []   // 一并清掉，否则拉取失败时会拿着上一轮的人数误报
   excluded.value = []
   queue.value = []
@@ -314,6 +329,7 @@ function reset() {
   results.value = new Map()
   skippedNos.value = new Set()
   savedId.value = null
+  reportError.value = ''
   rounds.value = 1
   leaveByNoRef.value = new Map()
   // 两个开关每次都回到默认关：它们是「这一次想怎么点」的临时选择，
@@ -350,6 +366,14 @@ async function fetchRoster() {
   }
 }
 
+function alignSchedule() {
+  if (!selectedSchedule.value || !roster.value.some(s => selectedSchedule.value.target_student_nos.includes(s.student_no))) {
+    ElMessage.warning('日程参与人不在当前可点名名单中')
+    return
+  }
+  startCall('日程范围')
+}
+
 function startCall(picked) {
   baseScope.value = picked
   // 从选范围进去就是新的一场：累计结果、已落库 id、轮次全部重来。
@@ -357,13 +381,14 @@ function startCall(picked) {
   results.value = new Map()
   skippedNos.value = new Set()
   savedId.value = null
+  reportError.value = ''
   rounds.value = 1
   beginRound()
 }
 
 /** 按 baseScope 把整个范围点一遍：第一轮和「重点全部」共用 */
 function beginRound() {
-  const inScope = pickByScope(roster.value, baseScope.value)
+  const inScope = (baseScope.value === '日程范围' && selectedSchedule.value ? roster.value.filter(s => selectedSchedule.value.target_student_nos.includes(s.student_no)) : pickByScope(roster.value, baseScope.value))
     // 「不涉及」的人已经挪出本场范围：重开一轮不许把他们叫回来
     .filter((s) => !skippedNos.value.has(s.student_no))
 
@@ -471,12 +496,16 @@ async function reportResult() {
   // 第一轮一个都没记下（全被「不涉及」挪走了）：没有可建的一场，什么都不发
   if (!savedId.value && !records.length) return
   if (!records.length && !removed.length) return
+  if (reportSaving.value) return
+  reportSaving.value = true
+  reportError.value = ''
   try {
     // 第一轮建一场新的；之后每轮都并进这一场，不再新建记录
     if (savedId.value) {
       await mergeAttendanceRecords(savedId.value, { records, removed })
     } else {
       const created = await createAttendance({
+        schedule: scheduleReference(selectedSchedule.value),
         scope: baseScope.value,
         remark: title.value.trim(),
         records
@@ -485,8 +514,9 @@ async function reportResult() {
     }
     emit('saved')
   } catch (e) {
-    ElMessage.error(e?.response?.data?.detail || '点名结果保存失败')
-  }
+    reportError.value = e?.response?.data?.detail || '点名结果保存失败'
+    ElMessage.error(reportError.value)
+  } finally { reportSaving.value = false }
 }
 
 /** 汇总后重开一轮：只点刚才无应答的人，结果并进同一场 */

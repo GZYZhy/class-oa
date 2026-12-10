@@ -254,9 +254,14 @@ export function searchScheduleRelated(kind, keyword = '') {
   return request({ url: '/schedules/related/options', params: { kind, keyword } })
 }
 
-export function getScheduleRelated(id, viewStudentId) {
+export function getScheduleRelated(id, viewStudentId, instanceDate) {
   return request({
     url: `/schedules/item/${id}/related`,
-    params: viewStudentId ? { view_student_id: viewStudentId } : {}
+    params: { ...(viewStudentId ? { view_student_id: viewStudentId } : {}), ...(instanceDate ? { instance_date: instanceDate } : {}) }
   })
+}
+
+/** 考勤创建时选择的日程场次，含同源日程参与人的学号。 */
+export function getAttendanceScheduleOptions(day) {
+  return request({ url: '/schedules/attendance-options', params: { day } })
 }
