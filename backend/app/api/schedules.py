@@ -101,6 +101,48 @@ def _check_scope(scope: str) -> str:
     return scope
 
 
+def _drop_attendance_links(db, tpl, scope, instance_date, *, delete):
+    """处理这条日程挂着的签到与考勤，返回真正删掉的条数
+
+    delete=False 时只把关联行解掉（签到与考勤留着、链接照旧能用），
+    不这么做就会留下一批指向不存在日程的孤儿行 —— 以前删日程正是这样漏的。
+    delete=True 时连签到与考勤一起删，口径与在考勤页手动删它们一致。
+    """
+    from ..models import AttendanceRecord, AttendanceItem, Checkin
+    from ..models.schedule import ScheduleAttendanceLink
+    from ..services.checkin_service import remove_checkin
+
+    rows = schedule_attendance.links_of(db, tpl, scope, instance_date)
+    if not rows:
+        return 0, []
+
+    removed, photos = 0, []
+    if delete:
+        for row in rows:
+            if row.checkin_id:
+                checkin = db.get(Checkin, row.checkin_id)
+                if checkin:
+                    # 复用同一套删除逻辑：照片、结算出的考勤、关联行一并清
+                    photos += remove_checkin(db, checkin)
+                    removed += 1
+                continue
+            if row.attendance_record_id:
+                record = db.get(AttendanceRecord, row.attendance_record_id)
+                if record:
+                    db.query(AttendanceItem).filter(
+                        AttendanceItem.record_id == record.id
+                    ).delete(synchronize_session=False)
+                    db.delete(record)
+                    removed += 1
+
+    # 无论删不删考勤，关联行都要清掉：日程已经不在，留着就是脏数据
+    for row in rows:
+        db.query(ScheduleAttendanceLink).filter(
+            ScheduleAttendanceLink.id == row.id
+        ).delete(synchronize_session=False)
+    return removed, photos
+
+
 def _validate_times(start_time: datetime, end_time: datetime) -> None:
     """起止时刻必须是同一天的先后两刻。
 
@@ -477,6 +519,27 @@ def get_schedule(
     # 在详情里永远显示成「只有自己」，拿着它去编辑就没有「改谁的表」这一档
     counts = ss.share_counts(db, [tpl], student.id)
     return ss._to_instance(tpl, instance_date, counts.get(tpl.source_series_id, 1))
+
+
+@router.get("/item/{schedule_id}/attendance-links", summary="这条日程关联的签到与考勤")
+def schedule_attendance_links(
+    schedule_id: int,
+    scope: str = Query(SCOPE_ALL, description="删除范围：single/forward/all"),
+    instance_date: date = Query(..., description="实例日期"),
+    student: Student = Depends(get_current_student),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """删除日程前先问一声：这场还挂着哪些签到和考勤
+
+    只给操作人自己的那条日程算，别人的表与他无关。
+    """
+    tpl = ss.get_template(db, schedule_id, student.id)
+    if not tpl:
+        raise HTTPException(status_code=404, detail="日程不存在")
+    return schedule_attendance.linked_objects(
+        db, tpl, _check_scope(scope), instance_date
+    )
 
 
 @router.get("/attendance-options", response_model=list[AttendanceScheduleOption], summary="创建考勤时可选的日程实例及参与范围")
@@ -914,6 +977,9 @@ def delete_schedule(
     scope: str = Query(SCOPE_ALL, description="删除范围：single/forward/all"),
     instance_date: date = Query(..., description="实例日期"),
     share: bool = Query(False, description="是否一并从其他学生的表里删掉（仅限分配者）"),
+    delete_attendance: bool = Query(
+        False, description="是否连带删除这场日程关联的签到与考勤"
+    ),
     student: Student = Depends(get_current_student),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -921,6 +987,8 @@ def delete_schedule(
     """删除日程
 
     share 为真时，同一条原始日程在其他学生表里的副本一起删。
+    delete_attendance 为真时，把这场挂着的签到与考勤一并删掉；为假则只解开关联，
+    那些签到与考勤照旧存在、链接照旧能用。
     """
     tpl = ss.get_template(db, schedule_id, student.id)
     if not tpl:
@@ -932,6 +1000,11 @@ def delete_schedule(
 
     title = tpl.title
 
+    # 关联行要在删日程之前取出来：日程没了，这些行就再也对不上了
+    removed, photos = _drop_attendance_links(
+        db, tpl, scope, instance_date, delete=delete_attendance
+    )
+
     if share:
         count = ss.delete_shared(db, tpl, scope, instance_date)
     else:
@@ -941,8 +1014,16 @@ def delete_schedule(
 
     ss.prune_empty_batches(db)
     db.commit()
-    log_operation(db, user, f"删除日程：{title}（{scope}{'，含他人' if share else ''}）")
-    return {"ok": True, "deleted": count}
+    log_operation(
+        db, user,
+        f"删除日程：{title}（{scope}{'，含他人' if share else ''}"
+        + (f"，连带 {removed} 条考勤" if removed else "") + "）",
+    )
+    # 事务成了再删照片，回滚时文件还在
+    if photos:
+        from ..services.checkin_service import remove_photos
+        remove_photos(photos)
+    return {"ok": True, "deleted": count, "attendance_removed": removed}
 
 
 # ---------- 导入预览（班委） ----------

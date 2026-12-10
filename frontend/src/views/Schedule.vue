@@ -820,7 +820,7 @@ import {
   searchExternalSchedules,
   listStudentSchedules, searchStudentSchedules, getStudentSemesterInfo,
   importPreview as apiImportPreview, importConfirm as apiImportConfirm,
-  getIcalToken, resetIcalToken, getSemesterInfo
+  getIcalToken, resetIcalToken, getSemesterInfo, getScheduleAttendanceLinks
 } from '@/api/schedule'
 import { getStudentList } from '@/api/student'
 import ScheduleBatchPanel from '@/components/ScheduleBatchPanel.vue'
@@ -1903,6 +1903,21 @@ async function handleDelete(fromDetail = false) {
   // 会连别人的表一起动，先讲清楚。ElMessageBox 的 message 是纯文本，
   // 别指望 \n 换行，拼成一句话
   const extra = others ? `这条日程还发给了其他 ${others} 人，会从他们的表里一并删掉。` : ''
+
+  // 这场日程还挂着签到/考勤时，先问一句要不要一起删。
+  // 删日程本身不会动它们，所以「不删」也有意义 —— 那场签到照旧能扫。
+  let linked = { checkins: [], attendances: [] }
+  try {
+    linked = await getScheduleAttendanceLinks(
+      editDialog.value.currentId,
+      editDialog.value.currentInstanceDate,
+      whole ? 'all' : editForm.value.scope
+    )
+  } catch {
+    // 查不到就按「没有关联」处理：不能因为这一步失败就删不了日程
+  }
+  const linkedCount = linked.checkins.length + linked.attendances.length
+
   try {
     await ElMessageBox.confirm(
       (whole
@@ -1913,24 +1928,64 @@ async function handleDelete(fromDetail = false) {
                 ? '这是重复日程，将删除它的全部日期。确定？'
                 : '确定删除？可选范围：仅本次 / 本次及以后 / 全部')
             : '确定删除此日程？')
-      ) + extra,
+      ) + extra + (linkedCount ? linkHint(linked) : ''),
       '删除确认',
-      { type: 'warning' }
+      {
+        type: 'warning',
+        // 有签到/考勤时给三选一：一起删、只删日程、取消
+        showCancelButton: true,
+        confirmButtonText: '删除日程和考勤',
+        cancelButtonText: linkedCount ? '只删日程' : '取消',
+        distinguishCancelAndClose: linkedCount > 0,
+      }
     )
-  } catch { return }
+  } catch (action) {
+    // 没有关联时「取消」就是放弃；有关联时区分：只删日程 / 关掉弹窗（放弃）
+    if (action === 'cancel' && linkedCount) {
+      return doDelete(false, whole, share, others)
+    }
+    return
+  }
+  return doDelete(true, whole, share, others, linkedCount)
+}
 
+/** 确认框里那句「还挂着什么」，一条说清 */
+function linkHint(linked) {
+  const parts = []
+  if (linked.checkins.length) {
+    const names = linked.checkins.map((c) => `「${c.title}」`).join('、')
+    parts.push(`签到 ${names}`)
+  }
+  if (linked.attendances.length) {
+    parts.push(`考勤 ${linked.attendances.length} 条`)
+  }
+  return `这场日程还关联着${parts.join('、')}。删除日程不会删掉它们，需要一起删吗？`
+}
+
+/** 真正执行删除。dropAttendance 决定要不要连带删签到与考勤 */
+async function doDelete(dropAttendance, whole, share, others, linkedCount = 0) {
   try {
+    let removed = 0
     if (whole) {
-      for (const r of whole) await deleteSchedule(r.id, r.instance_date, 'all', share)
+      for (const r of whole) {
+        const res = await deleteSchedule(r.id, r.instance_date, 'all', share, dropAttendance)
+        removed += res?.attendance_removed || 0
+      }
     } else {
-      await deleteSchedule(
+      const res = await deleteSchedule(
         editDialog.value.currentId,
         editDialog.value.currentInstanceDate,
         editForm.value.scope,
-        share
+        share,
+        dropAttendance
       )
+      removed = res?.attendance_removed || 0
     }
-    ElMessage.success(others ? `已删除，其他 ${others} 人的表里也一并删掉了` : '已删除')
+    const kept = !dropAttendance && linkedCount ? '，关联的考勤保留' : ''
+    const gone = removed ? `，连带删掉 ${removed} 条考勤` : ''
+    ElMessage.success(
+      others ? `已删除，其他 ${others} 人的表里也一并删掉了${gone}` : `已删除${gone}${kept}`
+    )
     editDialog.value.visible = false
     loadSchedules()
   } catch (e) {
