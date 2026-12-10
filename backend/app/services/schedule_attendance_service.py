@@ -6,6 +6,7 @@ from sqlalchemy import and_, or_
 from ..models import Schedule, ScheduleBatch, Student
 from ..models.schedule import ScheduleAttendanceLink
 from . import schedule_service as ss
+from ..models.schedule import SCOPE_ALL, SCOPE_SINGLE
 from ..utils.roles import ROLE_RANK
 
 
@@ -143,3 +144,60 @@ def refs(db, tpl, instance_date):
         }
         for row in rows
     ]
+
+
+def links_of(db, tpl, scope=SCOPE_ALL, instance_date=None):
+    """这次删除会波及的关联行
+
+    scope=single 只取那一天；forward/all 取整组。删日程时先按它把要连带删除的
+    签到/考勤找出来，再决定删不删 —— 先删日程的话，这些行就无从查起了。
+    """
+    group = (
+        ScheduleAttendanceLink.schedule_series_id == tpl.source_series_id
+        if tpl.source_series_id
+        else ScheduleAttendanceLink.schedule_id == tpl.id
+    )
+    if scope == SCOPE_SINGLE and instance_date:
+        group = and_(group, ScheduleAttendanceLink.instance_date == instance_date)
+    return db.query(ScheduleAttendanceLink).filter(group).all()
+
+
+def linked_objects(db, tpl, scope=SCOPE_ALL, instance_date=None):
+    """关联的签到与考勤（带标题），给删除确认弹窗用
+
+    只报告，不删不改。考勤那条若是由签到折算来的，归到签到里报一次，
+    免得前端把同一场活动数成两条。
+    """
+    from ..models import AttendanceRecord, Checkin
+
+    rows = links_of(db, tpl, scope, instance_date)
+    checkin_ids = [r.checkin_id for r in rows if r.checkin_id]
+    record_ids = [r.attendance_record_id for r in rows if r.attendance_record_id]
+
+    checkins = []
+    if checkin_ids:
+        checkins = [
+            {"id": c.id, "title": c.title or "签到"}
+            for c in db.query(Checkin).filter(Checkin.id.in_(checkin_ids))
+        ]
+    # 由签到折算出来的考勤已经在上面报过，这里排除，避免重复计数
+    from_checkin = {
+        c.attendance_record_id
+        for c in db.query(Checkin)
+        .filter(Checkin.attendance_record_id.in_(record_ids or [0]))
+        if c.attendance_record_id
+    }
+    attendances = []
+    plain_ids = [rid for rid in record_ids if rid not in from_checkin]
+    if plain_ids:
+        attendances = [
+            {
+                "id": r.id,
+                "title": f"{r.call_date} {r.scope or ''}".strip(),
+                "remark": r.remark or "",
+            }
+            for r in db.query(AttendanceRecord).filter(
+                AttendanceRecord.id.in_(plain_ids)
+            )
+        ]
+    return {"checkins": checkins, "attendances": attendances}

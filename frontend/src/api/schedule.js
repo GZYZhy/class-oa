@@ -132,11 +132,27 @@ export function updateSchedule(id, instanceDate, data, share = false) {
  * @param {string} scope - 删除范围 single/forward/all
  * @param {boolean} share - 是否一并从其他学生的表里删掉（只有分配者能传 true）
  */
-export function deleteSchedule(id, instanceDate, scope = 'all', share = false) {
+export function deleteSchedule(id, instanceDate, scope = 'all', share = false, deleteAttendance = false) {
   return request({
     url: `/schedules/item/${id}`,
     method: 'delete',
-    params: { instance_date: instanceDate, scope, share }
+    params: {
+      instance_date: instanceDate,
+      scope,
+      share,
+      delete_attendance: deleteAttendance
+    }
+  })
+}
+
+/**
+ * 这条日程关联的签到与考勤（删除前询问用）
+ */
+export function getScheduleAttendanceLinks(id, instanceDate, scope = 'all') {
+  return request({
+    url: `/schedules/item/${id}/attendance-links`,
+    method: 'get',
+    params: { instance_date: instanceDate, scope }
   })
 }
 
