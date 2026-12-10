@@ -298,15 +298,13 @@ import {
   getMyCertificates,
   submitCertificate,
   updateCertificate,
-  deleteCertificate,
-  downloadCertificateAttachment,
-  downloadCertificateResult
+  deleteCertificate
 } from '@/api/certificate'
 import { formatDateTime, formatFileSize } from '@/utils/format'
 import { compressImage } from '@/utils/imageCompress'
 import { enhanceFile, shouldWhitenPhoto } from '@/utils/imageWhiten'
 import WhitenPreviewDialog from '@/components/WhitenPreviewDialog.vue'
-import { blobErrorDetail, downloadFile } from '@/utils/download'
+import { blobErrorDetail, downloadFile, canPreviewFile } from '@/utils/download'
 import { useDownloadProgress } from '@/composables/useDownloadProgress'
 import FileViewer from '@/components/FileViewer.vue'
 import ServiceIntro from '@/components/ServiceIntro.vue'
@@ -587,14 +585,36 @@ const attachmentFileName = ref('')
 const _currentRow = ref(null)
 const _currentIndex = ref(0)
 
+/**
+ * 看依据/范本。压缩包同样不能预览，直接下载 —— 依据里整包扫描件比成品更常见
+ */
 function viewAttachment(row, index) {
   if (!row.attachments?.length) return
   _currentRow.value = row
   _currentIndex.value = index
   const item = row.attachments[index]
+  if (!canPreviewFile(item?.name)) {
+    downloadAttachment(row, index, item?.name)
+    return
+  }
   attachmentFileUrl.value = `/api/certificates/${row.id}/attachment/${index}`
   attachmentFileName.value = item.name
   attachmentViewerVisible.value = true
+}
+
+/** 单份依据直接落盘 */
+async function downloadAttachment(row, index, name) {
+  try {
+    await runDownload(`cert-att-${row.id}-${index}`, (onProgress) =>
+      downloadFile(
+        `/api/certificates/${row.id}/attachment/${index}?download=1`,
+        name || `${row.title || '证明'}_依据`,
+        onProgress
+      )
+    )
+  } catch (e) {
+    ElMessage.error(await blobErrorDetail(e, '下载失败'))
+  }
 }
 
 // 成品预览：预览走 inline（后端记「查看」），弹窗里的下载带 download=1（记「下载」）
@@ -605,14 +625,39 @@ const resultViewer = reactive({
   fileName: ''
 })
 
-/** 打开第 index 份成品的预览；下载在弹窗里点，走 downloadUrl */
+/**
+ * 打开第 index 份成品
+ *
+ * PDF、图片这类能看才开预览；成品是压缩包（zip/rar/7z，整包扫描件常这么交）
+ * 时预览框里只会写「不支持」，纯属多一步，直接下载。
+ */
 function openResultViewer(row, index = 0) {
   const item = row.results?.[index]
+  const name = item?.name || `证明_${row.title || ''}.pdf`
+  if (!canPreviewFile(name)) {
+    downloadResult(row, index, name)
+    return
+  }
   const base = `/api/certificates/${row.id}/result/${index}`
   resultViewer.url = base
   resultViewer.downloadUrl = `${base}?download=1`
-  resultViewer.fileName = item?.name || `证明_${row.title || ''}.pdf`
+  resultViewer.fileName = name
   resultViewer.visible = true
+}
+
+/** 单份成品直接落盘（不可预览时走这里，与预览框里的下载同一口径） */
+async function downloadResult(row, index, name) {
+  try {
+    await runDownload(`cert-${row.id}-${index}`, (onProgress) =>
+      downloadFile(
+        `/api/certificates/${row.id}/result/${index}?download=1`,
+        name || `${row.title || '证明'}_成品`,
+        onProgress
+      )
+    )
+  } catch (e) {
+    ElMessage.error(await blobErrorDetail(e, '下载失败'))
+  }
 }
 
 /** 多份成品打成一个 zip（包里的 PDF 后端逐份盖水印） */
