@@ -20,7 +20,10 @@
       @change="handleCertProofPicked"
     />
 
-    <h3 class="page-title" style="margin-bottom: 12px;">审核审批</h3>
+    <div class="page-toolbar page-heading">
+      <h3 class="page-title">审核审批</h3>
+      <DocketExport v-if="userStore.isAdmin" :kind="activeTab" :filters="appliedExportFilters" :disabled="loading || exportLoading || !!loadError" />
+    </div>
 
     <ListFeedback :error="loadError" :loading="loading" @retry="handleTabChange" />
 
@@ -1718,6 +1721,7 @@ import { copyText } from '@/utils/clipboard'
 import Watermark from '@/components/Watermark.vue'
 import FileViewer from '@/components/FileViewer.vue'
 import ReviewSearch from '@/components/ReviewSearch.vue'
+import DocketExport from '@/components/DocketExport.vue'
 import { useWatermark } from '@/composables/useWatermark'
 import { useDownloadProgress } from '@/composables/useDownloadProgress'
 import { useUserStore } from '@/store/user'
@@ -1800,6 +1804,7 @@ function tabBadge(tab) {
  *
  * 空值一律不传，后端把「没传」理解为不过滤。日期是 YYYY-MM-DD，后端按自然日算。
  */
+const appliedExportFilters = ref({})
 function reviewParams(status, keyword, range) {
   const params = {}
   if (status) params.status = status
@@ -1809,6 +1814,7 @@ function reviewParams(status, keyword, range) {
     params.start = range[0]
     params.end = range[1]
   }
+  appliedExportFilters.value = { ...params }
   return params
 }
 
