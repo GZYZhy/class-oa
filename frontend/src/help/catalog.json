@@ -308,6 +308,13 @@
     ]
   },
   {
+    "id": "review-record-export",
+    "group": "审核审批",
+    "title": "办件记录与附件导出",
+    "route": "/review",
+    "tabs": []
+  },
+  {
     "id": "students",
     "group": "班级管理",
     "title": "学生信息",
@@ -735,6 +742,14 @@
     "id": "api-admin-04ca1c",
     "group": "API 参考",
     "title": "系统管理",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-docket-exports-d453d7",
+    "group": "API 参考",
+    "title": "办件记录导出",
     "route": "/dashboard",
     "tabs": [],
     "generated": "api"
