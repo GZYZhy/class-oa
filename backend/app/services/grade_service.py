@@ -988,7 +988,60 @@ def _my_entry(subject: GradeSubject, value: str, pool: dict[int, list[float]]) -
     return entry
 
 
-def my_grades(db: Session, student_no: str, keyword: str = "") -> list[dict]:
+def _history_entry(subject, value, pool, include_details):
+    entry = _my_entry(subject, value, pool)
+    if not include_details:
+        return entry
+    passed = None
+    full_score = subject.full_score or DEFAULT_FULL_SCORE
+    if value in PASS_VALUES and subject.mode == "pass_fail":
+        passed = value == "通过"
+        result = value
+    elif subject.mode != "pass_fail" and value and value not in MARK_VALUES:
+        passed = float(value) >= full_score * PASS_RATIO
+        result = "及格" if passed else "不及格"
+    else:
+        result = value or "未录入"
+    return {
+        **entry,
+        "subject_id": subject.id,
+        "full_score": full_score if subject.mode != "pass_fail" else None,
+        "result": result,
+        "passed": passed,
+    }
+
+
+def student_grade_page(db, student_no, keyword="", page=1, page_size=10):
+    query = db.query(GradeTest).filter(
+        GradeTest.id.in_(
+            db.query(GradeItem.test_id).filter(GradeItem.student_no == student_no)
+        )
+    )
+    if keyword.strip():
+        query = query.filter(func.lower(GradeTest.name).contains(keyword.strip().lower(), autoescape=True))
+    total = query.count()
+    tests = (
+        query.order_by(GradeTest.tested_at.desc(), GradeTest.id.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+        .all()
+    )
+    return {
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "items": my_grades(db, student_no, tests=tests, include_details=True),
+    }
+
+
+def my_grades(
+    db: Session,
+    student_no: str,
+    keyword: str = "",
+    *,
+    tests=None,
+    include_details=False,
+) -> list[dict]:
     """我参加过的每次测试的各科成绩
 
     **只列我确实有成绩记录的测试**：Excel 里压根没有我的行（没参加、或录入时漏了）
@@ -997,15 +1050,27 @@ def my_grades(db: Session, student_no: str, keyword: str = "") -> list[dict]:
     有的科目上面列**全部科目**、我没录到的那格给空串：只列我有记录的科目会让
     「这次到底考了几科」看不出来。
 
-    keyword 按考试名称过滤。这里不是分页列表，几百条也是内存里现成的，直接筛
-    结果比再拼一条 SQL 简单；空关键词（含只有空格）不过滤。
+    keyword 按考试名称过滤；学生本人接口仍一次取全。班委汇总传入已分页的
+    tests，只读取当前页成绩；include_details 补充满分与结果，不改变本人响应。
     """
-    items = db.query(GradeItem).filter(GradeItem.student_no == student_no).all()
+    query = db.query(GradeItem).filter(GradeItem.student_no == student_no)
+    if tests is not None:
+        if not tests:
+            return []
+        query = query.filter(GradeItem.test_id.in_([test.id for test in tests]))
+    items = query.all()
     if not items:
         return []
 
     test_ids = {item.test_id for item in items}
-    tests = {t.id: t for t in db.query(GradeTest).filter(GradeTest.id.in_(test_ids)).all()}
+    tests = {
+        t.id: t
+        for t in (
+            tests
+            if tests is not None
+            else db.query(GradeTest).filter(GradeTest.id.in_(test_ids)).all()
+        )
+    }
     subjects: dict[int, GradeSubject] = {
         s.id: s
         for s in db.query(GradeSubject).filter(GradeSubject.test_id.in_(test_ids)).all()
@@ -1018,7 +1083,9 @@ def my_grades(db: Session, student_no: str, keyword: str = "") -> list[dict]:
     if subjects:
         for subject_id, score in (
             db.query(GradeItem.subject_id, GradeItem.score)
-            .filter(GradeItem.subject_id.in_(list(subjects)), GradeItem.score.isnot(None))
+            .filter(
+                GradeItem.subject_id.in_(list(subjects)), GradeItem.score.isnot(None)
+            )
             .all()
         ):
             pool.setdefault(subject_id, []).append(score)
@@ -1040,7 +1107,10 @@ def my_grades(db: Session, student_no: str, keyword: str = "") -> list[dict]:
                 "name": test.name,
                 "tested_at": test.tested_at,
                 "remark": test.remark or "",
-                "scores": [_my_entry(s, values.get(s.id, ""), pool) for s in group],
+                "scores": [
+                    _history_entry(s, values.get(s.id, ""), pool, include_details)
+                    for s in group
+                ],
             }
         )
     result.sort(key=lambda row: (row["tested_at"], row["test_id"]), reverse=True)

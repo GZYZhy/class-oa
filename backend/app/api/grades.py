@@ -20,6 +20,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Qu
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from ..schemas.grade import StudentGradePage
 from ..database import get_db
 from ..models import GradeItem, GradeSubject, GradeTest, Student, User
 from ..models.grade import DEFAULT_FULL_SCORE, PASS_VALUES, SUBJECT_MODES
@@ -48,6 +49,7 @@ from ..services.grade_service import (
     list_items,
     load_preview,
     my_grades,
+    student_grade_page,
     parse_grade_excel,
     save_preview,
     set_cell,
@@ -320,6 +322,22 @@ def my_grades_api(
 ):
     """只看自己的。**接口里没有任何能带别人学号的参数** —— 越权在形状上就不可能"""
     return my_grades(db, student.student_no, keyword)
+
+
+@router.get("/student/{student_id}", response_model=StudentGradePage, summary="学生详情中的考试成绩汇总（班委及以上）")
+def student_grades_api(
+    student_id: int,
+    keyword: str = Query("", description="按考试名称搜索"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(10, ge=1, le=MAX_PAGE_SIZE),
+    _: User = Depends(committee_required),
+    db: Session = Depends(get_db),
+):
+    """按考试日期、ID 倒序，每场保留全部科目；只返回该学生的成绩与个人百分位。"""
+    student = db.get(Student, student_id)
+    if student is None:
+        raise HTTPException(404, "学生不存在")
+    return student_grade_page(db, student.student_no, keyword, page, page_size)
 
 
 # ---------- 明细与编辑 ----------
