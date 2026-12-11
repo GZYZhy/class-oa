@@ -357,92 +357,6 @@
       </el-tab-pane>
       <!-- ============ IP 封禁 ============ -->
       <el-tab-pane label="IP 封禁" name="bans">
-        <!-- 令牌限流：**不是封禁**，60 秒窗口过窗自动恢复，这里只做实时查看。
-             策略那两个数在「运维 → 登录安全」里改，和封禁的策略分开放 -->
-        <div class="rate-block">
-          <div class="rate-title">
-            <span>令牌限流（实时）</span>
-            <!-- 和投票实时详情同一个圆圈：数字是距下一轮自动刷新的秒数，点一下立刻刷 -->
-            <button
-              v-if="rateLeft > 0"
-              type="button"
-              class="rate-timer"
-              :title="`${rateLeft} 秒后自动刷新，点击立即刷新`"
-              @click="refreshRateNow"
-            >
-              <svg class="rate-timer-ring" viewBox="0 0 24 24" aria-hidden="true">
-                <circle class="rate-timer-track" cx="12" cy="12" :r="RATE_R" />
-                <circle
-                  :class="['rate-timer-bar', { 'rate-timer-bar--jump': rateRingJump }]"
-                  cx="12"
-                  cy="12"
-                  :r="RATE_R"
-                  :stroke-dasharray="RATE_C"
-                  :stroke-dashoffset="rateRingOffset"
-                />
-              </svg>
-              <span class="rate-timer-num">{{ rateLeft }}</span>
-            </button>
-          </div>
-          <p class="extract-hint" style="margin-bottom: 8px;">
-            每把令牌每分钟 {{ rateLimits.token_limit || '不限' }} 次，同一 IP 合计每分钟
-            {{ rateLimits.ip_limit || '不限' }} 次；窗口 {{ rateLimits.window_seconds || 60 }} 秒，
-            过窗自动恢复。
-          </p>
-          <div class="rate-grid">
-            <div>
-              <div class="extract-label">按令牌</div>
-              <el-table :data="rateLimits.tokens || []" size="small" border style="width: 100%;">
-                <el-table-column label="令牌" min-width="140">
-                  <template #default="{ row }">
-                    <span>{{ row.token_name || '（已吊销）' }}</span>
-                    <span class="rate-dim">#{{ row.key }}</span>
-                  </template>
-                </el-table-column>
-                <el-table-column label="所属人" width="140">
-                  <template #default="{ row }">
-                    <span v-if="row.user_name">{{ row.user_name }}</span>
-                    <span v-else class="rate-dim">—</span>
-                    <div v-if="row.user_no" class="rate-dim">{{ row.user_no }}</div>
-                  </template>
-                </el-table-column>
-                <el-table-column label="权限" width="90" align="center">
-                  <template #default="{ row }">
-                    <el-tag v-if="row.scope" size="small" :type="scopeTagOf(row.scope).type">
-                      {{ scopeTagOf(row.scope).text }}
-                    </el-tag>
-                    <span v-else class="rate-dim">—</span>
-                  </template>
-                </el-table-column>
-                <el-table-column label="占用" width="110" align="center">
-                  <template #default="{ row }">{{ row.count }} / {{ row.limit }}</template>
-                </el-table-column>
-                <el-table-column label="恢复" width="80" align="center">
-                  <template #default="{ row }">{{ row.reset_in }}s</template>
-                </el-table-column>
-              </el-table>
-            </div>
-            <div>
-              <div class="extract-label">按来源 IP</div>
-              <el-table :data="rateLimits.ips || []" size="small" border style="width: 100%;">
-                <el-table-column prop="key" label="IP" min-width="120" align="center" />
-                <el-table-column label="占用" align="center">
-                  <template #default="{ row }">{{ row.count }} / {{ row.limit }}</template>
-                </el-table-column>
-                <el-table-column label="恢复" width="80" align="center">
-                  <template #default="{ row }">{{ row.reset_in }}s</template>
-                </el-table-column>
-              </el-table>
-            </div>
-          </div>
-          <div style="margin-top: 8px;">
-            <el-button size="small" @click="handleResetRateLimits">清零计数</el-button>
-            <!-- 不再单放「刷新」按钮：标题右边那个圆圈就是刷新入口（点它立即拉一次
-                 并把倒计时重置回满格）。两个入口做的事差一点，反而让人以为有区别 -->
-            <span class="rate-dim">点标题旁的圆圈可立即刷新</span>
-          </div>
-        </div>
-
         <!-- 手机上和账号管理那边的做法一致：竖排、每个控件占满一行 -->
         <el-form :inline="!isMobile" :label-width="isMobile ? 'auto' : undefined">
           <el-form-item label="目标">
@@ -547,6 +461,92 @@
         <div class="tip">
           列表只显示生效中的封禁，过期的会自动消失。操作人标着「系统（自动）」的，
           是登录失败次数过多触发的。
+        </div>
+
+        <!-- 令牌限流：**不是封禁**，60 秒窗口过窗自动恢复，这里只做实时查看。
+             策略那两个数在「运维 → 登录安全」里改，和封禁的策略分开放 -->
+        <div class="rate-block">
+          <div class="rate-title">
+            <span>令牌限流（实时）</span>
+            <!-- 和投票实时详情同一个圆圈：数字是距下一轮自动刷新的秒数，点一下立刻刷 -->
+            <button
+              v-if="rateLeft > 0"
+              type="button"
+              class="rate-timer"
+              :title="`${rateLeft} 秒后自动刷新，点击立即刷新`"
+              @click="refreshRateNow"
+            >
+              <svg class="rate-timer-ring" viewBox="0 0 24 24" aria-hidden="true">
+                <circle class="rate-timer-track" cx="12" cy="12" :r="RATE_R" />
+                <circle
+                  :class="['rate-timer-bar', { 'rate-timer-bar--jump': rateRingJump }]"
+                  cx="12"
+                  cy="12"
+                  :r="RATE_R"
+                  :stroke-dasharray="RATE_C"
+                  :stroke-dashoffset="rateRingOffset"
+                />
+              </svg>
+              <span class="rate-timer-num">{{ rateLeft }}</span>
+            </button>
+          </div>
+          <p class="extract-hint" style="margin-bottom: 8px;">
+            每把令牌每分钟 {{ rateLimits.token_limit || '不限' }} 次，同一 IP 合计每分钟
+            {{ rateLimits.ip_limit || '不限' }} 次；窗口 {{ rateLimits.window_seconds || 60 }} 秒，
+            过窗自动恢复。
+          </p>
+          <div class="rate-grid">
+            <div>
+              <div class="extract-label">按令牌</div>
+              <el-table :data="rateLimits.tokens || []" size="small" border style="width: 100%;">
+                <el-table-column label="令牌" min-width="140">
+                  <template #default="{ row }">
+                    <span>{{ row.token_name || '（已吊销）' }}</span>
+                    <span class="rate-dim">#{{ row.key }}</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="所属人" width="140">
+                  <template #default="{ row }">
+                    <span v-if="row.user_name">{{ row.user_name }}</span>
+                    <span v-else class="rate-dim">—</span>
+                    <div v-if="row.user_no" class="rate-dim">{{ row.user_no }}</div>
+                  </template>
+                </el-table-column>
+                <el-table-column label="权限" width="90" align="center">
+                  <template #default="{ row }">
+                    <el-tag v-if="row.scope" size="small" :type="scopeTagOf(row.scope).type">
+                      {{ scopeTagOf(row.scope).text }}
+                    </el-tag>
+                    <span v-else class="rate-dim">—</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="占用" width="110" align="center">
+                  <template #default="{ row }">{{ row.count }} / {{ row.limit }}</template>
+                </el-table-column>
+                <el-table-column label="恢复" width="80" align="center">
+                  <template #default="{ row }">{{ row.reset_in }}s</template>
+                </el-table-column>
+              </el-table>
+            </div>
+            <div>
+              <div class="extract-label">按来源 IP</div>
+              <el-table :data="rateLimits.ips || []" size="small" border style="width: 100%;">
+                <el-table-column prop="key" label="IP" min-width="120" align="center" />
+                <el-table-column label="占用" align="center">
+                  <template #default="{ row }">{{ row.count }} / {{ row.limit }}</template>
+                </el-table-column>
+                <el-table-column label="恢复" width="80" align="center">
+                  <template #default="{ row }">{{ row.reset_in }}s</template>
+                </el-table-column>
+              </el-table>
+            </div>
+          </div>
+          <div style="margin-top: 8px;">
+            <el-button size="small" @click="handleResetRateLimits">清零计数</el-button>
+            <!-- 不再单放「刷新」按钮：标题右边那个圆圈就是刷新入口（点它立即拉一次
+                 并把倒计时重置回满格）。两个入口做的事差一点，反而让人以为有区别 -->
+            <span class="rate-dim">点标题旁的圆圈可立即刷新</span>
+          </div>
         </div>
       </el-tab-pane>
     </el-tabs>
@@ -1054,9 +1054,9 @@ onBeforeUnmount(() => {
 
 /* 限流现状：和下面的封禁表单并列，不加卡片底色（不然像另一个功能） */
 .rate-block {
-  margin-bottom: 16px;
-  padding-bottom: 12px;
-  border-bottom: 1px dashed var(--el-border-color-lighter);
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--el-border-color-lighter);
 }
 
 .rate-title {
