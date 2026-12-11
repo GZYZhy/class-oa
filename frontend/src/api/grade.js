@@ -103,3 +103,8 @@ export function putGradeScore(id, data) {
 export function getMyGrades(keyword = '') {
   return request({ url: '/grades/mine', method: 'get', params: keyword ? { keyword } : {} })
 }
+
+/** 学生详情成绩汇总（班委及以上），按考试分页 */
+export function getStudentGrades(studentId, params) {
+  return request({ url: `/grades/student/${studentId}`, method: 'get', params })
+}

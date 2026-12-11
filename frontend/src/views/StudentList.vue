@@ -554,7 +554,7 @@
           </div>
         </div>
 
-        <!-- 两个折叠节共用一组外框线：各自带边框的话，中间会叠成两条 -->
+        <!-- 各折叠节共用一组外框线：各自带边框的话，中间会叠成两条 -->
         <div class="detail-collapses">
         <!-- 考勤情况：和学生自己看到的口径一致；默认收起，展开才拉数据 -->
         <el-collapse
@@ -568,9 +568,11 @@
                 <el-icon><Calendar /></el-icon> 考勤情况
               </span>
             </template>
+            <StudentRecordSearch v-model="attendanceKeyword" placeholder="搜索考勤标题、类型或状态" @search="searchAttendance" @reset="resetAttendanceSearch" />
+            <ListFeedback :error="attendanceError" :loading="attendanceLoading" @retry="loadStudentAttendance" />
             <div v-loading="attendanceLoading">
               <el-table
-                v-if="attendanceList.length"
+                v-if="!attendanceError && filteredAttendance.length"
                 :data="attendancePageRows"
                 size="small"
                 stripe
@@ -594,15 +596,15 @@
                 </el-table-column>
               </el-table>
               <el-empty
-                v-if="!attendanceLoading && !attendanceList.length"
-                description="还没有考勤记录"
+                v-if="!attendanceLoading && !attendanceError && !filteredAttendance.length"
+                :description="attendanceQuery ? '没有找到相关记录' : '还没有考勤记录'"
                 :image-size="60"
               />
               <el-pagination
-                v-if="attendanceList.length > ATTENDANCE_PAGE_SIZE"
+                v-if="!attendanceError && filteredAttendance.length > ATTENDANCE_PAGE_SIZE"
                 v-model:current-page="attendancePage"
                 :page-size="ATTENDANCE_PAGE_SIZE"
-                :total="attendanceList.length"
+                :total="filteredAttendance.length"
                 layout="total, prev, pager, next"
                 small
                 class="attendance-pager"
@@ -610,6 +612,8 @@
             </div>
           </el-collapse-item>
         </el-collapse>
+
+        <StudentGrades :student-id="currentStudent.id" :active="detailVisible" />
 
         <!-- 办件记录：和学生自己「办件空间 → 我申请的」同源，简化成一行一条 -->
         <el-collapse
@@ -623,9 +627,11 @@
                 <el-icon><Tickets /></el-icon> 办件记录
               </span>
             </template>
+            <StudentRecordSearch v-model="caseKeyword" placeholder="搜索办件事项、类型或状态" @search="searchCase" @reset="resetCaseSearch" />
+            <ListFeedback :error="caseError" :loading="caseLoading" @retry="loadStudentCases" />
             <div v-loading="caseLoading">
               <el-table
-                v-if="caseList.length"
+                v-if="!caseError && filteredCase.length"
                 :data="casePageRows"
                 size="small"
                 stripe
@@ -657,15 +663,15 @@
                 </el-table-column>
               </el-table>
               <el-empty
-                v-if="!caseLoading && !caseList.length"
-                description="暂无办件记录"
+                v-if="!caseLoading && !caseError && !filteredCase.length"
+                :description="caseQuery ? '没有找到相关记录' : '暂无办件记录'"
                 :image-size="60"
               />
               <el-pagination
-                v-if="caseList.length > CASE_PAGE_SIZE"
+                v-if="!caseError && filteredCase.length > CASE_PAGE_SIZE"
                 v-model:current-page="casePage"
                 :page-size="CASE_PAGE_SIZE"
-                :total="caseList.length"
+                :total="filteredCase.length"
                 layout="total, prev, pager, next"
                 small
                 class="attendance-pager"
@@ -1544,6 +1550,8 @@
 
 <script setup>
 import ListFeedback from '@/components/ListFeedback.vue'
+import StudentGrades from '@/components/StudentGrades.vue'
+import StudentRecordSearch from '@/components/StudentRecordSearch.vue'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import { usePageState } from '@/composables/usePageState'
 import { ref, reactive, computed, nextTick, onBeforeUnmount, onMounted, watch } from 'vue'
@@ -1660,26 +1668,44 @@ const birthdayDialogVisible = ref(false)
 const detailVisible = ref(false)
 const currentStudent = ref(null)
 
+function filterDetailRecords(records, keyword, fields) {
+  const query = keyword.trim().toLocaleLowerCase()
+  return query ? records.filter(row => fields.some(field => String(row[field] ?? '').toLocaleLowerCase().includes(query))) : records
+}
+watch(detailVisible, visible => {
+  if (!visible) { attendanceRequest.start(); caseRequest.start() }
+})
+
 // 学生详情里的「考勤情况」：默认收起，展开时才拉数据；一次拿全再在本页分页
 const attendanceOpen = ref([])
 const attendanceLoading = ref(false)
 const attendanceList = ref([])
+const attendanceKeyword = ref(''), attendanceQuery = ref(''), attendanceError = ref('')
+const attendanceRequest = useLatestRequest()
+const filteredAttendance = computed(() => filterDetailRecords(attendanceList.value, attendanceQuery.value, ['title', 'category', 'scope', 'status_label', 'occurred_at']))
+function searchAttendance() { attendanceQuery.value = attendanceKeyword.value.trim(); attendancePage.value = 1 }
+function resetAttendanceSearch() { attendanceKeyword.value = ''; searchAttendance() }
 const attendancePage = ref(1)
 const ATTENDANCE_PAGE_SIZE = 10
 const attendancePageRows = computed(() => {
   const start = (attendancePage.value - 1) * ATTENDANCE_PAGE_SIZE
-  return attendanceList.value.slice(start, start + ATTENDANCE_PAGE_SIZE)
+  return filteredAttendance.value.slice(start, start + ATTENDANCE_PAGE_SIZE)
 })
 
 // 学生详情里的「办件记录」：同样默认收起、展开才拉、本页分页
 const caseOpen = ref([])
 const caseLoading = ref(false)
 const caseList = ref([])
+const caseKeyword = ref(''), caseQuery = ref(''), caseError = ref('')
+const caseRequest = useLatestRequest()
+const filteredCase = computed(() => filterDetailRecords(caseList.value, caseQuery.value, ['title', 'type_name', 'status_label', 'reviewer_name', 'created_at']))
+function searchCase() { caseQuery.value = caseKeyword.value.trim(); casePage.value = 1 }
+function resetCaseSearch() { caseKeyword.value = ''; searchCase() }
 const casePage = ref(1)
 const CASE_PAGE_SIZE = 10
 const casePageRows = computed(() => {
   const start = (casePage.value - 1) * CASE_PAGE_SIZE
-  return caseList.value.slice(start, start + CASE_PAGE_SIZE)
+  return filteredCase.value.slice(start, start + CASE_PAGE_SIZE)
 })
 
 const editVisible = ref(false)
@@ -1993,16 +2019,19 @@ function attendanceTag(status) {
 }
 
 async function loadStudentAttendance() {
-  if (!currentStudent.value) return
-  attendanceLoading.value = true
+  if (!currentStudent.value || !detailVisible.value) return
+  const requestId = attendanceRequest.start(), studentId = currentStudent.value.id
+  attendanceLoading.value = true; attendanceError.value = ''
   try {
-    const data = await getStudentAttendance(currentStudent.value.id)
-    attendanceList.value = data?.items || []
+    const data = await getStudentAttendance(studentId)
+    const records = data?.items || []
+    if (!attendanceRequest.isCurrent(requestId) || currentStudent.value?.id !== studentId || !detailVisible.value) return
+    attendanceList.value = records
     attendancePage.value = 1
   } catch (e) {
-    ElMessage.error(e?.response?.data?.detail || '加载考勤情况失败')
+    if (attendanceRequest.isCurrent(requestId) && detailVisible.value) attendanceError.value = e?.response?.data?.detail || '加载考勤情况失败'
   } finally {
-    attendanceLoading.value = false
+    if (attendanceRequest.isCurrent(requestId)) attendanceLoading.value = false
   }
 }
 
@@ -2013,15 +2042,18 @@ function handleAttendanceChange(names) {
 }
 
 async function loadStudentCases() {
-  if (!currentStudent.value) return
-  caseLoading.value = true
+  if (!currentStudent.value || !detailVisible.value) return
+  const requestId = caseRequest.start(), studentId = currentStudent.value.id
+  caseLoading.value = true; caseError.value = ''
   try {
-    caseList.value = (await getStudentSubmitted(currentStudent.value.id)) || []
+    const records = (await getStudentSubmitted(studentId)) || []
+    if (!caseRequest.isCurrent(requestId) || currentStudent.value?.id !== studentId || !detailVisible.value) return
+    caseList.value = records
     casePage.value = 1
   } catch (e) {
-    ElMessage.error(e?.response?.data?.detail || '加载办件记录失败')
+    if (caseRequest.isCurrent(requestId) && detailVisible.value) caseError.value = e?.response?.data?.detail || '加载办件记录失败'
   } finally {
-    caseLoading.value = false
+    if (caseRequest.isCurrent(requestId)) caseLoading.value = false
   }
 }
 
@@ -2047,13 +2079,16 @@ async function handleView(row) {
   attendanceOpen.value = []
   attendanceList.value = []
   attendancePage.value = 1
+  attendanceRequest.start(); attendanceLoading.value = false; attendanceError.value = ''; resetAttendanceSearch()
   caseOpen.value = []
   caseList.value = []
   casePage.value = 1
+  caseRequest.start(); caseLoading.value = false; caseError.value = ''; resetCaseSearch()
   loadSignStatus(row.id) // 不 await：签字那个按钮晚一步出现，不该拖住弹窗
   loadArchiveStatus(row.id) // 同上：完整档案按钮也晚一步出现
   try {
-    currentStudent.value = await getStudent(row.id)
+    const fresh = await getStudent(row.id)
+    if (detailVisible.value && currentStudent.value?.id === row.id) currentStudent.value = fresh
   } catch (e) {
     // 弹窗已经打开，不必打断用户；详情与列表数据一致，失败也无实质影响
     console.error('详情刷新失败', e)

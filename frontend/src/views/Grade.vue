@@ -145,7 +145,8 @@ import ListFeedback from '@/components/ListFeedback.vue'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import { usePageState } from '@/composables/usePageState'
 import { useIsMobile } from '@/composables/useIsMobile'
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { deleteGradeTest, getGradeList, updateGradeTest } from '@/api/grade'
 import { formatDate } from '@/utils/format'
@@ -176,7 +177,15 @@ const editVisible = ref(false)
 const editLoading = ref(false)
 const editForm = reactive({ id: null, name: '', tested_at: '', remark: '' })
 
+const route = useRoute()
 onMounted(fetchList)
+onMounted(() => openLinkedExam(route.query.test))
+watch(() => route.query.test, openLinkedExam)
+function openLinkedExam(value) {
+  if (!/^\d+$/.test(String(value || ''))) return
+  const id = Number(value)
+  if (Number.isSafeInteger(id) && id > 0) detailRef.value?.open({ id })
+}
 
 async function fetchList() {
   const requestId = listRequest.start()

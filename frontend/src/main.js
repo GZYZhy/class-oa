@@ -41,8 +41,8 @@ import {
   Key, Lightning, Link, List, Loading, Lock, Male,
   Medal, Menu, Message, Monitor, Moon, MoreFilled, Notification, Paperclip,
   PartlyCloudy, Picture, PieChart, Plus, Pointer, Postcard, Pouring, Present,
-  Refresh, RefreshLeft, RefreshRight, Right, Search, Select, Setting,
-  Sort, Star, Sunny, SwitchButton, Tickets, Top, Upload,
+  Reading, Refresh, RefreshLeft, RefreshRight, Right, Search, Select, Setting,
+  Sort, Star, Sunny, SwitchButton, Tickets, Top, TopRight, Upload,
   UploadFilled, User, UserFilled, Van, View, Warning, ZoomIn,
   ZoomOut
 } from '@element-plus/icons-vue'
@@ -76,8 +76,8 @@ const ICONS = {
   Key, Lightning, Link, List, Loading, Lock, Male,
   Medal, Menu, Message, Monitor, Moon, MoreFilled, Notification, Paperclip,
   PartlyCloudy, Picture, PieChart, Plus, Pointer, Postcard, Pouring, Present,
-  Refresh, RefreshLeft, RefreshRight, Right, Search, Select, Setting,
-  Sort, Star, Sunny, SwitchButton, Tickets, Top, Upload,
+  Reading, Refresh, RefreshLeft, RefreshRight, Right, Search, Select, Setting,
+  Sort, Star, Sunny, SwitchButton, Tickets, Top, TopRight, Upload,
   UploadFilled, User, UserFilled, Van, View, Warning, ZoomIn,
   ZoomOut
 }
