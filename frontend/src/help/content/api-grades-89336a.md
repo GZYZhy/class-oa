@@ -1,6 +1,6 @@
 # API · 成绩
 
-[返回 API 总览](api) · 12 个接口。访问条件来自依赖声明，额外数据范围和状态限制见接口说明。
+[返回 API 总览](api) · 13 个接口。访问条件来自依赖声明，额外数据范围和状态限制见接口说明。
 
 ## 解析成绩 Excel 并预览（班委及以上，不写库）
 
@@ -203,6 +203,55 @@ GET /api/grades/mine
 | `[].scores[].value` | string | 否 | 数字，或缺考/免修/缓考/违纪；空串 = 没录；默认：`""` |
 | `[].scores[].mode` | string | 否 | score=计分 / pass_fail=通过制；默认：`"score"` |
 | `[].scores[].rank_percent` | number / null | 否 | 排在前百分之几；算不出来就是 null |
+
+[通用认证与错误处理](api)
+
+---
+
+## 学生详情中的考试成绩汇总（班委及以上）
+
+```http
+GET /api/grades/student/{student_id}
+```
+
+**访问条件：** 班委及以上
+
+按考试日期、ID 倒序，每场保留全部科目；只返回该学生的成绩与个人百分位。
+
+### 路径与查询参数
+
+| 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
+| --- | --- | --- | --- | --- |
+| `student_id` | path | 是 | integer | — |
+| `keyword` | query | 否 | string | 按考试名称搜索；默认：`""` |
+| `page` | query | 否 | integer | 默认：`1`；最小值：`1` |
+| `page_size` | query | 否 | integer | 默认：`10`；最小值：`1`；最大值：`100` |
+
+### 响应
+
+**200 · 成功**
+
+媒体类型：`application/json`；模型：`StudentGradePage`。
+
+| 字段路径 | 类型 | 必需 | 说明 / 约束 |
+| --- | --- | --- | --- |
+| `total` | integer | 是 | 该学生有成绩记录且匹配考试名的考试场数 |
+| `page` | integer | 是 | — |
+| `page_size` | integer | 是 | — |
+| `items` | StudentGradeItem[] | 否 | — |
+| `items[].test_id` | integer | 是 | — |
+| `items[].name` | string | 是 | — |
+| `items[].tested_at` | string (date) | 是 | — |
+| `items[].remark` | string | 否 | 默认：`""` |
+| `items[].scores` | StudentGradeEntry[] | 否 | — |
+| `items[].scores[].subject` | string | 是 | — |
+| `items[].scores[].value` | string | 否 | 数字，或缺考/免修/缓考/违纪；空串 = 没录；默认：`""` |
+| `items[].scores[].mode` | string | 否 | score=计分 / pass_fail=通过制；默认：`"score"` |
+| `items[].scores[].rank_percent` | number / null | 否 | 排在前百分之几；算不出来就是 null |
+| `items[].scores[].subject_id` | integer | 是 | — |
+| `items[].scores[].full_score` | number / null | 否 | 计分科目满分；通过制为 null |
+| `items[].scores[].result` | string | 是 | 及格、不及格、通过、不通过、未录入或原标记 |
+| `items[].scores[].passed` | boolean / null | 否 | 仅数字成绩、通过制有布尔值，未录入和标记为 null |
 
 [通用认证与错误处理](api)
 
