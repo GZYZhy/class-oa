@@ -54,12 +54,16 @@
                     <el-descriptions-item label="是否走读">
                       {{ me.is_commuting === '是' ? '是（走读）' : '否（住校）' }}
                     </el-descriptions-item>
+                    <el-descriptions-item label="在校状态">
+                      <el-tag :type="me.school_status === '正常' ? 'success' : 'warning'">
+                        {{ me.school_status || '正常' }}
+                      </el-tag>
+                    </el-descriptions-item>
+                    <el-descriptions-item label="班委职务">{{ me.class_position || '无' }}</el-descriptions-item>
                     <el-descriptions-item label="本人电话">{{ me.phone || '-' }}</el-descriptions-item>
                     <el-descriptions-item label="高考总分">{{ me.gaokao_score ?? '-' }}</el-descriptions-item>
-                    <!-- 备注是班委内部记录，普通学生拿到的一律是 null，只有班委/管理员能看到自己的 -->
-                    <el-descriptions-item v-if="me.remark" label="备注" :span="detailColumns">
-                      {{ me.remark }}
-                    </el-descriptions-item>
+                    <!-- 备注不在这里展示：它是班委内部记录，本人不该读到别人对自己的评价。
+                         班委及以上要看自己的备注，去「学生信息」里点自己那条 -->
                   </el-descriptions>
                 </template>
                 <el-empty v-else-if="!loading" description="未获取到个人信息" />
