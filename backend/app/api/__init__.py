@@ -33,6 +33,7 @@ from .archive_views import router as archive_views_router
 from .passkeys import router as passkeys_router
 from .two_factor import router as two_factor_router
 from .scan import router as scan_router
+from .docket_exports import router as docket_exports_router
 
 api_router = APIRouter()
 api_router.include_router(public_router)   # 首页摘要：公开
@@ -68,3 +69,5 @@ api_router.include_router(passkeys_router)       # 通行密钥：密码之外�
 api_router.include_router(two_factor_router)     # 二次验证：登录时校验，设置需登录+密码
 api_router.include_router(scan_router)           # 扫描件增强：登录即可，token/cookie 都认
 api_router.include_router(admin_router)          # 系统管理：仅管理员
+
+api_router.include_router(docket_exports_router)  # 管理员办件记录归档
