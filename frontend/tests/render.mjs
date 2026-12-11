@@ -458,9 +458,11 @@ console.log('\n▶ 考勤情况：我的信息页新增 tab，只列自己的考
 console.log('\n▶ 我的档案：三张照片，自备证件照在里面')
 {
   // records 留空 → pending 为空 → 「申请修改」那一格渲染表单而不是「有待审」的提示
+  // remark 故意给一个有值的：档案页不该把它印出来，哪怕后端还是返回了
   const me = {
     id: 1, student_no: '2024000002', name: '乙', dormitory: '3 号楼 502',
-    gaokao_photo: 'gk.png', on_site_photo: '', id_photo: 'id.png'
+    gaokao_photo: 'gk.png', on_site_photo: '', id_photo: 'id.png',
+    remark: '班委内部评价：工作积极', school_status: '休学', class_position: '学习委员'
   }
   const { html, warns } = await renderPatched(
     '/src/views/MyInfo.vue',
@@ -478,6 +480,21 @@ console.log('\n▶ 我的档案：三张照片，自备证件照在里面')
   check(count('暂无照片') === 1, '只有没照片的那一格写「暂无照片」')
   // 取图要带鉴权（学生只能取自己的），所以断的是接口地址而不是文件名
   check(html.includes('/api/students/1/photo?type=id'), '自备证件照走带鉴权的接口取，不是裸文件名')
+
+  // 备注是班委内部记录：本人页不展示，班委及以上到「学生信息」里查
+  check(!html.includes('班委内部评价') && !html.includes('>备注<'),
+    '我的档案不显示备注（本人不该读到别人对自己的评价）')
+  check(html.includes('在校状态') && html.includes('休学'),
+    '在校状态进了我的档案，且按实际值显示')
+  check(html.includes('班委职务') && html.includes('学习委员'),
+    '班委职务进了我的档案')
+  // 这一条看源码：渲染出来的是具体值，兜底文案在模板表达式里
+  check(/label="班委职务">\{\{ me\.class_position \|\| '无' \}\}/.test(
+    readFileSync(`${ROOT}/src/views/MyInfo.vue`, 'utf8')),
+  '没职务时显示「无」，不是空白')
+  const mySrc = readFileSync(`${ROOT}/src/views/MyInfo.vue`, 'utf8')
+  check(!/label="备注"/.test(mySrc.split('<el-tab-pane label="申请修改"')[0]),
+    '档案那一段源码里也没有备注这一格（不是靠数据为空碰巧不显示）')
 
   // 身份证号只补不改：这份档案没有 id_card，补充入口要出现
   check(html.includes('身份证号') && html.includes('18 位身份证号'),

@@ -370,7 +370,13 @@ def read_my_info(
 ):
     # 一定要带 is_self：班委角色如果按「看别人」裁剪，连自己的身份证号、
     # 实地采集照片都会被隐藏。这里查的就是本人，不是班委在查别的同学。
-    return student_response(student, user.role or "student", is_self=True)
+    data = student_response(student, user.role or "student", is_self=True)
+    # 备注一律不给：它是班委内部记录，本人不该读到别人对自己的评价。
+    # 班委要看（包括自己的），走 /students/{id}，那里按角色放行，和「学生信息」同一口径。
+    # 前端档案页也不显示这一格，这里再挡一道 —— 别让它在接口里露出来
+    data.remark = None
+    data.remark_attachments = []
+    return data
 
 
 @router.get("/{student_id}/photo", summary="指定学生照片")
