@@ -177,6 +177,26 @@ class MyGradeItem(BaseModel):
     scores: list[MyGradeEntry] = Field(default_factory=list)
 
 
+class StudentGradeEntry(MyGradeEntry):
+    subject_id: int
+    full_score: float | None = Field(None, description="计分科目满分；通过制为 null")
+    result: str = Field(..., description="及格、不及格、通过、不通过、未录入或原标记")
+    passed: bool | None = Field(
+        None, description="仅数字成绩、通过制有布尔值，未录入和标记为 null"
+    )
+
+
+class StudentGradeItem(MyGradeItem):
+    scores: list[StudentGradeEntry] = Field(default_factory=list)
+
+
+class StudentGradePage(BaseModel):
+    total: int = Field(..., description="该学生有成绩记录且匹配考试名的考试场数")
+    page: int
+    page_size: int
+    items: list[StudentGradeItem] = Field(default_factory=list)
+
+
 # ---------- 明细 ----------
 
 class GradeSubjectResponse(BaseModel):
