@@ -16,12 +16,17 @@
         <p class="login-sub">{{ SITE.subtitle }}</p>
       </div>
 
-      <!-- 本机 IP 被封禁：直接把表单换成提示，不让用户白填一遍再吃 403 -->
+      <!-- 本机 IP 被封禁：直接把表单换成提示，不让用户白填一遍再吃 403。
+           完整说明（含管理员补充）在弹窗里，这里只留状态和入口 —— 关掉弹窗
+           之后还得能再打开，否则用户就又不知道找谁了 -->
       <div v-if="banMessage" class="login-banned">
         <el-alert type="error" :closable="false" show-icon>
-          <template #title>{{ banMessage }}</template>
+          <template #title>本机 IP 已被暂时封禁</template>
           <div class="login-banned-tip">
-            若认为这是误封，请联系管理员解封。
+            登录失败次数过多，暂时无法登录。
+            <el-button link type="primary" size="small" @click="openBanHelp">
+              查看处理说明
+            </el-button>
           </div>
         </el-alert>
       </div>
@@ -187,7 +192,17 @@
         </el-form-item>
 
         <div class="login-options">
-          <el-checkbox v-model="form.remember">保持登录（7天）</el-checkbox>
+          <el-checkbox v-model="form.remember" class="opt-remember">保持登录</el-checkbox>
+          <!-- 没有自助找回：这里只是把「该找谁」说清楚，点开是说明弹窗。
+               字号跟左边那项一致 —— 两个都是登录页的次要入口，不该一大一小 -->
+          <el-link
+            type="primary"
+            :underline="false"
+            class="opt-forgot"
+            @click="openPasswordHelp"
+          >
+            忘记密码？
+          </el-link>
         </div>
 
         <el-button
@@ -219,6 +234,14 @@
         <el-link type="info" :underline="false" @click="goHome">先随便看看 →</el-link>
       </div>
     </div>
+
+    <!-- 忘记密码 / IP 封禁：固定说明由这里写死，管理员只补「找谁」那一段 -->
+    <LoginHelpDialog
+      v-model="helpDialog.visible"
+      :title="helpDialog.title"
+      :lead="helpDialog.lead"
+      :markdown="helpDialog.markdown"
+    />
   </div>
 </template>
 
@@ -236,6 +259,7 @@ import {
   resendTwoFactorCode
 } from '@/api/auth'
 import SliderCaptcha from '@/components/SliderCaptcha.vue'
+import LoginHelpDialog from '@/components/LoginHelpDialog.vue'
 import { isPasskeySupported, isConditionalPasskeyAvailable } from '@/utils/passkey'
 import { SITE } from '@/utils/site'
 
@@ -284,6 +308,41 @@ const audioMode = ref(false)
 
 // 非空表示本机 IP 正被封禁：整个表单换成这段提示
 const banMessage = ref('')
+// 封禁的完整说明（固定文案 + 管理员补充），点「查看处理说明」时弹出来
+const banDetail = ref('')
+// 管理员在后台补的说明（Markdown），没配就是空串
+const passwordHelp = ref('')
+const banHelp = ref('')
+
+// 说明弹窗。lead 是系统固定说明，markdown 是管理员补充
+const helpDialog = reactive({
+  visible: false,
+  title: '',
+  lead: '',
+  markdown: ''
+})
+
+/**
+ * 忘记密码：系统不支持自助找回，只能找管理员重置。
+ *
+ * 固定说明里写清「重置后是什么密码、第一次登录要改」，这两个是系统行为，
+ * 交给管理员自由填写的话，写错一个就会让全班按错的密码去试。
+ */
+function openPasswordHelp() {
+  helpDialog.title = '忘记密码'
+  helpDialog.lead =
+    '出于安全性考虑，系统暂不提供自助找回密码的功能，请联系管理员。'
+  helpDialog.markdown = passwordHelp.value
+  helpDialog.visible = true
+}
+
+/** IP 被封：原因与解封时间由后端算好，这里原样转述 */
+function openBanHelp() {
+  helpDialog.title = '登录受限'
+  helpDialog.lead = banDetail.value || '本机 IP 登录失败次数过多，已被暂时封禁。'
+  helpDialog.markdown = banHelp.value
+  helpDialog.visible = true
+}
 
 // 二次验证第二步：null = 还在密码阶段；有值 = 密码已通过，等验证码
 // 值形如 { method, masked_email, email_sent, message }
@@ -369,9 +428,14 @@ onMounted(async () => {
     captchaAudioEnabled.value = !!res.audio
     captchaReady.value = res.ready !== false
     turnstileSiteKey.value = res.site_key || ''
+    // 管理员补的说明：两个弹窗共用这一份来源，没配就是空串
+    passwordHelp.value = res.password_help || ''
+    banHelp.value = res.ban_help || ''
+
     // 已被封禁就不用显示表单和验证码了 —— 反正提交上去也是 403
     if (res.banned) {
-      banMessage.value = res.ban_message || '本机 IP 已被封禁，请联系管理员'
+      banDetail.value = res.ban_message || '本机 IP 登录失败次数过多，已被暂时封禁。'
+      banMessage.value = banDetail.value
       return
     }
     if (res.required) {
@@ -771,10 +835,16 @@ function goHome() {
   color: var(--el-color-danger);
 }
 
+/* 左边保持登录、右边忘记密码：两端对齐，字号一致 */
 .login-options {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
   margin-bottom: 14px;
+  font-size: 14px;
+}
+
+.opt-forgot {
   font-size: 14px;
 }
 

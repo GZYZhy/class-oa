@@ -5595,6 +5595,57 @@ console.log('\n▶ 登录与账号操作：事件都映射成中文')
   }
 }
 
+console.log('\n▶ 登录页说明弹窗：固定说明写死，管理员只补「找谁」')
+{
+  const loginSrc = readFileSync(`${ROOT}/src/views/Login.vue`, 'utf8')
+  check(loginSrc.includes('忘记密码？'), '登录页有「忘记密码？」入口')
+  // 两个都是次要入口：一行内两端对齐、字号一致，别一个复选框一个大一个小字
+  check(!loginSrc.includes('（7天）') && !loginSrc.includes('（7 天）'),
+    '「保持登录」不再缀「（7天）」，天数在帮助里说明')
+  check(/\.login-options \{[^}]*justify-content: space-between/.test(loginSrc),
+    '保持登录与忘记密码分居一行两端')
+  check(/\.opt-forgot \{[^}]*font-size: 14px/.test(loginSrc) &&
+    /\.login-options \{[^}]*font-size: 14px/.test(loginSrc),
+  '忘记密码的字号与左侧复选框一致')
+  check(!/class="opt-forgot"[\s\S]{0,80}size="small"/.test(loginSrc),
+    '忘记密码不再套 size="small"（那会让它比旁边小一号）')
+  check(loginSrc.includes('LoginHelpDialog'), '说明走独立的弹窗组件')
+
+  // 固定说明必须在源码里写死：交给管理员自由填写，写错一个字全班都按错的密码去试
+  check(loginSrc.includes('暂不提供自助找回密码的功能'),
+    '「不支持自助找回」是写死的，不来自配置')
+  check(!/openPasswordHelp[\s\S]{0,200}lead = .*passwordHelp/.test(loginSrc),
+    '固定说明不取管理员配置')
+
+  const dlg = readFileSync(`${ROOT}/src/components/LoginHelpDialog.vue`, 'utf8')
+  check(dlg.includes('renderMarkdown'),
+    '管理员补充的 Markdown 走 renderMarkdown（含 DOMPurify），不直接 v-html 原文')
+  check(dlg.includes(':markdown="helpDialog.markdown"') === false &&
+    loginSrc.includes(':markdown="helpDialog.markdown"'),
+  'Markdown 从登录页状态传进弹窗')
+
+  // 弹窗正文在 SSR 下不渲染，套 ElDialogStub 才看得见
+  const { html } = await renderPatched(
+    '/src/views/Login.vue',
+    `const helpDialog = reactive({
+  visible: false,
+  title: '',
+  lead: '',
+  markdown: ''
+})`,
+    `const helpDialog = reactive({
+  visible: true,
+  title: '忘记密码',
+  lead: '出于安全性考虑，系统暂不提供自助找回密码的功能，请联系管理员。',
+  markdown: '联系班长：张三'
+})`,
+    { ElDialog: ElDialogStub }
+  )
+  check(html.includes('暂不提供自助找回密码'), '弹窗里有固定说明')
+  check(html.includes('联系班长'), '管理员补充的内容也显示出来')
+  check(html.includes('知道了'), '只有确认按钮，不诱导用户以为能自助找回')
+}
+
 console.log('\n▶ 二次验证：登录第二步与账户设置')
 {
   // 登录页默认还是密码表单，不会凭空多出验证码框

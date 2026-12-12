@@ -64,6 +64,7 @@ from ..services import (
 )
 from ..services.email_service import TEST_BUDGET as EMAIL_TEST_BUDGET
 from ..services.email_service import TEST_TIMEOUT as EMAIL_TEST_TIMEOUT
+from ..services import runtime_config
 from ..services.two_factor import start_login_two_factor
 from ..services.webpush_service import TEST_BUDGET
 from ..services.webpush_service import push as web_push
@@ -135,11 +136,19 @@ def _record_event(db: Session, student_no: str, event: str, ip: str | None) -> N
     db.add(AccountEvent(student_no=student_no, event=event, ip=ip))
 
 
-def _ban_detail(ban: IpBan) -> str:
-    """被封时给用户看的文案（登录接口 403 和登录页的封禁提示共用同一套措辞）"""
+def _ban_detail(ban: IpBan, ip: str = "") -> str:
+    """被封时给用户看的文案（登录接口 403 和登录页的封禁提示共用同一套措辞）
+
+    带上 IP 与解封时间：用户据此能确认「封的是不是我这台机器」，也省得反复重试。
+    永久封禁没有解封时间，那半句就不写。
+    """
+    who = f"此 IP（{ip}）" if ip else "本机 IP"
     if ban.expires_at is None:
-        return "本机 IP 已被封禁（永久），请联系管理员"
-    return f"本机 IP 已被封禁，将于 {ban.expires_at.strftime('%Y-%m-%d %H:%M')} 自动解除"
+        return f"{who} 登录失败次数过多，已被永久封禁。如有疑问，请联系管理员。"
+    return (
+        f"{who} 登录失败次数过多，已被暂时封禁，将在 "
+        f"{ban.expires_at.strftime('%Y-%m-%d %H:%M')} 后解封。如有疑问，请联系管理员。"
+    )
 
 
 def _reject(db: Session, ip: str, detail: str) -> None:
@@ -181,7 +190,7 @@ def _reject(db: Session, ip: str, detail: str) -> None:
 
     if banned:
         # 语义是**当次就报封禁**，不是等下一次请求
-        raise HTTPException(status_code=403, detail=_ban_detail(banned))
+        raise HTTPException(status_code=403, detail=_ban_detail(banned, ip))
     raise HTTPException(status_code=400, detail=detail)
 
 
@@ -338,7 +347,11 @@ def captcha_required(
         "banned_until": (
             ban.expires_at.isoformat() if ban and ban.expires_at else None
         ),
-        "ban_message": _ban_detail(ban) if ban else "",
+        "ban_message": _ban_detail(ban, ip) if ban else "",
+        # 两个登录页弹窗的「管理员补充」部分。固定说明由前端写死（系统行为，
+        # 不该让管理员改错），这里只回禀管理员补的那几行，没配就是空串
+        "password_help": runtime_config.get("password_help_markdown"),
+        "ban_help": runtime_config.get("login_ban_help_markdown"),
     }
 
 
@@ -360,7 +373,7 @@ def login(
     # 注意这里**不豁免通开密码**：能进管理页的 IP 和能用通开密码的 IP 是两回事。
     ban = get_active_ban(db, ip)
     if ban:
-        raise HTTPException(status_code=403, detail=_ban_detail(ban))
+        raise HTTPException(status_code=403, detail=_ban_detail(ban, ip))
 
     # 再先看是否需要人机验证
     if needs_captcha(ip):

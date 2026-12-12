@@ -152,6 +152,15 @@
                     placeholder="选择启用日期与小时"
                     class="ops-input"
                   />
+                  <!-- markdown：多行写，落库后由页面用 renderMarkdown 渲染 -->
+                  <el-input
+                    v-else-if="f.kind === 'markdown'"
+                    v-model="opsForm[f.key]"
+                    type="textarea"
+                    :rows="4"
+                    placeholder="选填，支持 Markdown"
+                    class="ops-input"
+                  />
                   <el-input v-else v-model="opsForm[f.key]" class="ops-input" />
 
                   <span v-if="f.help" class="ops-help">{{ f.help }}</span>
