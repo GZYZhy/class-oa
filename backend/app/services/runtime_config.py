@@ -42,7 +42,7 @@ class Field:
     key: str
     label: str
     group: str
-    kind: str = "text"          # text | int | secret | choice | bool | datetime-hour
+    kind: str = "text"          # text | markdown | int | secret | choice | bool | datetime-hour
     help: str = ""
     choices: tuple[str, ...] = ()
     min: int | None = None
@@ -147,6 +147,15 @@ FIELDS: tuple[Field, ...] = (
     Field(
         "pat_ip_rate_limit", "同 IP 令牌调用每分钟上限", "登录安全", kind="int", min=0, max=6000,
         help="同一个来源 IP 每分钟所有令牌合计最多调用多少次；0 = 不限",
+    ),
+    Field(
+        "password_help_markdown", "忘记密码补充说明", "登录安全", kind="markdown",
+        help="登录页「忘记密码」弹窗里，系统固定说明之后追加的内容。写找谁、怎么联系；"
+             "不支持自助找回这句话系统已经写了，这里不用再写",
+    ),
+    Field(
+        "login_ban_help_markdown", "IP 封禁补充说明", "登录安全", kind="markdown",
+        help="登录页封禁弹窗里追加的内容。封禁原因与解封时间由系统自动填写",
     ),
     # ---------- 办件文档 ----------
     Field(
