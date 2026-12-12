@@ -272,3 +272,80 @@ def test_temporary_export_is_removed_when_download_disconnects():
             )
         )
     assert not path.parent.exists()
+
+
+def test_generated_forms_are_archived_as_products(b):
+    """请假与电动车的正式表格是按记录现生成的，不落盘
+
+    导出必须自己生成一次，否则「办理成品」对这两类办件永远是空的。
+    只给已通过的记录生成：待处理时表上的意见和签字都还没定。
+    """
+    with sqlite3.connect(b.db) as con:
+        sid = con.execute(
+            "SELECT id FROM students WHERE student_no='2024000001'"
+        ).fetchone()[0]
+        common = dict(
+            student_id=sid,
+            student_no="2024000001",
+            student_name="甲",
+            created_at="2026-12-11 12:00:00",
+        )
+        for status in ("approved", "pending"):
+            insert(
+                con,
+                "leave_requests",
+                **common,
+                status=status,
+                leave_type="事假",
+                reason="家中有事",
+                start_at="2026-12-11 08:00:00",
+                end_at="2026-12-11 18:00:00",
+            )
+            # 通行证表只存 student_id，没有 student_no / student_name
+            insert(
+                con,
+                "ev_pass_requests",
+                **{k: v for k, v in common.items()
+                   if k not in ("student_no", "student_name")},
+                status=status,
+                brand="品牌",
+                plate_number="123",
+            )
+
+    base = "/api/docket-exports/"
+    # 请假：只有已通过那条有成品
+    response = b.client.get(base + "leave", params={"attachments": True})
+    assert response.status_code == 200, response.text
+    with ZipFile(BytesIO(response.content)) as archive:
+        names = archive.namelist()
+        sheet = openpyxl.load_workbook(BytesIO(archive.read("请假申请.xlsx"))).active
+        products = [
+            sheet.cell(row=i, column=sheet.max_column).value
+            for i in range(2, sheet.max_row + 1)
+        ]
+        filled = [v for v in products if v]
+        assert len(filled) == 1, "只有已通过的请假该有成品"
+        assert "请假审批表" in filled[0]
+        # 列出的包内路径必须真在包里，内容是 PDF
+        for path in filled[0].splitlines():
+            assert path in names
+            assert archive.read(path).startswith(b"%PDF")
+
+        # 表格：编号升序、单元格上下左右居中
+        ids = [sheet.cell(row=i, column=1).value for i in range(2, sheet.max_row + 1)]
+        assert ids == sorted(ids), "记录应按申请编号升序"
+        cell = sheet.cell(row=2, column=1)
+        assert (cell.alignment.horizontal, cell.alignment.vertical) == ("center", "center")
+        head = sheet.cell(row=1, column=1)
+        assert (head.alignment.horizontal, head.alignment.vertical) == ("center", "center")
+
+    # 电动车：申请通过的那条出「申请表 + 承诺书」两份
+    response = b.client.get(base + "evpass", params={"attachments": True})
+    assert response.status_code == 200, response.text
+    with ZipFile(BytesIO(response.content)) as archive:
+        pdfs = [n for n in archive.namelist() if n.endswith(".pdf")]
+        assert len(pdfs) == 2, "一辆已通过的电动车要有申请表与承诺书"
+        joined = "".join(pdfs)
+        assert "申请表" in joined and "承诺书" in joined
+        for name in pdfs:
+            assert archive.read(name).startswith(b"%PDF")

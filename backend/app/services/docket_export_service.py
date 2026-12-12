@@ -23,7 +23,13 @@ from ..models import (
 from ..models.archive_view_request import ArchiveViewRequest
 from ..models.sign_photo_request import SignPhotoRequest
 from .list_filters import created_between, keyword_like
-from .review_flow import ADMIN_TODO, CLOSED, STATUS_LABELS
+from .pdf_watermark_service import (
+    TOKEN_SOURCE_EV_APPLY,
+    TOKEN_SOURCE_EV_PROMISE,
+    add_invisible_watermark,
+    make_watermark_token,
+)
+from .review_flow import ADMIN_TODO, CLOSED, STATUS_APPROVED, STATUS_LABELS
 
 KINDS = {
     "change": ("信息修改申请", ChangeRequest),
@@ -102,9 +108,12 @@ def select_rows(db, kind, status=None, keyword=None, start=None, end=None):
     query = created_between(query, model.created_at, start, end)
     if kind == "leave":
         # 与审核页完全相同：命中某位成员时保留符合状态、日期的整批。
+        # 那个函数按 id 倒序返回（审核页要新的在前），导出这里统一再排一次
         from ..api.leaves import _rows_of_matched_batches
 
-        return _rows_of_matched_batches(db, query, keyword)
+        rows = _rows_of_matched_batches(db, query, keyword)
+        rows.sort(key=lambda row: row.id)
+        return rows
     if kind in ("certificate", "evpass"):
         match = keyword_like(keyword, Student.name, Student.student_no)
         if match is not None:
@@ -116,7 +125,8 @@ def select_rows(db, kind, status=None, keyword=None, start=None, end=None):
         )
         if match is not None:
             query = query.filter(match)
-    return query.order_by(model.id.desc()).all()
+    # 按申请编号升序：归档表是拿去核对/打印的，从 1 号往后排才对得上
+    return query.order_by(model.id.asc()).all()
 
 
 def part(value):
@@ -181,6 +191,60 @@ def attachment_specs(kind, row):
     return []
 
 
+def generated_specs(kind, db, row, student, operator_no):
+    """即时生成的成品文档（返回 [(分类, 文件名, 二进制)]）
+
+    请假审批表、电动车申请表与承诺书**不落盘**，都是按记录现生成 PDF 的
+    （见 utils/leave_pdf.py、utils/ev_pass_pdf.py）。所以导出时得自己调一次，
+    否则「办理成品」这一栏对这两类办件永远是空的 —— 用户看到的就是
+    「明明有表却说没有成品」。
+
+    只给**已通过**的记录生成：待受理/已驳回时那张表上的意见和签字都还没定，
+    当成品归档会误导人。水印按下载口径盖（谁导出、哪一份），失败不阻断归档。
+    """
+    if row.status != STATUS_APPROVED or not student:
+        return []
+    if kind == "leave":
+        from ..api.leaves import _build_leave_pdf
+
+        day = (row.created_at or datetime.now()).strftime("%Y%m%d")
+        return [("办理成品", f"{student.name}_请假审批表_{day}.pdf",
+                 _build_leave_pdf(db, row, operator_no))]
+    if kind == "evpass":
+        from ..api.ev_passes import EV_PASS_DIR
+        from ..services.student_photo_service import sign_photo_path
+        from ..utils.ev_pass_pdf import generate_pass_pdf, generate_promise_pdf
+
+        committee_sign = (
+            EV_PASS_DIR / Path(row.sign_file).name if row.sign_file else None
+        )
+        forms = [
+            ("办理成品",
+             f"{student.name}_电动车申请表_{_day(row)}.pdf",
+             generate_pass_pdf(student, row, committee_sign=committee_sign),
+             TOKEN_SOURCE_EV_APPLY),
+            ("办理成品",
+             f"{student.name}_电动车承诺书_{_day(row)}.pdf",
+             generate_promise_pdf(student, row, applicant_sign=sign_photo_path(student)),
+             TOKEN_SOURCE_EV_PROMISE),
+        ]
+        stamped = []
+        for category, name, content, source in forms:
+            try:
+                token = make_watermark_token(row.id, operator_no, source=source)
+                content = add_invisible_watermark(content, token)
+            except Exception as exc:  # noqa: BLE001 —— 打水印失败不该让归档空手
+                print(f"[办件导出] 下水印失败（不影响导出）：{exc}", flush=True)
+            stamped.append((category, name, content))
+        return stamped
+    return []
+
+
+def _day(row):
+    """文件名里的日期取申请当天，和下载接口的口径一致"""
+    return (row.created_at or datetime.now()).strftime("%Y%m%d")
+
+
 def text(value):
     if isinstance(value, datetime):
         return value.strftime("%Y-%m-%d %H:%M:%S")
@@ -223,8 +287,11 @@ def field_value(row, key):
     return value
 
 
-def generate(db, kind, rows, include_files):
-    """返回临时目录与文件，调用方负责响应完成或异常时清理。"""
+def generate(db, kind, rows, include_files, operator_no=""):
+    """返回临时目录与文件，调用方负责响应完成或异常时清理。
+
+    *operator_no* 是导出者的学号，只用来给即时生成的 PDF 盖溯源水印。
+    """
     directory = TemporaryDirectory(prefix="class-oa-dockets-")
     try:
         label = KINDS[kind][0]
@@ -287,6 +354,20 @@ def generate(db, kind, rows, include_files):
                     entries.append((relative, path))
                 else:
                     files[category].append(str(original))
+            # 即时生成的成品（请假审批表、电动车申请表与承诺书）
+            for index, (category, filename, content) in enumerate(
+                generated_specs(kind, db, row, student, operator_no), 1
+            ):
+                relative = (
+                    f"附件/申请{row.id}_{part(no)}_{part(name)}/"
+                    f"{category}/生成{index:02d}_{part(filename)}"
+                )
+                if include_files:
+                    files[category].append(relative)
+                    entries.append((relative, content))
+                else:
+                    files[category].append(filename)
+
             states = dict(
                 STATUS_LABELS,
                 generated="已生成",
@@ -322,13 +403,17 @@ def generate(db, kind, rows, include_files):
             sheet.append([text(value) for value in values])
             for cell in sheet[row_index]:
                 cell.data_type = "s"
-                cell.alignment = Alignment(vertical="top", wrap_text=True)
+                cell.alignment = Alignment(
+                    horizontal="center", vertical="center", wrap_text=True
+                )
         sheet.freeze_panes = "A2"
         sheet.auto_filter.ref = sheet.dimensions
         for cell in sheet[1]:
             cell.font = Font(bold=True, color="FFFFFF")
             cell.fill = PatternFill("solid", fgColor="6258C9")
-            cell.alignment = Alignment(vertical="center", wrap_text=True)
+            cell.alignment = Alignment(
+                horizontal="center", vertical="center", wrap_text=True
+            )
         for col in sheet.columns:
             sheet.column_dimensions[col[0].column_letter].width = min(
                 48, max(16, len(str(col[0].value)) * 2 + 4)
@@ -340,8 +425,12 @@ def generate(db, kind, rows, include_files):
             result = Path(directory.name) / f"{label}.zip"
             with ZipFile(result, "w", ZIP_DEFLATED) as bundle:
                 bundle.write(xlsx, xlsx.name)
-                for arc, path in entries:
-                    bundle.write(path, arc)
+                for arc, item in entries:
+                    # 盘上文件走 write，即时生成的 PDF 是内存里的 bytes
+                    if isinstance(item, (bytes, bytearray)):
+                        bundle.writestr(arc, item)
+                    else:
+                        bundle.write(item, arc)
         return directory, result, len(entries), missing
     except BaseException:
         directory.cleanup()
