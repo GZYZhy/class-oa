@@ -9,6 +9,7 @@
   <el-dialog
     :model-value="modelValue"
     :title="title || '查看文件'"
+    class="pdf-dialog"
     width="90vw"
     top="5vh"
     :close-on-click-modal="false"
@@ -358,6 +359,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .pdf-toolbar {
+  flex: 0 0 auto;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -396,7 +398,12 @@ onBeforeUnmount(() => {
 .pdf-viewer-wrap {
   position: relative;
   width: 100%;
-  height: calc(90vh - 160px);
+  /* 高度交给外层那套 flex 去撑，不再写死 90vh-160：算出来的值比视口高时，
+     el-overlay 就会跟着滚，和画布自己的滚动叠成两条滚动条（见文件末尾
+     那段非 scoped 样式里的说明） */
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
   border-radius: 4px;
   overflow: hidden; /* 防止底部栏/热区溢出圆角 */
 }
@@ -404,8 +411,11 @@ onBeforeUnmount(() => {
 /* 滚动区：负责内容滚动 + v-loading 的定位基准 */
 .pdf-container {
   position: relative;
+  /* 作为 flex 子项要给出确定高度，子元素的 min-height:100% 才解析得到；
+     写 height:100% 在这里反而会因为父级高度由 flex 决定而失效 */
+  flex: 1 1 auto;
+  min-height: 0;
   width: 100%;
-  height: 100%;
   overflow: auto;
   /* 白纸周围的留白。用 fill-color 而不是写死的浅灰，深色模式下才有一圈深灰衬着 */
   background: var(--el-fill-color);
@@ -532,5 +542,32 @@ onBeforeUnmount(() => {
     gap: 8px;
     padding: 4px 8px;
   }
+}
+</style>
+
+<style>
+/*
+  弹窗外壳**不能**写成 scoped：el-dialog 是 append-to-body 的，整个节点被
+  传送到 body 下，scoped 的 data-v 属性带不过去，选择器一条都匹配不上。
+
+  这一段的唯一目的：让弹窗永远不超过视口高度。
+  弹窗比视口高时，el-overlay（position:fixed + overflow:auto）会自己滚，
+  而画布在里面也滚 —— 用户看到的就是两条滚动条，滚外层时对话框跟着飘，
+  滚内层时才翻页。限住高度后只剩内层那一条。
+*/
+.pdf-dialog {
+  display: flex;
+  flex-direction: column;
+  /* 减去 top（默认 5vh）和 el-dialog 自带的 50px 下边距，否则光是这两段
+     空白就能把弹窗顶出视口 */
+  max-height: calc(100vh - var(--el-dialog-margin-top, 5vh) - 50px);
+}
+
+.pdf-dialog .el-dialog__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 </style>

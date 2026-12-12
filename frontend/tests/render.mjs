@@ -5595,6 +5595,30 @@ console.log('\n▶ 登录与账号操作：事件都映射成中文')
   }
 }
 
+console.log('\n▶ PDF 弹窗只留一条滚动条')
+{
+  const src = readFileSync(`${ROOT}/src/components/PdfViewer.vue`, 'utf8')
+
+  // 弹窗比视口高时 el-overlay（fixed + overflow:auto）会自己滚，和画布那条叠成两条
+  check(src.includes('class="pdf-dialog"'), '弹窗挂上了 pdf-dialog')
+  check(/max-height: calc\(100vh - var\(--el-dialog-margin-top, 5vh\) - 50px\)/.test(src),
+    '高度上限扣掉了 top 与 el-dialog 自带的 50px 下边距')
+
+  // 这两条必须写在非 scoped 的 style 里：弹窗传送到 body，scoped 的 data-v 带不过去
+  const scopedEnd = src.indexOf('</style>')
+  const globalBlock = src.slice(scopedEnd)
+  check(/\.pdf-dialog \{[^}]*display: flex/.test(globalBlock),
+    '外壳的 flex 规则在非 scoped 段里（scoped 匹配不到传送出去的节点）')
+  check(/\.pdf-dialog \.el-dialog__body \{[^}]*min-height: 0/.test(globalBlock),
+    'body 给了 min-height: 0，否则 flex 子项不肯收缩')
+
+  // 高度不能再写死：原先 90vh-160 加上边框内边距在矮视口下必然超出
+  const scopedPart = src.slice(0, scopedEnd)
+  check(!/height: calc\(90vh/.test(scopedPart), '画布区不再写死 90vh 高度')
+  check(/\.pdf-viewer-wrap \{[^}]*flex: 1 1 auto/.test(scopedPart), '画布区靠 flex 撑满剩余高度')
+  check(/\.pdf-container \{[^}]*min-height: 0/.test(scopedPart), '滚动区也给了 min-height: 0')
+}
+
 console.log('\n▶ 顶栏两个入口：登录圆角药丸、帮助圆形问号，提示同一套')
 {
   const help = readFileSync(`${ROOT}/src/components/HelpButton.vue`, 'utf8')
