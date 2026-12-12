@@ -98,7 +98,9 @@ def export_dockets(
         rows = [row for row in rows if since <= row.created_at <= until]
     if not rows:
         raise HTTPException(400, "所选范围没有可导出的办件记录")
-    directory, path, count, missing = exports.generate(db, kind, rows, attachments)
+    directory, path, count, missing = exports.generate(
+        db, kind, rows, attachments, operator_no=user.student_no
+    )
     try:
         label = exports.KINDS[kind][0]
         log_operation(
