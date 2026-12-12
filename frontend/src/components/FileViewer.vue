@@ -9,6 +9,7 @@
   <el-dialog
     :model-value="modelValue"
     :title="title || fileName || '文件预览'"
+    class="file-dialog"
     width="90vw"
     top="5vh"
     :close-on-click-modal="false"
@@ -606,7 +607,13 @@ onBeforeUnmount(() => {
 <style scoped>
 .viewer-container {
   width: 100%;
-  min-height: 300px;
+  /* 高度交给弹窗那条 flex 链条决定（见文件末尾的非 scoped 段）：
+     早先这里配 min-height: 300px，四个分支又各写死 90vh-200px，
+     两者叠起来必定比视口高，外层 el-overlay 就跟着滚出第二条滚动条 */
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   background: var(--el-fill-color-light);
   border-radius: 4px;
 }
@@ -616,7 +623,8 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   width: 100%;
-  height: calc(90vh - 200px);
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .image-canvas-wrap {
@@ -644,7 +652,8 @@ onBeforeUnmount(() => {
 .pdf-wrap {
   display: flex;
   flex-direction: column;
-  height: calc(90vh - 200px);
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 /* 图片与 PDF 共用的一排工具按钮 */
@@ -793,7 +802,8 @@ onBeforeUnmount(() => {
 .word-wrap {
   display: flex;
   flex-direction: column;
-  height: calc(90vh - 200px);
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .word-tip {
@@ -851,7 +861,8 @@ onBeforeUnmount(() => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  height: calc(90vh - 200px);
+  flex: 1 1 auto;
+  min-height: 0;
   color: var(--el-text-color-secondary);
 }
 
@@ -873,5 +884,32 @@ onBeforeUnmount(() => {
 /* 不能预览时主按钮就摆在正中间，比让人去页脚找更好找 */
 .unsupported-download {
   margin-top: 14px;
+}
+</style>
+
+<style>
+/*
+  弹窗外壳**不能**写成 scoped：el-dialog 是 append-to-body 的，节点被传送到
+  body 下，scoped 的 data-v 属性带不过去，选择器一条都匹配不上。
+
+  这一段的目的和 PdfViewer 里那段一样：让弹窗永远不超过视口。
+  弹窗比视口高时，el-overlay（position:fixed + overflow:auto）会自己滚，
+  而图片 / PDF / Word 的滚动区在里面也滚 —— 用户看到两条滚动条。
+  限住高度后只剩内层那一条。
+*/
+.file-dialog {
+  display: flex;
+  flex-direction: column;
+  /* 减去 top（5vh）和 el-dialog 自带的 50px 下边距，
+     否则光是这两段空白就能把弹窗顶出视口 */
+  max-height: calc(100vh - 5vh - 50px);
+}
+
+.file-dialog .el-dialog__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 </style>

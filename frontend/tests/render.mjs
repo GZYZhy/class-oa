@@ -5595,6 +5595,35 @@ console.log('\n▶ 登录与账号操作：事件都映射成中文')
   }
 }
 
+console.log('\n▶ 文件预览弹窗也只剩一条滚动条')
+{
+  const src = readFileSync(`${ROOT}/src/components/FileViewer.vue`, 'utf8')
+
+  check(src.includes('class="file-dialog"'), '预览弹窗挂上了 file-dialog')
+  check(/max-height: calc\(100vh - 5vh - 50px\)/.test(src),
+    '高度上限扣掉了 top 与 el-dialog 自带的 50px 下边距')
+
+  // 第一个 </style> 收掉 scoped 段，之后那段是非 scoped 的外壳规则
+  const cut = src.indexOf('</style>')
+  const globalBlock = src.slice(cut)
+  check(/\.file-dialog \{[^}]*display: flex/.test(globalBlock),
+    '外壳 flex 规则在非 scoped 段（弹窗传送出去，scoped 匹配不到）')
+  check(/\.file-dialog \.el-dialog__body \{[^}]*min-height: 0/.test(globalBlock),
+    'body 给了 min-height: 0')
+
+  const scoped = src.slice(0, cut)
+  // 四个分支各写死过 90vh-200px，叠上 min-height:300px 必然超出视口
+  check(!/calc\(90vh/.test(scoped), '四个分支不再写死 90vh 高度')
+  for (const sel of ['image-wrap', 'pdf-wrap', 'word-wrap', 'unsupported-wrap']) {
+    const block = scoped.slice(scoped.indexOf(`.${sel} {`))
+    check(block.slice(0, block.indexOf('}')).includes('flex: 1 1 auto'),
+      `${sel} 改为吃剩余高度`)
+  }
+  // 只认带分号的声明，注释里提到它不算
+  check(!/min-height: 300px\s*;/.test(scoped),
+    '容器不再有 min-height: 300px（和固定高度叠加会顶破视口）')
+}
+
 console.log('\n▶ PDF 弹窗只留一条滚动条')
 {
   const src = readFileSync(`${ROOT}/src/components/PdfViewer.vue`, 'utf8')
