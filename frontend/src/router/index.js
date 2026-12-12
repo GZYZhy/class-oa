@@ -10,7 +10,7 @@ import { SITE } from '@/utils/site'
 //   studentOnly: true 只有学生账号能进（域外账号没有学生记录，这些页面用不了）
 const routes = [
   { path: '/checkin-screen/:id', name: 'CheckinScreen', component: () => import('@/views/CheckinScreen.vue'), meta: { title: '签到投屏', role: 'committee', bare: true } },
-  { path: '/help/:topic?', name: 'HelpCenter', component: () => import('@/views/Help.vue'), meta: { title: '帮助中心', public: true, bare: true } },
+  { path: '/help/:topic?', name: 'HelpCenter', component: () => import('@/views/Help.vue'), meta: { title: '帮助', public: true, bare: true } },
   { path: '/', redirect: '/dashboard' },
   {
     path: '/login',

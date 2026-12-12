@@ -5595,6 +5595,35 @@ console.log('\n▶ 登录与账号操作：事件都映射成中文')
   }
 }
 
+console.log('\n▶ 顶栏两个入口：登录圆角药丸、帮助圆形问号，提示同一套')
+{
+  const help = readFileSync(`${ROOT}/src/components/HelpButton.vue`, 'utf8')
+  const css = readFileSync(`${ROOT}/src/styles/main.css`, 'utf8')
+  const layout = readFileSync(`${ROOT}/src/components/AppLayout.vue`, 'utf8')
+
+  check(help.includes('header-circle'), '帮助按钮用圆形档')
+  check(!/import[^\n]*QuestionFilled/.test(help),
+    '不 import QuestionFilled —— 它是带圈的实心问号，套在圆钮里成双层描边')
+  check(/:circle[^>]*cx="12"/.test(help) === false && /r="1\.1"/.test(help),
+    '钮里只有一笔问号加一个圆点，没有外圈')
+  check(/\.header-circle \{[^}]*border-radius: 50%/.test(css), '圆形档是圆角 50%')
+  check(/\.header-pill \{[^}]*border-radius: 20px/.test(css), '登录是药丸')
+
+  // 两处提示必须同一种，否则并排出现时一个浅色一个深色
+  check(help.includes('<el-tooltip'), '帮助用 el-tooltip')
+  check(!/\stitle="帮助"/.test(help), '不再用原生 title（会和 el-tooltip 长得不一样）')
+  check(layout.includes('<el-tooltip'), '主题钮也用 el-tooltip，两者一致')
+
+  // 游客看到的登录按钮不该是 Element 的实心主按钮，否则和帮助钮不是一路
+  check(/class="header-pill"[^>]*>\s*登录/.test(layout), '登录按钮走 header-pill')
+
+  const { html, warns } = await render('/src/components/HelpButton.vue')
+  check(html.includes('aria-label') && html.includes('帮助'),
+    '仍然有可访问名称（图标按钮没有文字）')
+  check(!warns.some((w) => /Failed to resolve (component|directive)/.test(w)),
+    '没有未解析的组件/指令')
+}
+
 console.log('\n▶ 登录页说明弹窗：固定说明写死，管理员只补「找谁」')
 {
   const loginSrc = readFileSync(`${ROOT}/src/views/Login.vue`, 'utf8')

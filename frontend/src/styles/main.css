@@ -514,6 +514,55 @@ html.dark .el-overlay {
   font-weight: 500;
 }
 
+/* 顶栏的两个操作入口：登录是药丸、帮助是圆形。
+   放在全局而不是各自组件里 —— 一个在 AppLayout、一个在 HelpButton，
+   各写一份的话迟早会一个 7px 内边距、一个 8px，并排看着就别扭 */
+.header-pill,
+.header-circle {
+  flex-shrink: 0;
+  border: 1px solid var(--el-border-color);
+  background: var(--el-bg-color);
+  color: var(--el-color-primary);
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.header-pill {
+  border-radius: 20px;
+  padding: 7px 12px;
+}
+
+/* 圆形档和主题切换钮同尺寸，顶栏右端那几个圆能排成一条干净的线 */
+.header-circle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 50%;
+}
+
+/* 钮里只放一根问号，所以图标可以比主题钮的图标稍大一点才不显空 */
+.header-circle svg {
+  display: block;
+  width: 20px;
+  height: 20px;
+}
+
+.header-pill:hover,
+.header-circle:hover {
+  border-color: var(--app-secondary-border);
+  background: var(--app-secondary-soft);
+}
+
+.header-pill:focus-visible,
+.header-circle:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 3px;
+}
+
 /* 主按钮用渐变和上缘高光区分层级，不再加外发光 ——
    外发光会把整颗按钮撑大一圈，和旁边的普通按钮并排时显得尺寸不一致 */
 .el-button--primary:not(.is-plain):not(.is-link):not(.is-text) {
