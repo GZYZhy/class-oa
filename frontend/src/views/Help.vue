@@ -17,7 +17,7 @@
         /><span
           ><strong>{{ SITE.name || "班级信息管理系统" }}</strong
           ><small>{{ SITE.subtitle || "班级事务使用指南" }}</small></span
-        ><span class="help-badge">帮助中心</span></router-link
+        ><span class="help-badge">帮助</span></router-link
       >
       <div>
         <button

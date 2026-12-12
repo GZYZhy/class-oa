@@ -36,9 +36,10 @@
           <span class="user-name">{{ userStore.info.name }}</span>
         </button>
 
-        <el-button v-else type="primary" plain size="small" @click="router.push('/login')">
+        <!-- 游客入口：和帮助按钮同一套药丸样式（见 main.css 的 .header-pill），只是不带图标 -->
+        <button v-else type="button" class="header-pill" @click="router.push('/login')">
           登录
-        </el-button>
+        </button>
       </div>
     </el-header>
 
@@ -400,9 +401,14 @@ onBeforeUnmount(() => {
 .logout-item { width: 100%; text-align: left; }
 .menu-toggle { padding: 8px; min-width: 40px; min-height: 40px; }
 .layout-container {
+  /* 顶栏高度只在这里定义一次：顶栏自己、容器留出的内边距、手机抽屉和遮罩
+     都取它。以前 64px 在四处各写一遍，改一处就会错位 */
+  --header-h: calc(64px + env(safe-area-inset-top));
   height: 100vh;
   /* dvh 会随手机浏览器地址栏的收放变化，避免底部被地址栏压掉一截 */
   height: 100dvh;
+  /* 顶栏是 fixed、不占位，正文得让出这一条，否则首屏内容压在顶栏下面 */
+  padding-top: var(--header-h);
   background: transparent;
 }
 
@@ -420,6 +426,15 @@ onBeforeUnmount(() => {
 }
 
 .layout-header {
+  /* 固定在视口顶端：长列表滚到底时还能直接换菜单，不用先滚回顶部。
+     底栏不跟着固定，仍然随内容滚到最后才出现 */
+  position: fixed;
+  top: 0;
+  right: 0;
+  left: 0;
+  /* border-box：让 height 把上下内边距和那条下边框都算进去，
+     容器留的内边距才能和它严丝合缝地对上 */
+  box-sizing: border-box;
   background: var(--app-header-bg);
   /* 和 main.css 里那三档磨砂共用变量：顶栏是「固定玻璃」，
      滚动时背后一直有东西经过，这一层磨砂撑起整页的玻璃基调 */
@@ -436,7 +451,7 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid var(--app-outline);
   box-shadow: 0 6px 20px rgba(88, 84, 214, 0.04);
   z-index: 10;
-  height: calc(64px + env(safe-area-inset-top));
+  height: var(--header-h);
 }
 
 .header-left {
@@ -770,10 +785,9 @@ html.dark .offline-bar {
 .layout-main {
   background: transparent;
   padding: 24px 28px;
-  overflow-y: auto;
-  /* iPad 上滚到底继续拖时，别把整页（含固定顶栏）一起带着弹 */
-  overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
+  /* 这里**不是**滚动容器：整页由文档滚动，底栏因此会随内容滚到最后才出现。
+     原来那几条 overflow / overscroll-behavior 挂在这里从来没生效过 —— 容器
+     高度是 auto，它根本撑不出滚动条，写了只会让人以为滚动发生在这里 */
 }
 
 /* 返回带：贴在内容区左上角，做成一枚浅色药丸 —— 足够可见，
@@ -854,7 +868,7 @@ html.dark .offline-bar {
 
   .layout-aside {
     position: fixed;
-    top: calc(64px + env(safe-area-inset-top));
+    top: var(--header-h);
     bottom: 0;
     left: 0;
     z-index: 2001;
@@ -871,7 +885,7 @@ html.dark .offline-bar {
   .aside-mask {
     display: block;
     position: fixed;
-    inset: calc(64px + env(safe-area-inset-top)) 0 0 0;
+    inset: var(--header-h) 0 0 0;
     z-index: 2000;
     background: rgba(23, 25, 45, 0.32);
     backdrop-filter: blur(2px);
