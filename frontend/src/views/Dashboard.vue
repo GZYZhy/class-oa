@@ -243,8 +243,8 @@ const noticesError = ref('')
 /** 首页「最近通知」要几条。
  *
  * 后端列表接口有 limit 参数，**只取这么多、不是取回来再切片** —— 每条通知都带着
- * 整篇 Markdown 正文，首页为 5 行标题拉回全班历来通知的全文不划算 */
-const NOTICE_COUNT = 5
+ * 整篇 Markdown 正文，首页为有限几行标题拉回全班历来通知的全文不划算 */
+const NOTICE_COUNT = 10
 
 // 天气卡：null = 还在路上；回来之后由后端给的 state 决定怎么显示
 const weather = ref(null)
@@ -547,7 +547,7 @@ onMounted(loadData)
   transition: background 0.2s;
 }
 
-/* 行与行之间一道分隔线：五条通知原本挤成一团，加线之后每条自成一行，
+/* 行与行之间一道分隔线，让每条通知自成一行，
    扫读时眼睛有落点（线用 outline 那档，比卡片外框淡） */
 .notice-list li + li {
   border-top: 1px solid var(--app-outline);
