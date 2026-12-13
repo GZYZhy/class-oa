@@ -27,7 +27,7 @@
         </article>
         <el-empty v-if="!loading && !error && !items.length" :description="appliedKeyword ? '没有找到相关成绩' : '还没有成绩记录'" :image-size="60" />
       </div>
-      <el-pagination v-if="total > pageSize" v-model:current-page="page" :page-size="pageSize" :total="total" layout="total, prev, pager, next" :pager-count="5" small class="grade-pager" @current-change="load" />
+      <el-pagination v-if="total > pageSize" v-model:current-page="page" :page-size="pageSize" :total="total" layout="total, prev, pager, next" :pager-count="5" size="small" class="grade-pager" @current-change="load" />
     </el-collapse-item>
   </el-collapse>
 </template>

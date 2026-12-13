@@ -606,7 +606,7 @@
                 :page-size="ATTENDANCE_PAGE_SIZE"
                 :total="filteredAttendance.length"
                 layout="total, prev, pager, next"
-                small
+                size="small"
                 class="attendance-pager"
               />
             </div>
@@ -673,7 +673,7 @@
                 :page-size="CASE_PAGE_SIZE"
                 :total="filteredCase.length"
                 layout="total, prev, pager, next"
-                small
+                size="small"
                 class="attendance-pager"
               />
             </div>
