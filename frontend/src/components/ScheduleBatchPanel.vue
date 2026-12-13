@@ -41,7 +41,7 @@
       <el-pagination
         v-if="total > pageSize"
         background
-        small
+        size="small"
         layout="sizes, prev, pager, next"
         :current-page="page"
         :page-size="pageSize"
