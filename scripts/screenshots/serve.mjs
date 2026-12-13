@@ -1,0 +1,11 @@
+/** 独立演示截图服务：当前构建产物 + 演示后端，天气为固定演示预报。 */
+import http from 'node:http';import fs from 'node:fs';import path from 'node:path';import {fileURLToPath} from 'node:url';
+const root=fileURLToPath(new URL('../../frontend/dist/',import.meta.url));
+const mime={'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript','.wasm':'application/wasm','.css':'text/css','.svg':'image/svg+xml','.webp':'image/webp','.png':'image/png','.json':'application/json','.ico':'image/x-icon'};
+http.createServer((req,res)=>{
+ if(req.url==='/api/weather') {res.setHeader('Content-Type','application/json');res.end(JSON.stringify({state:'ok',name:'校园',temp:2,text:'晴',icon:'Sunny',low:-5,high:4,feels_like:-1,source_label:'演示天气',site_url:'',tomorrow:{icon:'Cloudy',text:'多云',low:-4,high:5,pop:10},hourly:Array.from({length:12},(_,i)=>({time:`${(i+8)%24}:00`,temp:Math.round(4-i/3),pop:0,icon:i>9?'Moon':'Sunny'})),banner:{}}));return}
+ if(req.url.startsWith('/api/')){
+ const p=http.request({hostname:'127.0.0.1',port:8189,path:req.url,method:req.method,headers:req.headers},up=>{res.writeHead(up.statusCode,up.headers);if(req.url.startsWith('/api/docket-exports/')&&up.statusCode===200){const chunks=[];up.on('data',c=>chunks.push(c));up.on('end',()=>{let data=Buffer.concat(chunks),pos=0;const timer=setInterval(()=>{if(res.destroyed){clearInterval(timer);return}res.write(data.subarray(pos,pos+128));pos+=128;if(pos>=data.length){clearInterval(timer);res.end()}},40)})}else up.pipe(res)});p.on('error',()=>{res.statusCode=502;res.end()});req.pipe(p);return}
+ if(req.url==='/site-config.js'){res.setHeader('Content-Type','text/javascript');res.end("self.__SITE__={name:'班级信息管理系统 · 演示站',shortName:'演示班',subtitle:'使用手册演示环境',college:'理学院',major:'统计学',footer:'演示班级委员会',logoUrl:'',amapKey:'',amapSecurityCode:''}");return}
+ let file=path.join(root,decodeURIComponent(req.url.split('?')[0]));if(!fs.existsSync(file)||fs.statSync(file).isDirectory())file=path.join(root,'index.html');res.setHeader('Content-Type',mime[path.extname(file)]||'application/octet-stream');if(file.endsWith('index.html'))res.end(fs.readFileSync(file,'utf8').replace(/\$\{HEAD_INJECT\}/g,''));else fs.createReadStream(file).pipe(res);
+}).listen(5191,'127.0.0.1');
