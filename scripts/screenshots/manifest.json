@@ -1,0 +1,948 @@
+[
+  {
+    "name": "home-dashboard",
+    "route": "/dashboard",
+    "group": "pages"
+  },
+  {
+    "name": "roster",
+    "route": "/students",
+    "group": "pages"
+  },
+  {
+    "name": "statistics",
+    "route": "/statistics",
+    "group": "pages"
+  },
+  {
+    "name": "attendance",
+    "route": "/attendance",
+    "group": "pages"
+  },
+  {
+    "name": "grades",
+    "route": "/grades",
+    "group": "pages"
+  },
+  {
+    "name": "schedule",
+    "route": "/schedule",
+    "group": "pages"
+  },
+  {
+    "name": "service-center",
+    "route": "/service",
+    "group": "pages"
+  },
+  {
+    "name": "notices",
+    "route": "/notices",
+    "group": "pages"
+  },
+  {
+    "name": "downloads",
+    "route": "/downloads",
+    "group": "pages"
+  },
+  {
+    "name": "announcements",
+    "route": "/announcements",
+    "group": "pages"
+  },
+  {
+    "name": "about",
+    "route": "/about",
+    "group": "pages"
+  },
+  {
+    "name": "inbox",
+    "route": "/inbox",
+    "group": "pages"
+  },
+  {
+    "name": "vote-list",
+    "route": "/vote",
+    "group": "pages"
+  },
+  {
+    "name": "leave",
+    "route": "/leave",
+    "group": "pages"
+  },
+  {
+    "name": "certificate",
+    "route": "/certificate",
+    "group": "pages"
+  },
+  {
+    "name": "ev-pass",
+    "route": "/ev-pass",
+    "group": "pages"
+  },
+  {
+    "name": "feedback-submit",
+    "route": "/feedback",
+    "group": "pages"
+  },
+  {
+    "name": "mobile-home",
+    "route": "/dashboard",
+    "group": "pages",
+    "mobile": true
+  },
+  {
+    "name": "mobile",
+    "route": "/dashboard",
+    "group": "pages",
+    "mobile": true
+  },
+  {
+    "name": "login",
+    "route": "/login",
+    "group": "pages",
+    "public": true
+  },
+  {
+    "name": "profile",
+    "route": "/my-info",
+    "group": "pages",
+    "tabs": [
+      "我的档案"
+    ],
+    "role": "student"
+  },
+  {
+    "name": "my-info-apply",
+    "route": "/my-info",
+    "group": "pages",
+    "tabs": [
+      "申请修改"
+    ],
+    "role": "student"
+  },
+  {
+    "name": "my-info-records",
+    "route": "/my-info",
+    "group": "pages",
+    "tabs": [
+      "申请记录"
+    ],
+    "role": "student"
+  },
+  {
+    "name": "my-grades",
+    "route": "/my-info",
+    "group": "pages",
+    "tabs": [
+      "我的成绩"
+    ],
+    "role": "student"
+  },
+  {
+    "name": "my-attendance",
+    "route": "/my-info",
+    "group": "pages",
+    "tabs": [
+      "考勤情况"
+    ],
+    "role": "student"
+  },
+  {
+    "name": "my-workspace",
+    "route": "/my-info",
+    "group": "pages",
+    "tabs": [
+      "办件空间",
+      "我申请的"
+    ],
+    "role": "student"
+  },
+  {
+    "name": "workspace-reviewed",
+    "route": "/my-info",
+    "group": "pages",
+    "tabs": [
+      "办件空间",
+      "我审批的"
+    ],
+    "role": "admin"
+  },
+  {
+    "name": "account-security",
+    "route": "/my-info",
+    "group": "pages",
+    "tabs": [
+      "账户设置",
+      "账号安全"
+    ],
+    "role": "admin"
+  },
+  {
+    "name": "notify-settings",
+    "route": "/my-info",
+    "group": "pages",
+    "tabs": [
+      "账户设置",
+      "通知设置"
+    ],
+    "role": "admin"
+  },
+  {
+    "name": "my-logs",
+    "route": "/my-info",
+    "group": "pages",
+    "tabs": [
+      "账户设置",
+      "我的日志"
+    ],
+    "role": "admin"
+  },
+  {
+    "name": "leave-records",
+    "route": "/leave",
+    "group": "pages",
+    "tabs": [
+      "我的记录"
+    ],
+    "role": "student"
+  },
+  {
+    "name": "certificate-records",
+    "route": "/certificate",
+    "group": "pages",
+    "tabs": [
+      "我的申请"
+    ],
+    "role": "student"
+  },
+  {
+    "name": "ev-pass-records",
+    "route": "/ev-pass",
+    "group": "pages",
+    "tabs": [
+      "我的申请"
+    ],
+    "role": "student"
+  },
+  {
+    "name": "feedback-records",
+    "route": "/feedback",
+    "group": "pages",
+    "tabs": [
+      "我的反馈"
+    ],
+    "role": "student"
+  },
+  {
+    "name": "feedback",
+    "route": "/feedback",
+    "group": "pages",
+    "tabs": [
+      "我的反馈"
+    ],
+    "role": "student"
+  },
+  {
+    "name": "admin-accounts",
+    "route": "/admin",
+    "group": "pages",
+    "tabs": [
+      "账号管理"
+    ]
+  },
+  {
+    "name": "admin-resources",
+    "route": "/admin",
+    "group": "pages",
+    "tabs": [
+      "资料下载管理"
+    ]
+  },
+  {
+    "name": "admin-birthday",
+    "route": "/admin",
+    "group": "pages",
+    "tabs": [
+      "生日关怀"
+    ]
+  },
+  {
+    "name": "admin-about",
+    "route": "/admin",
+    "group": "pages",
+    "tabs": [
+      "关于班级"
+    ]
+  },
+  {
+    "name": "admin-weather",
+    "route": "/admin",
+    "group": "pages",
+    "tabs": [
+      "天气"
+    ]
+  },
+  {
+    "name": "admin-logs",
+    "route": "/admin-security",
+    "group": "pages",
+    "tabs": [
+      "操作日志"
+    ]
+  },
+  {
+    "name": "admin-file-access",
+    "route": "/admin-security",
+    "group": "pages",
+    "tabs": [
+      "文件访问日志"
+    ]
+  },
+  {
+    "name": "admin-bans",
+    "route": "/admin-security",
+    "group": "pages",
+    "tabs": [
+      "IP 封禁"
+    ]
+  },
+  {
+    "name": "admin-ops",
+    "route": "/admin-ops",
+    "group": "pages",
+    "tabs": [
+      "全局配置"
+    ]
+  },
+  {
+    "name": "admin-health",
+    "route": "/admin-ops",
+    "group": "pages",
+    "tabs": [
+      "数据体检"
+    ]
+  },
+  {
+    "name": "admin-schedule-batches",
+    "route": "/admin-ops",
+    "group": "pages",
+    "tabs": [
+      "日程批次"
+    ]
+  },
+  {
+    "name": "admin-footer",
+    "route": "/admin-ops",
+    "group": "pages",
+    "tabs": [
+      "全局配置"
+    ],
+    "scroll": "页脚统计"
+  },
+  {
+    "name": "review-change",
+    "route": "/review",
+    "group": "pages",
+    "tabs": [
+      "信息修改申请"
+    ]
+  },
+  {
+    "name": "review-leave",
+    "route": "/review",
+    "group": "pages",
+    "tabs": [
+      "请假申请"
+    ]
+  },
+  {
+    "name": "review-evpass",
+    "route": "/review",
+    "group": "pages",
+    "tabs": [
+      "电动车通行证"
+    ]
+  },
+  {
+    "name": "review-certificate",
+    "route": "/review",
+    "group": "pages",
+    "tabs": [
+      "证明开具"
+    ]
+  },
+  {
+    "name": "review-signphoto",
+    "route": "/review",
+    "group": "pages",
+    "tabs": [
+      "签字查看申请"
+    ]
+  },
+  {
+    "name": "review-archive",
+    "route": "/review",
+    "group": "pages",
+    "tabs": [
+      "档案查看申请"
+    ]
+  },
+  {
+    "name": "review-export",
+    "route": "/review",
+    "group": "pages",
+    "tabs": [
+      "导出申请"
+    ]
+  },
+  {
+    "name": "review-feedback",
+    "route": "/review",
+    "group": "pages",
+    "tabs": [
+      "意见反馈"
+    ]
+  },
+  {
+    "name": "collect-list",
+    "route": "/vote",
+    "group": "pages",
+    "tabs": [
+      "收集"
+    ]
+  },
+  {
+    "name": "student-detail",
+    "route": "/students",
+    "group": "dialogs",
+    "row": {
+      "text": "陈书宁",
+      "button": "查看"
+    }
+  },
+  {
+    "name": "student-grades",
+    "route": "/students",
+    "group": "dialogs",
+    "row": {
+      "text": "陈书宁",
+      "button": "查看"
+    },
+    "after": [
+      "考试成绩"
+    ],
+    "scroll": "阶段测验"
+  },
+  {
+    "name": "student-record-search",
+    "route": "/students",
+    "group": "dialogs",
+    "row": {
+      "text": "陈书宁",
+      "button": "查看"
+    },
+    "after": [
+      "考勤情况",
+      "办件记录"
+    ],
+    "mobile": true,
+    "scroll": "办件记录"
+  },
+  {
+    "name": "draw",
+    "route": "/students",
+    "group": "dialogs",
+    "buttons": [
+      "抽签"
+    ]
+  },
+  {
+    "name": "student-create",
+    "route": "/students",
+    "group": "dialogs",
+    "buttons": [
+      "更多"
+    ],
+    "menus": [
+      "添加学生"
+    ]
+  },
+  {
+    "name": "student-import",
+    "route": "/students",
+    "group": "dialogs",
+    "buttons": [
+      "更多"
+    ],
+    "menus": [
+      "导入 Excel"
+    ],
+    "upload": "students.xlsx",
+    "preview": true
+  },
+  {
+    "name": "student-export",
+    "route": "/students",
+    "group": "dialogs",
+    "buttons": [
+      "更多"
+    ],
+    "menus": [
+      "导出"
+    ]
+  },
+  {
+    "name": "photo-import",
+    "route": "/students",
+    "group": "dialogs",
+    "buttons": [
+      "更多"
+    ],
+    "menus": [
+      "批量导入照片"
+    ]
+  },
+  {
+    "name": "batch-sign",
+    "route": "/students",
+    "group": "dialogs",
+    "buttons": [
+      "更多"
+    ],
+    "menus": [
+      "批量签字"
+    ]
+  },
+  {
+    "name": "checkin-create",
+    "route": "/attendance",
+    "group": "dialogs",
+    "buttons": [
+      "发布签到"
+    ]
+  },
+  {
+    "name": "checkin-rolling-create",
+    "route": "/attendance",
+    "group": "dialogs",
+    "buttons": [
+      "发布签到"
+    ],
+    "afterRadio": "滚动二维码"
+  },
+  {
+    "name": "rollcall",
+    "route": "/attendance",
+    "group": "retry",
+    "buttons": [
+      "点名"
+    ],
+    "afterPrefix": "全班（"
+  },
+  {
+    "name": "attendance-import",
+    "route": "/attendance",
+    "group": "dialogs",
+    "buttons": [
+      "导入"
+    ],
+    "upload": "attendance.xlsx",
+    "preview": true
+  },
+  {
+    "name": "checkin-schedule",
+    "route": "/attendance",
+    "group": "dialogs",
+    "buttons": [
+      "发布签到"
+    ],
+    "scheduleSelect": true
+  },
+  {
+    "name": "rollcall-schedule",
+    "route": "/attendance",
+    "group": "dialogs",
+    "buttons": [
+      "点名"
+    ],
+    "scheduleSelect": true
+  },
+  {
+    "name": "checkin-detail",
+    "route": "/attendance",
+    "group": "dialogs",
+    "row": {
+      "text": "晚自习签到",
+      "button": "明细"
+    }
+  },
+  {
+    "name": "grade-import",
+    "route": "/grades",
+    "group": "dialogs",
+    "buttons": [
+      "上传成绩"
+    ],
+    "upload": "grades.xlsx",
+    "preview": true
+  },
+  {
+    "name": "grade-detail",
+    "route": "/grades",
+    "group": "dialogs",
+    "buttons": [
+      "明细"
+    ]
+  },
+  {
+    "name": "grade-statistics",
+    "route": "/grades",
+    "group": "dialogs",
+    "buttons": [
+      "统计"
+    ]
+  },
+  {
+    "name": "schedule-create",
+    "route": "/schedule",
+    "group": "dialogs",
+    "buttons": [
+      "新建"
+    ]
+  },
+  {
+    "name": "schedule-subscribe",
+    "route": "/schedule",
+    "group": "dialogs",
+    "buttons": [
+      "订阅"
+    ]
+  },
+  {
+    "name": "schedule-view",
+    "route": "/schedule",
+    "group": "dialogs",
+    "buttons": [
+      "视角"
+    ]
+  },
+  {
+    "name": "schedule-batches",
+    "route": "/schedule",
+    "group": "dialogs",
+    "buttons": [
+      "批次"
+    ]
+  },
+  {
+    "name": "schedule-report",
+    "route": "/schedule",
+    "group": "dialogs",
+    "buttons": [
+      "报告"
+    ]
+  },
+  {
+    "name": "notice-publish",
+    "route": "/notices",
+    "group": "dialogs",
+    "buttons": [
+      "发布通知"
+    ]
+  },
+  {
+    "name": "notice-detail",
+    "route": "/notices?id=1",
+    "group": "dialogs"
+  },
+  {
+    "name": "announcements-publish",
+    "route": "/announcements",
+    "group": "dialogs",
+    "buttons": [
+      "发布文件"
+    ]
+  },
+  {
+    "name": "announcements-preview",
+    "route": "/announcements",
+    "group": "dialogs",
+    "buttons": [
+      "查看"
+    ],
+    "waitCanvas": true
+  },
+  {
+    "name": "resource-share",
+    "route": "/downloads",
+    "group": "dialogs",
+    "buttons": [
+      "分享"
+    ]
+  },
+  {
+    "name": "vote-create",
+    "route": "/vote",
+    "group": "dialogs",
+    "buttons": [
+      "发起投票"
+    ]
+  },
+  {
+    "name": "vote-answer",
+    "route": "@vote/1",
+    "group": "dialogs",
+    "role": "student"
+  },
+  {
+    "name": "vote-result",
+    "route": "/vote",
+    "group": "dialogs",
+    "buttons": [
+      "管理"
+    ],
+    "menus": [
+      "状态与导出"
+    ]
+  },
+  {
+    "name": "collect-create",
+    "route": "/vote",
+    "group": "dialogs",
+    "tabs": [
+      "收集"
+    ],
+    "buttons": [
+      "发起收集"
+    ]
+  },
+  {
+    "name": "collect-answer",
+    "route": "@collect/1",
+    "group": "dialogs",
+    "role": "student"
+  },
+  {
+    "name": "collect-results",
+    "route": "/vote",
+    "group": "dialogs",
+    "tabs": [
+      "收集"
+    ],
+    "buttons": [
+      "答卷详情"
+    ]
+  },
+  {
+    "name": "review-certificate-detail",
+    "route": "/review",
+    "group": "dialogs",
+    "tabs": [
+      "证明开具"
+    ],
+    "buttons": [
+      "详情"
+    ]
+  },
+  {
+    "name": "docket-export-mobile",
+    "route": "/review",
+    "group": "dialogs",
+    "tabs": [
+      "证明开具"
+    ],
+    "buttons": [
+      "导出办件记录"
+    ],
+    "afterRadio": "指定提交时间",
+    "mobile": true
+  },
+  {
+    "name": "leave-proxy",
+    "route": "/review",
+    "group": "dialogs",
+    "tabs": [
+      "请假申请"
+    ],
+    "buttons": [
+      "代理请假"
+    ]
+  },
+  {
+    "name": "leave-approve",
+    "route": "/review",
+    "group": "dialogs",
+    "tabs": [
+      "请假申请"
+    ],
+    "buttons": [
+      "通过"
+    ]
+  },
+  {
+    "name": "passkey",
+    "route": "/my-info",
+    "tabs": [
+      "账户设置",
+      "账号安全"
+    ],
+    "texts": [
+      "通行密钥"
+    ],
+    "scrollBlock": "通行密钥",
+    "group": "special"
+  },
+  {
+    "name": "two-factor",
+    "route": "/my-info",
+    "tabs": [
+      "账户设置",
+      "账号安全"
+    ],
+    "texts": [
+      "二次验证"
+    ],
+    "scrollBlock": "二次验证",
+    "group": "special"
+  },
+  {
+    "name": "access-token",
+    "route": "/my-info",
+    "tabs": [
+      "账户设置",
+      "账号安全"
+    ],
+    "texts": [
+      "访问令牌"
+    ],
+    "scrollBlock": "访问令牌",
+    "group": "special"
+  },
+  {
+    "name": "schedule-detail",
+    "route": "/schedule",
+    "texts": [
+      "高等数学"
+    ],
+    "group": "special"
+  },
+  {
+    "name": "schedule-attendance",
+    "route": "/schedule",
+    "texts": [
+      "晚自习"
+    ],
+    "group": "special"
+  },
+  {
+    "name": "schedule-import",
+    "route": "/schedule",
+    "titleButton": "导入",
+    "group": "retry",
+    "upload": "schedule.xlsx",
+    "preview": "下一步"
+  },
+  {
+    "name": "checkin-answer",
+    "route": "/share/checkin/demo-checkin-1",
+    "role": "student",
+    "group": "special"
+  },
+  {
+    "name": "checkin-late",
+    "route": "/share/checkin/demo-checkin-3",
+    "role": "student",
+    "group": "special"
+  },
+  {
+    "name": "checkin-rolling-fixed",
+    "route": "/share/checkin/demo-checkin-2",
+    "role": "student",
+    "group": "special"
+  },
+  {
+    "name": "checkin-rolling-screen",
+    "route": "/checkin-screen/2",
+    "group": "special"
+  },
+  {
+    "name": "checkin-rolling-answer",
+    "route": "@qr/2",
+    "role": "student",
+    "group": "special"
+  },
+  {
+    "name": "vote-ballot",
+    "route": "@vote/2",
+    "role": "student",
+    "group": "special"
+  },
+  {
+    "name": "vote-ballot-result",
+    "route": "@vote/4",
+    "role": "student",
+    "group": "special"
+  },
+  {
+    "name": "vote-report",
+    "route": "/vote",
+    "row": {
+      "text": "班级委员选举（已公布结果）",
+      "button": "管理"
+    },
+    "menusAfter": [
+      "状态与导出"
+    ],
+    "after": [
+      "计票报告"
+    ],
+    "group": "retry"
+  },
+  {
+    "name": "certificate-preview",
+    "route": "/certificate",
+    "role": "student",
+    "tabs": [
+      "我的申请"
+    ],
+    "buttons": [
+      "查看证明"
+    ],
+    "group": "special",
+    "waitCanvas": true
+  },
+  {
+    "name": "leave-members",
+    "route": "/review",
+    "tabs": [
+      "请假申请"
+    ],
+    "buttons": [
+      "成员 3"
+    ],
+    "group": "retry"
+  },
+  {
+    "name": "login-twofa",
+    "route": "/login",
+    "public": true,
+    "input": {
+      "学号 / 账号": "20260008",
+      "密码（默认身份证号后6位）": "010008"
+    },
+    "loginTwofa": true,
+    "group": "retry"
+  },
+  {
+    "name": "docket-export-progress",
+    "route": "/review",
+    "tabs": [
+      "证明开具"
+    ],
+    "buttons": [
+      "导出办件记录"
+    ],
+    "exportProgress": true,
+    "group": "special"
+  }
+]
