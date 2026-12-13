@@ -1,4 +1,4 @@
-from sqlalchemy import create_engine, func
+from sqlalchemy import create_engine, event, func
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
@@ -60,6 +60,32 @@ _ENGINE_OPTIONS = {
 
 # 创建数据库引擎
 engine = create_engine(settings.database_url, **_ENGINE_OPTIONS[database_kind()])
+
+
+if database_kind() == "sqlite":
+    @event.listens_for(engine, "connect")
+    def _sqlite_pragmas(dbapi_connection, _connection_record):
+        """SQLite 连接建立时启用 WAL，并保持原有的 FULL 持久化语义
+
+        只改日志模式：WAL 让读不阻塞写、写不阻塞读，签到/已读这类高频小事务
+        不会再让整站读请求排队。**不降 synchronous** —— FULL 是现在的默认值，
+        掉电时最多丢最后一条已提交事务的保证不变。
+
+        journal_mode 是写进库文件的持久属性，这里先查再设：已经是 WAL 的连接
+        不去写它，避免每次建连都抢一次写锁。设置失败就按原模式继续，
+        只打一行日志，不让启动因此失败。
+        """
+        cursor = dbapi_connection.cursor()
+        try:
+            row = cursor.execute("PRAGMA journal_mode").fetchone()
+            mode = str(row[0]).lower() if row else ""
+            if mode != "wal":
+                cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA synchronous=FULL")
+        except Exception as exc:  # noqa: BLE001 —— 设不了就退回默认模式
+            print(f"[数据库] WAL 设置失败，按原日志模式继续：{exc}", flush=True)
+        finally:
+            cursor.close()
 
 # 会话工厂
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
