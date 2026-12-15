@@ -23,6 +23,7 @@ from fastapi.responses import FileResponse, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..services.scan_original_service import save_original, original_info, original_response, remove_with_original
 from ..config import BASE_DIR
 from ..utils.attachments import MAX_ATTACHMENT_BYTES
 from ..database import get_db
@@ -126,7 +127,7 @@ def _safe_result_name(original: str) -> str:
     return f"{uuid.uuid4().hex}{ext}"
 
 
-async def _save_attachments(files: list[UploadFile]) -> list[dict]:
+async def _save_attachments(files: list[UploadFile], originals=None, indexes=None) -> list[dict]:
     """校验并落盘一批附件，返回 [{file, name, size}]（提交与修改共用）
 
     中途校验失败会把这一趟已经落盘的文件删掉再抛 —— 不然磁盘上留一堆没人引用的
@@ -135,9 +136,13 @@ async def _save_attachments(files: list[UploadFile]) -> list[dict]:
     if len(files) > MAX_ATTACHMENTS:
         raise HTTPException(status_code=400, detail=f"最多上传 {MAX_ATTACHMENTS} 个附件")
 
+    originals, indexes = originals or [], indexes or []
+    if len(originals) != len(indexes) or len(set(indexes)) != len(indexes) or any(i < 0 or i >= len(files) for i in indexes):
+        raise HTTPException(400, "原图与附件对应关系无效")
+    original_map = dict(zip(indexes, originals))
     saved: list[dict] = []
     try:
-        for f in files:
+        for index, f in enumerate(files):
             if not f.filename:
                 continue
             safe_name = _safe_attach_name(f.filename)
@@ -150,9 +155,10 @@ async def _save_attachments(files: list[UploadFile]) -> list[dict]:
             with open(ATTACH_DIR / safe_name, "wb") as fp:
                 fp.write(data)
             saved.append({"file": safe_name, "name": f.filename, "size": len(data)})
-    except HTTPException:
+            await save_original(ATTACH_DIR, safe_name, original_map.get(index))
+    except BaseException:
         for item in saved:
-            (ATTACH_DIR / item["file"]).unlink(missing_ok=True)
+            remove_with_original(ATTACH_DIR, item["file"])
         raise
     return saved
 
@@ -162,7 +168,7 @@ def _drop_attachments(items: list[dict]) -> None:
     for item in items:
         name = item.get("file") if isinstance(item, dict) else None
         if name:
-            (ATTACH_DIR / Path(name).name).unlink(missing_ok=True)
+            remove_with_original(ATTACH_DIR, Path(name).name)
 
 
 def _load_attachments(req: CertificateRequest) -> list[dict]:
@@ -171,7 +177,9 @@ def _load_attachments(req: CertificateRequest) -> list[dict]:
         return []
     try:
         items = json.loads(req.attachments)
-        return items if isinstance(items, list) else []
+        if not isinstance(items, list):
+            return []
+        return [{**item, "raw_name": (original_info(ATTACH_DIR, item.get("file")) or {}).get("name")} for item in items if isinstance(item, dict)]
     except (json.JSONDecodeError, TypeError):
         return []
 
@@ -335,6 +343,8 @@ async def submit_application(
     extra_request: str = Form("", max_length=1000, description="其他要求"),
     attachments: list[UploadFile] = File(default=[], description="依据/范本附件，最多 5 个"),
     confirmed: bool = Form(False, description="是否确认信息真实并已联系班委"),
+    attachment_originals: list[UploadFile] = File(default=[], description="处理前原图，仅管理员下载"),
+    attachment_original_indexes: list[int] = Form(default=[], description="每份原图对应的附件下标，与原图一一配对"),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
     ip: str = Depends(get_client_ip),
@@ -347,7 +357,7 @@ async def submit_application(
     if not student:
         raise HTTPException(status_code=400, detail="未找到学生信息")
 
-    saved = await _save_attachments(attachments)
+    saved = await _save_attachments(attachments, attachment_originals, attachment_original_indexes)
 
     req = CertificateRequest(
         student_id=student.id,
@@ -435,6 +445,8 @@ async def update_application(
     # 传了就**整批换掉**，旧文件在提交成功后删。所以「把附件全删光」做不到，
     # 只能换不能减 —— 真要去掉附件，撤销重交
     attachments: list[UploadFile] | None = File(None),
+    attachment_originals: list[UploadFile] = File(default=[], description="处理前原图，仅管理员下载"),
+    attachment_original_indexes: list[int] = Form(default=[], description="每份原图对应的附件下标，与原图一一配对"),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
     ip: str = Depends(get_client_ip),
@@ -460,10 +472,12 @@ async def update_application(
             detail="该申请已受理，需要修改请联系班委先撤回受理",
         )
 
+    if attachment_originals and not attachments:
+        raise HTTPException(400, "原图必须与附件一同提交")
     old_items = _load_attachments(req)
     replaced = bool(attachments)
     if replaced:
-        saved = await _save_attachments(attachments)
+        saved = await _save_attachments(attachments, attachment_originals, attachment_original_indexes)
         req.attachments = json.dumps(saved, ensure_ascii=False)
 
     req.title = title.strip()
@@ -730,6 +744,7 @@ def admin_attachment(
     req_id: int,
     index: int = PathParam(..., ge=0, description="附件下标"),
     download: bool = Query(False, description="true=作为附件下载，false=浏览器内预览"),
+    original: bool = Query(False, description="下载处理前原图，仅管理员可用"),
     user: User = Depends(admin_required),
     db: Session = Depends(get_db),
     ip: str = Depends(get_client_ip),
@@ -739,6 +754,8 @@ def admin_attachment(
     是 PDF 就盖隐写水印（来源码 crt，file_id 指向 certificate_requests.id），
     令牌记的是下这份文件的管理员。图片按原字节发。预览与下载分开记 action。
     """
+    if original and user.role != "admin":
+        raise HTTPException(403, "只有管理员可下载原图")
     req = db.query(CertificateRequest).filter(CertificateRequest.id == req_id).first()
     if not req:
         raise HTTPException(status_code=404, detail="申请不存在")
@@ -746,6 +763,11 @@ def admin_attachment(
     if index >= len(items):
         raise HTTPException(status_code=404, detail="附件不存在")
     item = items[index]
+    if original:
+        response = original_response(ATTACH_DIR, item["file"])
+        log_user_file_access(db, user, source="certificate", file_id=req.id, file_title="处理前原图", action="download", ip=ip)
+        db.commit()
+        return response
     file_path = ATTACH_DIR / item["file"]
     if not file_path.exists():
         raise HTTPException(status_code=404, detail="附件文件不存在")

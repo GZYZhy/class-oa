@@ -1153,11 +1153,17 @@ def test_image_question_whiten_policy(cb):
 
     collection = _create(cb, questions=[image_q, file_q])
     questions = collection["questions"]
-    assert questions[0]["whiten_mode"] == "force"
+    assert questions[0]["whiten_mode"] == "prompt"  # 历史强制模式兼容为开启
     assert questions[0]["camera_only"] is True
     # 附件题传的是 PDF/压缩包，没有「拍照提亮」这回事，落库前就被归零
     assert questions[1]["whiten_mode"] == "off"
     assert questions[1]["camera_only"] is False
+    # 已落库的历史 force 也只呈现为开启，不能重新出现第三种选择。
+    import sqlite3
+    with sqlite3.connect(cb.db) as connection:
+        connection.execute("UPDATE collection_questions SET whiten_mode='force' WHERE id=?", (questions[0]["id"],))
+    current = cb.client.get(f'/api/collections/{collection["id"]}').json()
+    assert current["questions"][0]["whiten_mode"] == "prompt"
 
 
 def test_whiten_mode_defaults_to_prompt_and_rejects_unknown(cb):

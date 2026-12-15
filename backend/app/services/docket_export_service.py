@@ -145,6 +145,17 @@ def json_value(raw, default):
 
 
 def attachment_specs(kind, row):
+    from .scan_original_service import original_info
+    items = _attachment_specs(kind, row)
+    originals = []
+    for group, directory, stored, name in items:
+        info = original_info(directory, stored)
+        if info:
+            originals.append((group, directory, info["file"], info["name"]))
+    return items + originals
+
+
+def _attachment_specs(kind, row):
     """仅归档此申请的提交材料和已上传成品，不读取授权对象的照片或档案。"""
     if kind == "leave":
         from ..api.leaves import LEAVE_DIR

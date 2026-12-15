@@ -26,6 +26,7 @@ from fastapi.responses import FileResponse, Response
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
+from ..services.scan_original_service import save_original, original_info, original_response, remove_with_original
 from ..config import BASE_DIR
 from ..utils.attachments import MAX_ATTACHMENT_BYTES
 from ..database import get_db
@@ -131,7 +132,7 @@ def _check_fields(
     return start_at, end_at
 
 
-async def _save_proof(proof: UploadFile) -> str:
+async def _save_proof(proof: UploadFile, original: UploadFile | None = None) -> str:
     """校验并落盘一份证明材料，返回存盘文件名（提交与修改共用）"""
     if not proof.filename:
         raise HTTPException(status_code=400, detail="请上传请假辅助证明")
@@ -141,11 +142,18 @@ async def _save_proof(proof: UploadFile) -> str:
         raise HTTPException(status_code=400, detail="证明文件大小不能超过 50MB")
     with open(LEAVE_DIR / proof_name, "wb") as f:
         f.write(content)
+    try:
+        await save_original(LEAVE_DIR, proof_name, original)
+    except BaseException:
+        remove_with_original(LEAVE_DIR, proof_name)
+        raise
     return proof_name
 
 
 def _to_response(leave: LeaveRequest) -> LeaveRequestResponse:
     resp = LeaveRequestResponse.model_validate(leave)
+    info = original_info(LEAVE_DIR, leave.proof_file)
+    resp.proof_raw_name = info["name"] if info else None
     # 派生字段：只要「签没签」。签字图副本的文件名不进响应 —— 前端拿不到它
     # 也就拼不出别的下载地址，需要看图时照旧走签字审批那条链
     resp.has_advisor_sign = bool(leave.advisor_sign_file)
@@ -232,18 +240,21 @@ async def submit_leave(
     destination: str = Form(""),
     destination_phone: str = Form(""),
     proof: UploadFile | None = File(None, description="请假辅助证明（图片或 PDF，选填；可后由管理员补录）"),
+    proof_original: UploadFile | None = File(None, description="扫描处理前的原图，仅管理员可下载"),
     user: User = Depends(get_current_user),
     student: Student = Depends(get_current_student),
     db: Session = Depends(get_db),
     ip: str = Depends(get_client_ip),
 ):
+    if proof_original is not None and (proof is None or not proof.filename):
+        raise HTTPException(400, "原图必须与证明材料一同提交")
     start_at, end_at = _check_fields(leave_type, start_at, end_at, reason)
     # 证明选填：原则上应提交，但允许先交申请、后由管理员补录（包括批准之后）。
     # 浏览器没选文件时可能送来一个 filename 为空的空文件，和没传一样处理
     proof_name = None
     proof_original_name = None
     if proof is not None and proof.filename:
-        proof_name = await _save_proof(proof)
+        proof_name = await _save_proof(proof, proof_original)
         proof_original_name = proof.filename
 
     leave = LeaveRequest(
@@ -305,6 +316,7 @@ async def update_leave(
     destination_phone: str = Form(""),
     # 不传就是「证明文件不动」；传了就把旧的换成新的（旧文件提交成功后删掉）
     proof: UploadFile | None = File(None),
+    proof_original: UploadFile | None = File(None, description="扫描处理前的原图，与 proof 一起更换"),
     user: User = Depends(get_current_user),
     student: Student = Depends(get_current_student),
     db: Session = Depends(get_db),
@@ -336,11 +348,13 @@ async def update_leave(
             detail="该申请已受理，需要修改请联系班委先撤回受理",
         )
 
+    if proof_original is not None and (proof is None or not proof.filename):
+        raise HTTPException(400, "原图必须与证明材料一同提交")
     start_at, end_at = _check_fields(leave_type, start_at, end_at, reason)
 
     old_proof = leave.proof_file
     if proof is not None:
-        leave.proof_file = await _save_proof(proof)
+        leave.proof_file = await _save_proof(proof, proof_original)
         leave.proof_original_name = proof.filename
 
     leave.leave_type = leave_type
@@ -367,7 +381,7 @@ async def update_leave(
     # 提交成功了再删旧证明：反过来的话 commit 一失败，学生手里就只剩一条指着
     # 不存在文件的记录（照 approve 里「先落签字再改状态」的次序）
     if proof is not None and old_proof and old_proof != leave.proof_file:
-        (LEAVE_DIR / old_proof).unlink(missing_ok=True)
+        remove_with_original(LEAVE_DIR, old_proof)
     db.refresh(leave)
     if was_correcting:
         settle_topic(db, f"leave:{leave.id}")
@@ -409,7 +423,7 @@ def delete_leave(
     db.delete(leave)
     db.commit()
     if proof:
-        (LEAVE_DIR / proof).unlink(missing_ok=True)
+        remove_with_original(LEAVE_DIR, proof)
     # 单子撤了，管理员收件箱里那条待办也就作废了。记录已经删掉，
     # 但消息里的 topic 是字符串，照样能对上
     settle_topic(db, f"leave:{leave.id}")
@@ -1130,10 +1144,10 @@ async def upload_proof(
         db.commit()
     except Exception:
         db.rollback()
-        (LEAVE_DIR / new_proof).unlink(missing_ok=True)
+        remove_with_original(LEAVE_DIR, new_proof)
         raise
     if old_proof and old_proof != new_proof:
-        (LEAVE_DIR / old_proof).unlink(missing_ok=True)
+        remove_with_original(LEAVE_DIR, old_proof)
     db.refresh(leave)
     return _to_response(leave)
 
@@ -1142,6 +1156,7 @@ async def upload_proof(
 def admin_proof(
     leave_id: int,
     download: bool = Query(False, description="true=作为附件下载，false=浏览器内预览"),
+    original: bool = Query(False, description="下载处理前原图，仅管理员可用"),
     user: User = Depends(committee_required),
     db: Session = Depends(get_db),
     ip: str = Depends(get_client_ip),
@@ -1151,9 +1166,16 @@ def admin_proof(
     是 PDF 就盖隐写水印（来源码 lep，file_id 指向 leave_requests.id），
     令牌记的是下这份文件的人。照片按原字节发。预览/下载靠 download 参数分开记。
     """
+    if original and user.role != "admin":
+        raise HTTPException(403, "只有管理员可下载原图")
     leave = db.query(LeaveRequest).filter(LeaveRequest.id == leave_id).first()
     if not leave:
         raise HTTPException(status_code=404, detail="请假记录不存在")
+    if original:
+        response = original_response(LEAVE_DIR, leave.proof_file)
+        log_user_file_access(db, user, source="leave_proof", file_id=leave.id, file_title="处理前原图", action="download", ip=ip)
+        db.commit()
+        return response
     if not leave.proof_file:
         raise HTTPException(status_code=404, detail="没有证明文件")
     file_path = LEAVE_DIR / leave.proof_file

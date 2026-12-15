@@ -189,9 +189,11 @@ def _remove_files(paths: list[Path]) -> None:
 
     用在删学生的时候：证明/通行证的附件和成品文件跟着记录一起清掉。
     """
+    from ..services.scan_original_service import remove_with_original
+
     for path in paths:
         try:
-            path.unlink(missing_ok=True)
+            remove_with_original(path.parent, path.name)
         except OSError:
             pass
 

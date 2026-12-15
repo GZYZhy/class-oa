@@ -6,7 +6,7 @@
 
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 # ---------- 出卷 ----------
@@ -22,7 +22,7 @@ class CollectionQuestionIn(BaseModel):
     max_files: int | None = Field(None, ge=1, description="图片/附件题最大上传数量，默认 3")
     whiten_mode: str = Field(
         "prompt",
-        description="图片题白化策略：off 不开启 / prompt 由提交人逐张选 / force 强制开启",
+        description="图片题扫描开关：off 关闭正常上传；prompt 开启，每次选一张后由提交人处理或用原图；旧 force 输入兼容为 prompt",
     )
     camera_only: bool = Field(
         False, description="图片题是否只允许现场拍摄（禁用相册，电脑端走摄像头）"
@@ -91,6 +91,11 @@ class CollectionQuestionResponse(BaseModel):
     max_files: int | None = None
     whiten_mode: str = "off"
     camera_only: bool = False
+
+    @field_validator("whiten_mode", mode="before")
+    @classmethod
+    def normalize_legacy_scan_mode(cls, value):
+        return "prompt" if value == "force" else value
 
 
 # 答卷形状放在分享返回之前：CollectionShareResponse 里的 my_responses 直接引用它
