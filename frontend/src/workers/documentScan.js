@@ -36,7 +36,10 @@ function validateCorners(corners, image) {
 self.onmessage = async ({ data: { action = 'scan', requestId, file, options } }) => {
   const send = data => postMessage({ ...data, requestId })
   const progress = stage => send({ type: 'progress', stage })
+  // explicit：用户真的在传图，算显式下载 —— 持有共享锁，后台预加载会让路；
+  // 若预加载正在下同一个文件，这里会等同一把资源锁并复用它的进度，不重复下载
   const asset = name => fetchCdnAsset(SCAN_ASSETS[name], {
+    explicit: true,
     onProgress: (loaded, total) => send({ type: 'progress', stage: name, loaded, total })
   })
   let phase = 'resources'

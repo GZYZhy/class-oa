@@ -2527,6 +2527,50 @@ console.log('\n▶ 扫描弹窗按叉退出＝取消选图，不保留原图')
   check(whiten.includes('if (!result)') && whiten.includes('return null'), 'useWhitenFile 取消返回 null')
 }
 
+console.log('\n▶ 扫描资源后台静默预加载：不阻塞、不重复下载')
+{
+  const app = readFileSync(`${ROOT}/src/App.vue`, 'utf8')
+  const preload = readFileSync(`${ROOT}/src/utils/scanPreload.js`, 'utf8')
+  const preloadWorker = readFileSync(`${ROOT}/src/workers/scanPreload.js`, 'utf8')
+  const cdn = readFileSync(`${ROOT}/src/utils/cdn.js`, 'utf8')
+  check(app.includes("from '@/utils/scanPreload'") && app.includes('preloadScanAssets()'),
+    '入口在页面挂载后调用预加载')
+  check(preload.includes("addEventListener('load'") && preload.includes('requestIdleCallback'),
+    '等 load 完成并空闲后才开始，不和首屏抢资源')
+  check(preload.includes('setTimeout(run, PRELOAD_DELAY)'), '空闲后还再等一会儿')
+  check(preload.includes('navigator.connection?.saveData'), '开启省流量模式时跳过')
+  check(preload.includes('allCached()'), '已缓存过就不重复下载')
+  check(preload.includes('new Worker('), '下载与校验放在独立 Worker，不占主线程')
+  check(preload.includes('try {') && preload.includes('catch {') && preload.includes('.catch(() => {})'),
+    '任何失败都静默忽略，不影响业务操作')
+  check(preloadWorker.includes('fetchCdnAsset(') && !/\bfetch\(/.test(preloadWorker),
+    '预加载走同一套 CDN 校验与缓存，不绕过完整性校验')
+  check(cdn.includes('export const CACHE') && cdn.includes('export function assetCacheKey'), '缓存名与键抽成共用工具')
+
+  // 触发页：首页、办事中心及四个办件表单、投票收集页、收集分享页
+  for (const name of ['Dashboard', 'ServiceCenter', 'LeaveApply', 'EvPass', 'Feedback', 'Certificate', 'Vote'])
+    check(app.includes(`'${name}'`), `进入「${name}」时触发预加载`)
+  check(app.includes("route.name === 'SharePage'") && app.includes("route.params?.kind === 'collect'"),
+    '仅收集分享页触发，投票分享页不触发')
+  check(app.includes("watch([() => route.name, () => route.params?.kind], preloadForRoute)"),
+    '换页进入目标页时再次尝试触发')
+  check(preload.includes('if (inFlight || pending || allDone) return'),
+    '正在下载时重复进入不另起一份')
+  check(!/WORKER_TIMEOUT/.test(preload), '不设硬超时，弱网慢慢下完而非中途掐掉')
+  check(preload.includes('worker?.terminate()') && !preload.includes('cancelDocumentScans'),
+    'Worker 与路由无关，换页不终止')
+
+  // 跨 Worker 协调：按资源加锁去重 + 广播进度 + 显式下载优先
+  check(cdn.includes('LOCK_PREFIX + asset.path'), '按资源路径加 Web Locks 互斥，避免重复下载')
+  check(cdn.includes('EXPLICIT_LOCK') && cdn.includes("mode: 'shared'") && cdn.includes("mode: 'exclusive'"),
+    '显式下载持共享锁，预加载等它结束')
+  check(cdn.includes('progressListeners') && cdn.includes("type: 'snapshot-request'") &&
+    cdn.includes("type: 'progress'"), '等待方订阅广播进度并先要一次快照')
+  const scanWorker = readFileSync(`${ROOT}/src/workers/documentScan.js`, 'utf8')
+  check(scanWorker.includes('explicit: true'), '扫描 Worker 取资源标记为显式下载')
+  check(preloadWorker.includes('waitForExplicitDownloads()'), '预加载每个文件前等显式下载结束')
+}
+
 console.log('\n▶ 扫描处理：新增「仅矫正」，只做四角透视裁边')
 {
   const dialog = readFileSync(`${ROOT}/src/components/DocumentScanDialog.vue`, 'utf8')
