@@ -1,5 +1,5 @@
 <template>
-  <el-dialog append-to-body v-model="visible" width="700px">
+  <el-dialog append-to-body v-model="visible" width="780px">
     <!-- 标题就是列表里那一列，修改按钮跟在标题后面，不再单独占一行 -->
     <template #header>
       <div class="cd-header">
@@ -137,6 +137,20 @@
             <span v-else class="cd-sub">—</span>
           </template>
         </el-table-column>
+        <el-table-column label="操作" width="72" align="center">
+          <template #default="{ row }">
+            <el-button
+              link
+              type="danger"
+              size="small"
+              :disabled="savingStatus || !canManage || (detail.targets?.length || 0) <= 1"
+              :loading="removingNo === row.student_no"
+              @click="removeTarget(row)"
+            >
+              删除
+            </el-button>
+          </template>
+        </el-table-column>
       </el-table>
       <p class="cd-tip">
         结算后「请假」指截止时刻持有已批准的请假；既没签到又没请假的算无应答。
@@ -173,6 +187,7 @@ import {
   extendCheckin,
   getCheckin,
   remindCheckin,
+  removeCheckinTarget,
   updateCheckinTitle
 } from '@/api/checkin'
 import { checkinDetailExportUrl, updateAttendanceItem } from '@/api/attendance'
@@ -187,6 +202,7 @@ const userStore = useUserStore()
 const visible = ref(false)
 const loading = ref(false)
 const savingStatus = ref(false)
+const removingNo = ref('')
 const extending = ref(false)
 const reminding = ref(false)
 const detail = ref({ targets: [] })
@@ -372,6 +388,51 @@ async function changeStatus(row, status) {
     ElMessage.error(errText(e, '修改失败'))
   } finally {
     savingStatus.value = false
+  }
+}
+
+const STATUS_TEXT = { present: '到', late: '迟到', leave: '请假', absent: '无应答' }
+
+/**
+ * 把一个人从这次签到范围里移除，不可恢复
+ *
+ * 未结算：删掉他的签到目标，他之后不能再签；已签的连同签到记录和照片一起删。
+ * 已结算：结算生成的考勤明细也会同步删掉，范围标记与计数据此重算。
+ */
+async function removeTarget(row) {
+  if (!canManage.value) return ElMessage.warning('只有管理员或这场签到的发起者可以移出范围')
+  if ((detail.value.targets?.length || 0) <= 1) return ElMessage.warning('范围里最后一位同学不能删除')
+  const name = row.student_name ? `${row.student_name}（${row.student_no}）` : row.student_no
+  const parts = []
+  if (row.signed_at) {
+    parts.push(`他的签到记录${row.photo_url ? '和签到照片' : ''}会一并删除`)
+  } else {
+    parts.push('移出后他不能再签到')
+  }
+  if (detail.value.finalized_at && detail.value.attendance_record_id) {
+    const text = STATUS_TEXT[row.status] || row.status || '—'
+    parts.push(`结算后的出勤状态（${text}）也会一并删除`)
+  }
+  const remaining = Math.max(0, (detail.value.targets?.length || 0) - 1)
+  parts.push(`范围标记会改为「${remaining}人」`)
+  try {
+    await ElMessageBox.confirm(
+      `确定把「${name}」从本次签到范围中移除吗？${parts.join('，')}。此操作不可修改、不可恢复。`,
+      '移出签到范围',
+      { confirmButtonText: '确定删除', cancelButtonText: '取消', type: 'warning' }
+    )
+  } catch {
+    return
+  }
+  removingNo.value = row.student_no
+  try {
+    detail.value = await removeCheckinTarget(detail.value.id, row.student_no)
+    ElMessage.success('已移出签到范围')
+    emit('updated')
+  } catch (e) {
+    ElMessage.error(errText(e, '移出范围失败'))
+  } finally {
+    removingNo.value = ''
   }
 }
 

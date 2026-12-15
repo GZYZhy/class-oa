@@ -70,6 +70,11 @@ export function updateCheckinTitle(id, title) {
   return request({ url: `/checkins/${id}`, method: 'patch', data: { title } })
 }
 
+/** 把某人移出这次签到范围（未结算删目标/已结算同步删考勤明细，返回最新签到详情） */
+export function removeCheckinTarget(id, studentNo) {
+  return request({ url: `/checkins/${id}/targets/${studentNo}`, method: 'delete' })
+}
+
 /** 删除一次签到（连带它结算生成的考勤记录） */
 export function deleteCheckin(id) {
   return request({ url: `/checkins/${id}`, method: 'delete' })

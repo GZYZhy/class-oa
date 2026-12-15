@@ -63,7 +63,7 @@ class AttendanceRecordResponse(BaseModel):
     call_date: date
     scope: str
     # 展示用的标准简语（全班/团员/班委/N人）；原始 scope 仍保留给日志和兼容调用
-    scope_label: str = Field("", description="发起时确定并锁定的范围标记；导入仅为全班或N人，人员或明细变化不重算")
+    scope_label: str = Field("", description="发起时确定的范围标记；仅在事后把某人移出范围时改成剩余 N 人，其余名单变化不重算")
     called_at: datetime | None = None
     operator_no: str = ""
     operator_name: str = ""

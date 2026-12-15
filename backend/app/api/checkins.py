@@ -37,10 +37,10 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..config import resolve_session_secret, settings
-from ..services.attendance_scope import target_scope
+from ..services.attendance_scope import scope_label_for_remaining, target_scope
 from ..services import schedule_attendance_service as schedule_attendance
 from ..database import get_db
-from ..models import AttendanceItem, Checkin, CheckinTarget, Student, User
+from ..models import AttendanceItem, AttendanceRecord, Checkin, CheckinReceipt, CheckinTarget, Student, User
 from ..schemas import (
     CheckinCreate,
     CheckinDetailResponse,
@@ -86,6 +86,9 @@ from .deps import (
 )
 
 router = APIRouter(prefix="/api/checkins", tags=["签到"])
+
+# 出勤状态的中文名（与 api/attendance.py 的 STATUS_LABELS 同一口径）
+STATUS_LABELS = {"present": "到", "absent": "无应答", "leave": "请假", "late": "迟到"}
 
 PHOTO_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
 MAX_PHOTO_BYTES = 10 * 1024 * 1024
@@ -224,6 +227,7 @@ def _detail(db: Session, request: Request, checkin: Checkin) -> CheckinDetailRes
     base = _list_item(request, checkin, len(targets), sum(1 for t in targets if t.signed_at))
     return CheckinDetailResponse(
         **base.model_dump(),
+        scope_label=checkin.scope_label_snapshot or f"{len(targets)}人",
         remark=checkin.remark or "",
         require_photo=bool(checkin.require_photo),
         camera_only=bool(checkin.camera_only),
@@ -1043,6 +1047,116 @@ def delete_checkin(
     # 事务成功后再删照片文件；回滚时照片还留着
     remove_photos(photo_files)
     return {"ok": True}
+
+
+@router.delete(
+    "/{checkin_id}/targets/{student_no}",
+    response_model=CheckinDetailResponse,
+    summary="把某人移出这次签到范围（班委及以上）",
+)
+def remove_checkin_target(
+    checkin_id: int,
+    student_no: str,
+    request: Request,
+    user: User = Depends(committee_required),
+    db: Session = Depends(get_db),
+):
+    """事后把一个人从这次签到范围里移出，不可恢复。
+
+    - 还没结束（含宽限期 / 迟到期）：删掉他的签到目标，他就不能再签；
+      已经签过的连同签到记录、照片一起删掉，结算时不会再有这个人；
+    - 已结算：同时删掉结算生成的那条考勤明细，签到详情与考勤记录的计数、
+      「范围」标记一起改成剩余人数；如果签到由本场生成，考勤记录的范围也同步。
+      范围标记一律降级成「N人」（「全班/团员/班委」等 → 剩余 N 人，
+      本来就是「N人」→「N-1人」）。
+    - 范围里最后一人不能删除。
+    """
+    finalize_due(db)
+    checkin = _get_checkin(db, checkin_id)
+    ensure_manage_checkin(checkin, user, "把学生移出签到范围")
+
+    target = (
+        db.query(CheckinTarget)
+        .filter(
+            CheckinTarget.checkin_id == checkin.id,
+            CheckinTarget.student_no == student_no,
+        )
+        .first()
+    )
+    if not target:
+        raise HTTPException(status_code=404, detail="该学生不在这条签到记录里")
+
+    # 范围里只剩最后一个人时不能删：留下空签到没有意义，也会把范围标成「0人」
+    total_targets = (
+        db.query(func.count(CheckinTarget.id))
+        .filter(CheckinTarget.checkin_id == checkin.id)
+        .scalar()
+        or 0
+    )
+    if total_targets <= 1:
+        raise HTTPException(status_code=400, detail="范围里最后一位同学不能删除")
+
+    name = target.student_name or ""
+    was_signed = target.signed_at is not None
+    sign_text = (
+        f"已签到（{STATUS_LABELS.get(target.attendance_status or 'present', target.attendance_status or 'present')}）"
+        if was_signed
+        else "未签到"
+    )
+    photo_file = target.photo_file
+    if photo_file:
+        sign_text += "，签到照片一并删除"
+
+    db.delete(target)
+    final_status_text = ""
+    if checkin.attendance_record_id:
+        item = (
+            db.query(AttendanceItem)
+            .filter(
+                AttendanceItem.record_id == checkin.attendance_record_id,
+                AttendanceItem.student_no == student_no,
+            )
+            .first()
+        )
+        if item:
+            final_status_text = f"，出勤状态「{STATUS_LABELS.get(item.status, item.status)}」一并删除"
+            db.delete(item)
+    # 这个人已领的签到资格一并清掉，免得留下指向已移出人员的凭证
+    db.query(CheckinReceipt).filter(
+        CheckinReceipt.checkin_id == checkin.id,
+        CheckinReceipt.student_no == student_no,
+    ).delete(synchronize_session=False)
+    db.flush()
+
+    remaining = (
+        db.query(func.count(CheckinTarget.id))
+        .filter(CheckinTarget.checkin_id == checkin.id)
+        .scalar()
+        or 0
+    )
+    label = scope_label_for_remaining(remaining)
+    checkin.scope_label_snapshot = label
+    if checkin.attendance_record_id:
+        record = db.get(AttendanceRecord, checkin.attendance_record_id)
+        if record:
+            record.scope_label_snapshot = label
+            record.scope = f"签到·{remaining}人"
+
+    log_operation(
+        db,
+        user,
+        action="移出签到范围",
+        target=f"{checkin.end_at:%Y-%m-%d} {checkin.title}",
+        detail=f"{name}({student_no})：{sign_text}{final_status_text}，移出范围（范围标记改为 {label}）",
+        ip=get_client_ip(request),
+        target_student_nos=[student_no],
+    )
+    db.commit()
+    # 事务成功后再删照片文件，回滚时照片还在
+    if photo_file:
+        remove_photos([Path(photo_file).name])
+    db.refresh(checkin)
+    return _detail(db, request, checkin)
 
 
 @router.get(

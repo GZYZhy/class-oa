@@ -21,7 +21,7 @@ from openpyxl.utils import get_column_letter
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..services.attendance_scope import manual_scope, target_scope
+from ..services.attendance_scope import manual_scope, scope_label_for_remaining, target_scope
 from ..services import schedule_attendance_service as schedule_attendance
 from ..database import get_db
 from ..models import (
@@ -1684,6 +1684,91 @@ def update_item(
         target_student_nos=[student_no],
     )
     db.commit()
+    return _to_response(record, _items_of(db, record_id))
+
+
+@router.delete(
+    "/{record_id}/items/{student_no}",
+    response_model=AttendanceRecordResponse,
+    summary="把某人移出这次考勤范围（班委及以上）",
+)
+def remove_item(
+    record_id: int,
+    student_no: str,
+    request: Request,
+    user: User = Depends(committee_required),
+    db: Session = Depends(get_db),
+):
+    """事后把人从这次考勤范围里移出：删除他的明细行，并把范围标记改成剩余人数
+
+    和「改状态为无应答/请假」不同：那是把结果改了，这还是本人不在本次应到范围内。
+    不可恢复；范围标记一律降级成「N人」（「全班/团员/班委」等 → 剩余 N 人，
+    本来就是「N人」→「N-1人」），否则删了人还写着「全班」。
+    范围里最后一人不能删除。签到结算生成的那条考勤要从签到接口移出
+    （那边还要同步删签到目标），这里拦住。
+    """
+    record = db.query(AttendanceRecord).filter(AttendanceRecord.id == record_id).first()
+    if not record:
+        raise HTTPException(status_code=404, detail="考勤记录不存在")
+    ensure_manage_attendance(record, user, "把学生移出考勤范围")
+
+    parent = (
+        db.query(Checkin)
+        .filter(Checkin.attendance_record_id == record_id)
+        .first()
+    )
+    if parent:
+        raise HTTPException(
+            status_code=400, detail="这条考勤由签到结算生成，请在签到明细里把人移出范围"
+        )
+
+    item = (
+        db.query(AttendanceItem)
+        .filter(
+            AttendanceItem.record_id == record_id,
+            AttendanceItem.student_no == student_no,
+        )
+        .first()
+    )
+    if not item:
+        raise HTTPException(status_code=404, detail="该学生不在这条考勤记录里")
+
+    # 范围里只剩最后一个人时不能删：留下空记录没有意义，也会把范围标成「0人」
+    total_items = (
+        db.query(func.count(AttendanceItem.id))
+        .filter(AttendanceItem.record_id == record_id)
+        .scalar()
+        or 0
+    )
+    if total_items <= 1:
+        raise HTTPException(status_code=400, detail="范围里最后一位同学不能删除")
+
+    before_status = STATUS_LABELS.get(item.status, item.status)
+    item_name = item.student_name or ""
+    db.delete(item)
+    db.flush()
+
+    remaining = (
+        db.query(func.count(AttendanceItem.id))
+        .filter(AttendanceItem.record_id == record_id)
+        .scalar()
+        or 0
+    )
+    record.scope_label_snapshot = scope_label_for_remaining(remaining)
+    log_operation(
+        db,
+        user,
+        action="移出考勤范围",
+        target=f"{record.call_date} {record.scope}",
+        detail=(
+            f"{item_name}({student_no})：{before_status}，移出范围"
+            f"（范围标记改为 {record.scope_label_snapshot}）"
+        ),
+        ip=get_client_ip(request),
+        target_student_nos=[student_no],
+    )
+    db.commit()
+    db.refresh(record)
     return _to_response(record, _items_of(db, record_id))
 
 
