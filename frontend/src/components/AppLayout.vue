@@ -30,7 +30,7 @@
 
         <!-- 已登录：头像 + 姓名，点击跳转到账户设置 -->
         <button v-if="userStore.isLogin" type="button" class="user-box" :aria-label="`${userStore.info.name}的账户设置`" @click="router.push('/my-info?tab=account')">
-          <HeaderAvatar :info="userStore.info" />
+          <HeaderAvatar :info="userStore.info" @invalid="onAvatarInvalid" />
           <span class="user-name">{{ userStore.info.name }}</span>
         </button>
 
@@ -183,6 +183,21 @@ watch(() => route.query.helpTabs, async value => {
   setTimeout(() => restoreHelpTabs(value), 100)
 }, { immediate: true })
 const userStore = useUserStore()
+
+// 头像加载失败（通常是登录账号已被同浏览器其他标签页换掉）：
+// 重新拉一次登录信息，让页面跟上当前会话；节流，避免网络抖动时反复请求
+let avatarSyncAt = 0
+let avatarSyncing = false
+async function onAvatarInvalid() {
+  if (avatarSyncing || Date.now() - avatarSyncAt < 30000) return
+  avatarSyncing = true
+  avatarSyncAt = Date.now()
+  try {
+    await userStore.fetchMe()
+  } finally {
+    avatarSyncing = false
+  }
+}
 const badgeStore = useBadgeStore()
 
 // 菜单高亮：详情页（/leave、/ev-pass…）不在菜单里，靠 meta.activeMenu 指回所属入口，
