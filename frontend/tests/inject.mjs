@@ -115,6 +115,8 @@ console.log('▶ 生产链路：HEAD_INJECT 不自动放宽 CSP')
   assert.ok(!entrypoint.includes('sed -i "s#script-src'), '注入脚本不能隐式降低 CSP')
   assert.ok(cspLine.includes("https://*.amap.com 'unsafe-eval'"), '保留地图兼容')
   assert.ok(cspLine.includes('https://cdn.jsdmirror.com/npm/@aiif/docscan@0.1.1/'))
+  // 本机待上传文件的 blob: 预览由 fetch 读取（FileViewer），connect-src 不放行会被浏览器拦
+  assert.ok(/connect-src[^;]* blob:/.test(cspLine), 'connect-src 放行本机 blob: 预览地址')
 }
 
 console.log('▶ 服务组件样式：函数式组件与 v-loading 的 CSS 必须手动引入')
