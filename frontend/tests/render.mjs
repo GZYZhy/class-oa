@@ -2527,6 +2527,24 @@ console.log('\n▶ 扫描弹窗按叉退出＝取消选图，不保留原图')
   check(whiten.includes('if (!result)') && whiten.includes('return null'), 'useWhitenFile 取消返回 null')
 }
 
+console.log('\n▶ QQ 头像开关：默认照片逻辑，开启后才拉取一次并缓存')
+{
+  const setting = readFileSync(`${ROOT}/src/components/QqAvatarSetting.vue`, 'utf8')
+  const myinfo = readFileSync(`${ROOT}/src/views/MyInfo.vue`, 'utf8')
+  const api = readFileSync(`${ROOT}/src/api/auth.js`, 'utf8')
+  const header = readFileSync(`${ROOT}/src/components/HeaderAvatar.vue`, 'utf8')
+  check(setting.includes('打开后将使用个人档案中登记的QQ（'), '文案写明将使用个人档案中登记的 QQ')
+  check(setting.includes('el-switch') && setting.includes('刷新头像'), '有开关与刷新按钮')
+  check(setting.includes('getQqAvatarSetting') && setting.includes('setQqAvatarSetting') &&
+    setting.includes('refreshQqAvatar'), '读取、保存、刷新分别走对应接口')
+  check(setting.includes("await userStore.fetchMe()"), '开关或刷新后重新同步顶栏头像')
+  check(myinfo.includes('QqAvatarSetting'), '账户设置里挂上 QQ 头像开关')
+  check(api.includes("url: '/auth/qq-avatar-setting'") && api.includes("url: '/auth/qq-avatar/refresh'"),
+    '前端接入设置与刷新接口')
+  check(header.includes('qqFailed.value') && header.includes('props.info.qq_avatar') &&
+    header.includes('props.info.avatar'), '未开启时没有 qq_avatar，自动使用个人档案照片')
+}
+
 console.log('\n▶ 扫描资源后台静默预加载：不阻塞、不重复下载')
 {
   const app = readFileSync(`${ROOT}/src/App.vue`, 'utf8')

@@ -1,6 +1,6 @@
 # API 参考
 
-> 根据当前代码自动生成 · 版本 4.9.4 · 372 个接口 · 34 个模块。
+> 根据当前代码自动生成 · 版本 4.9.4 · 375 个接口 · 34 个模块。
 
 接口按模块分页面，参数、请求体、嵌套响应字段及访问条件取自路由与 OpenAPI。运行 `python3 scripts/gen_api_docs.py` 可一次更新全部模块、帮助目录和搜索索引。不要手工修改生成页。
 
@@ -36,7 +36,7 @@ curl -H "Authorization: Bearer <令牌>" https://oa.example.com/api/inbox
 | 模块 | 接口数 |
 | --- | --- |
 | [公开信息](api-public-fbcee5) | 4 |
-| [认证](api-auth-32c808) | 27 |
+| [认证](api-auth-32c808) | 30 |
 | [初始化](api-setup-196e11) | 2 |
 | [通知公告](api-notices-e3d7bf) | 11 |
 | [学生信息](api-students-7f7724) | 19 |

@@ -166,6 +166,11 @@ class WebhookSettingRequest(BaseModel):
     enabled: Optional[bool] = Field(None, description="是否往这个地址发通知；不传 = 沿用旧规则")
 
 
+class QqAvatarSettingRequest(BaseModel):
+    """QQ 镜像头像开关。默认关闭；开启时才去镜像拉取并缓存。"""
+    enabled: bool = Field(False, description="是否使用个人档案 QQ 的镜像头像")
+
+
 class EmailNotifyRequest(BaseModel):
     """邮件通知的配置
 
@@ -187,7 +192,7 @@ class UserInfoResponse(BaseModel):
     student_no: str
     name: str
     avatar: Optional[str] = None
-    qq_avatar: Optional[str] = Field(None, description="仅供顶栏使用的 QQ 镜像头像；加载失败回退 avatar")
+    qq_avatar: Optional[str] = Field(None, description="仅供顶栏使用的 QQ 镜像头像；仅在开启开关且已有缓存时给出，加载失败回退 avatar")
     class_name: Optional[str] = None
     # 角色决定前端能看到哪些菜单：admin 管理员 / committee 班委 / student 普通学生
     role: str = "student"
