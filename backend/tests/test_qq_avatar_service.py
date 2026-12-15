@@ -88,10 +88,13 @@ def test_route_never_uses_a_target_qq_from_the_request(monkeypatch):
     monkeypatch.setattr(auth, "_student_of", lambda db, current: SimpleNamespace(qq="123456789"))
     monkeypatch.setattr(service, "get_avatar", lambda qq: seen.append(qq) or (b"image", "image/jpeg"))
     with TestClient(app) as client:
-        response = client.get("/api/auth/qq-avatar?qq=987654321&u=other")
+        response = client.get("/api/auth/qq-avatar?qq=987654321&u=current")
         assert response.status_code == 200
         assert seen == ["123456789"]
         assert response.headers["cache-control"] == "private, max-age=600"
+        # u 与当前会话账号不符（旧标签页的地址）：直接 404，不把当前账号的头像喂给旧地址
+        assert client.get("/api/auth/qq-avatar?u=other").status_code == 404
+        assert seen == ["123456789"]
         user.is_external = True
         monkeypatch.setattr(service, "get_avatar", lambda qq: seen.append(qq))
         assert client.get("/api/auth/qq-avatar").status_code == 404

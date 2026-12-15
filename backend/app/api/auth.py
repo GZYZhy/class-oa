@@ -493,13 +493,27 @@ def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     return build_user_info(db, user, _student_of(db, user))
 
 
+def _avatar_request_matches(u: str, user: User) -> bool:
+    """头像地址里的 u 是不是当前会话账号
+
+    u 是前端按登录信息拼进 URL 的（见 build_user_info）。同一浏览器多标签或
+    快速切换账号时，旧页面会用旧账号的 u 发出请求，而 Cookie 已是新账号 ——
+    只按会话返回，就会把这个 URL 渲染成别人的头像（串到别人照片上）。
+    对不上时直接 404，宁可让前端回退 / 重新同步账号，也不展示错人。
+    不带 u 的旧客户端照常放行。
+    """
+    return not u or u == user.student_no
+
+
 @router.get("/avatar", summary="当前用户头像")
 def my_avatar(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
     u: str = "",
 ):
-    """u 参数仅用于前端绕过浏览器缓存（切换账号时 URL 不同），后端不使用"""
+    """u 参数只用于校验：与当前会话账号不符时 404（见 _avatar_request_matches）"""
+    if not _avatar_request_matches(u, user):
+        raise HTTPException(status_code=404, detail="头像不存在")
     if user.is_external:
         # 域外账号：自己上传的头像
         if not user.avatar:
@@ -525,12 +539,17 @@ def my_avatar(
 def my_qq_avatar(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    u: str = "",
 ):
     """只读取当前学生的 QQ，不接收目标 QQ 或学生标识。失败返回 404，前端回退照片。
 
+    u 与当前会话账号不符时 404（见 _avatar_request_matches），避免旧标签页把
+    别人头像缓存到这个 URL 上。
     首次使用会向镜像服务登记 QQ 与 SHA-256 映射，成功缓存一小时，失败缓存五分钟。
     与学生档案照片、点名照片无关；域外账号继续使用原头像。
     """
+    if not _avatar_request_matches(u, user):
+        raise HTTPException(status_code=404, detail="QQ头像暂不可用，请使用原头像")
     student = None if user.is_external else _student_of(db, user)
     avatar = qq_avatar_service.get_avatar(student.qq if student else None)
     if not avatar:

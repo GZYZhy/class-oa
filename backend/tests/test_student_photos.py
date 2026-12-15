@@ -186,3 +186,13 @@ def test_avatar_skips_a_recorded_but_missing_file(sp):
     r = sp.b.client.get("/api/auth/avatar")
     assert r.status_code == 200, r.text
     assert r.content == PNG
+
+
+def test_avatar_rejects_url_from_another_account(sp):
+    """头像地址里的 u 与当前会话不符时 404，避免旧标签页把别人的照片显示成自己"""
+    upload(sp, "gaokao").json()["photo"]
+    assert sp.b.client.get("/api/auth/avatar").status_code == 200
+    assert sp.b.client.get("/api/auth/avatar?u=other").status_code == 404
+    r = sp.b.client.get("/api/auth/me")
+    u = parse_qs(urlparse(r.json()["avatar"]).query)["u"][0]
+    assert sp.b.client.get(f"/api/auth/avatar?u={u}").status_code == 200
