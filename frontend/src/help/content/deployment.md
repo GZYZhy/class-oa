@@ -448,7 +448,7 @@ FOOTER_VISITS_ENABLED=true
 
 浏览器扫描使用锁定的 `@aiif/docscan@0.1.1` 与 `onnxruntime-web@1.31.1`。核心模块随前端构建；模型、OpenCV 和 WASM 按 `cdn.jsdmirror.com → cdn.jsdmirror.cn → cdn.bring.cool → jsd.onmicrosoft.cn → cdn.jsdelivr.net` 加载。所有镜像共用 SHA-384 摘要，摘要由 `frontend/scripts/scan-assets.mjs` 从 lockfile 安装的包生成；只缓存通过校验的字节。不能为某个失败镜像取消校验。
 
-前端 `security-headers.conf` 的 `connect-src` 已加入上述域名对应的 `/npm/@aiif/docscan@0.1.1/` 与 `/npm/onnxruntime-web@1.31.1/` 路径，以及本机待上传文件 blob: 预览所需的 `blob:`；`script-src` 不新增镜像、`blob:` 或内联权限。经验证的 OpenCV 在后台线程运行，复用现有地图所需的 `unsafe-eval`。使用单线程 WASM，不需要全站启用 COOP/COEP。
+前端 `security-headers.conf` 的 `connect-src` 已加入上述域名对应的 `/npm/@aiif/docscan@0.1.1/` 与 `/npm/onnxruntime-web@1.31.1/` 路径，、本机待上传文件 blob: 预览所需的 `blob:`，以及 OpenCV.js 内嵌 wasm 以 data: URI 加载所需的 `data:`；`script-src` 不新增镜像、`blob:` 或内联权限。经验证的 OpenCV 在后台线程运行，复用现有地图所需的 `unsafe-eval`。使用单线程 WASM，不需要全站启用 COOP/COEP。
 
 **若宿主机反代隐藏上游 CSP 并另设策略，升级时必须同步这些 `connect-src` 路径，同时保留原来的 `frame-ancestors` 嵌入白名单。** 不要只改容器然后假定宿主机已生效，也不要追加一份更宽 CSP 试图覆盖旧策略（浏览器会同时执行各策略）。修改后校验 Nginx、重载，并在公网检查响应头与实际扫描。
 

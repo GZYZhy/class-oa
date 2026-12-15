@@ -12,6 +12,9 @@ from PIL import Image
 
 ORIGIN = "https://gravatar.cdn.xzzo.cn"
 MAX_BYTES = 256 * 1024
+# 镜像在海外访问时偶发慢响应（实测首包 3 秒以上），原先 2 秒读超时会误判失败并缓存 5 分钟 404；
+# 放宽到 connect 3s / read 6s，仍远短于页面等待上限。
+REQUEST_TIMEOUT = (3, 6)
 _pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="qq-avatar")
 _lock = threading.Lock()
 _cache = OrderedDict()
@@ -31,7 +34,7 @@ def avatar_hash(qq: str) -> str:
 
 def _download(session, path):
     # 目标只能是固定服务地址。禁止跟随重定向，限制响应体，避免头像成为任意代理。
-    with session.get(ORIGIN + path, timeout=(1.5, 2), allow_redirects=False, stream=True) as response:
+    with session.get(ORIGIN + path, timeout=REQUEST_TIMEOUT, allow_redirects=False, stream=True) as response:
         response.raise_for_status()
         if not response.headers.get("Content-Type", "").startswith("image/"):
             raise ValueError("头像服务未返回图片")
@@ -66,7 +69,7 @@ def _resolve(qq):
             # 官方生成工具也需要此步骤：SHA-256 无法直接反推出 QQ 号。
             with session.get(
                 ORIGIN + "/qq/index.php", params={"action": "generate", "qq": qq},
-                timeout=(1.5, 2), allow_redirects=False,
+                timeout=REQUEST_TIMEOUT, allow_redirects=False,
             ) as response:
                 response.raise_for_status()
                 if not response.json().get("success"):
@@ -122,7 +125,7 @@ def get_avatar(qq):
     future = prefetch_avatar(qq)
     if future:
         try:
-            return future.result(timeout=4)
+            return future.result(timeout=8)
         except TimeoutError:
             return None
     with _lock:
