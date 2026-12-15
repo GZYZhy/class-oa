@@ -39,7 +39,8 @@ export function useWhitenFile() {
    * @param {string} strength 档位：黑白单据用 normal，彩色证件（行驶证、带红章的
    *   证明材料）必须用 preserve，否则底色和印章会被当阴影一起压白
    * @param {Function} [onProgress] 送图进度 (loaded, total)，给页面上那行「正在处理」用
-   * @returns {Promise<File>} 当下该用哪一份（提亮成功就是提亮版，否则原图）
+   * @returns {Promise<File|null>} 当下该用哪一份（提亮成功就是提亮版，否则原图）；
+   *   用户按叉 / Esc 取消选图时返回 null，调用方要把这份文件从列表里撤掉
    */
   async function accept(file, strength = 'normal', onProgress) {
     reset()
@@ -50,7 +51,12 @@ export function useWhitenFile() {
     try {
       const result = await enhanceFile(file, strength, onProgress)
       if (current !== generation) return file
-      if (result) {
+      if (!result) {
+        // 取消选图：不留这次的选择，也不退回原图
+        reset()
+        return null
+      }
+      if (result !== file) {
         whitened.value = result
         useWhiten.value = true
         return result

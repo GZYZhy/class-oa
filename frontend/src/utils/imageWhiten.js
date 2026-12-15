@@ -42,12 +42,12 @@ export function shouldWhitenPhoto(file) {
 }
 
 /**
- * 签字图等不裁边的场景：进入扫描确认，取消或失败保证返回原文件。
+ * 签字图等不裁边的场景：进入扫描确认。
  *
- * 与 whitenFile 的唯一区别：它保证**一定**返回一个 File，失败时就是原文件本身。
- * 这样调用点不用写 `whitened || file`，少一处忘记兜底的机会。
+ * 处理失败 / 引擎不可用时返回原文件（保证不吞用户的图）；
+ * 用户按叉 / Esc 取消选图时返回 null，调用方应当中止上传，不能拿原图顶上。
  */
 export async function whitenOrOriginal(file, strength = 'normal', onProgress) {
   if (!isImageFile(file)) return file
-  return (await whitenFile(file, strength, onProgress)) || file
+  return whitenFile(file, strength, onProgress)
 }

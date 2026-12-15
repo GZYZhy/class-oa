@@ -278,6 +278,13 @@ async function handleFileChange(file) {
   } finally {
     licensePercent.value = null
   }
+  // 按叉 / Esc 关掉扫描弹窗＝取消这次选图：从上传列表里撤掉，别把原图留下
+  if (!source) {
+    uploadRef.value?.handleRemove(file)
+    form.license = null
+    resetLicenseWhiten()
+    return
+  }
   file.raw = await compressImage(source)
   // 再校验一遍大小和类型（和请假证明一致）
   const raw = file.raw

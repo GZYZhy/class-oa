@@ -42,7 +42,10 @@ window.startScanTest = async () => {
   const file = new File([await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg'))], window.prepareName || (window.slowScan ? 'slow-material.jpg' : '演示材料.jpg'), { type: 'image/jpeg' })
   window.scanTestResult = 'pending'
   requestDocumentScan(file, { crop: true }).then(result => {
-    window.scanTestResult = result ? { name: result.name, type: result.type, size: result.size, hasOriginal: !!result.__scanOriginal } : 'original'
+    // 三种交回：处理后的 File / 原图（同一个 file）/ 取消（null）
+    window.scanTestResult = result === null ? 'cancelled'
+      : result === file ? 'original'
+      : { name: result.name, type: result.type, size: result.size, hasOriginal: !!result.__scanOriginal }
   })
 }
 window.openCreatorTest = () => creator.value.open()

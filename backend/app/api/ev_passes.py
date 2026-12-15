@@ -2,9 +2,11 @@
 import os
 import uuid
 from datetime import date, datetime
+from typing import Literal
 from pathlib import Path
 from urllib.parse import quote
 
+from PIL import UnidentifiedImageError
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -32,6 +34,7 @@ from ..schemas import (
 )
 from ..services import (
     TOKEN_SOURCE_EV_APPLY,
+    TOKEN_SOURCE_EV_COPY,
     TOKEN_SOURCE_EV_LICENSE,
     TOKEN_SOURCE_EV_PROMISE,
     account_name,
@@ -66,7 +69,11 @@ from .deps import (
     get_current_user,
     is_committee,
 )
-from ..utils.ev_pass_pdf import generate_pass_pdf, generate_promise_pdf
+from ..utils.ev_pass_pdf import (
+    generate_copy_pdf,
+    generate_pass_pdf,
+    generate_promise_pdf,
+)
 from ..utils.media_type import guess_media_type
 from ..utils.pdf_download import watermarked_download_response
 
@@ -504,6 +511,55 @@ def download_promise_pdf(
     return _pdf_response(
         _stamp(pdf, req, user, TOKEN_SOURCE_EV_PROMISE),
         _file_name(req, student, "承诺书"),
+    )
+
+
+@router.get("/{req_id}/copy-pdf", summary="生成电动车行驶证复印件 PDF（管理员）")
+def download_copy_pdf(
+    req_id: int,
+    source: Literal["processed", "original"] = Query(
+        "processed", description="processed=扫描处理图，original=处理前原图"
+    ),
+    user: User = Depends(admin_required),
+    db: Session = Depends(get_db),
+):
+    """管理员打印行驶证复印件用。
+
+    学生可能把行驶证扫描处理过（license_file 是处理后的图、原图另存 .original），
+    也可能直接用了原图（这时 license_file 就是原图、没有单独的 .original）。
+    选 original 但原图不存在时就用 license_file —— 那本来就是提交的原图。
+    照片贴到 A4 上按证件实尺略放大，左上角印申请人姓名和学号，盖不可见溯源水印。
+
+    **行驶证本身是 PDF 的不提供复印件** —— 原件就是打印件，再生成一份复印件没有意义；
+    接口直接 400，前端也不给这个按钮。
+    """
+    req = db.query(EvPassRequest).filter(EvPassRequest.id == req_id).first()
+    if not req:
+        raise HTTPException(status_code=404, detail="申请不存在")
+    if not req.license_file:
+        raise HTTPException(status_code=404, detail="没有行驶证文件")
+    if Path(req.license_file).suffix.lower() == ".pdf":
+        raise HTTPException(status_code=400, detail="行驶证是 PDF，不提供复印件")
+    student = db.query(Student).filter(Student.id == req.student_id).first()
+    if not student:
+        raise HTTPException(status_code=404, detail="申请人信息不存在")
+
+    path = EV_PASS_DIR / Path(req.license_file).name
+    if source == "original":
+        info = original_info(EV_PASS_DIR, req.license_file)
+        if info:
+            path = EV_PASS_DIR / info["file"]
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="行驶证文件不存在")
+    try:
+        pdf = generate_copy_pdf(student, req, path.read_bytes())
+    except (UnidentifiedImageError, OSError) as exc:
+        raise HTTPException(status_code=400, detail="行驶证图片无法读取") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return _pdf_response(
+        _stamp(pdf, req, user, TOKEN_SOURCE_EV_COPY),
+        _file_name(req, student, "行驶证复印件"),
     )
 
 

@@ -1165,6 +1165,8 @@ async function handleSignPicked(e) {
           mySign.progress = total ? Math.round((loaded / total) * 100) : 0
         })
       : file
+    // 按叉 / Esc 关掉扫描弹窗＝取消选图：不上传，直接收手
+    if (!toUpload) return
     await uploadSignImage(me.value.id, toUpload, (loaded, total) => {
       mySign.progress = total ? Math.round((loaded / total) * 100) : 0
     })

@@ -374,7 +374,13 @@ function handleFileChange(file) {
       attachmentsWhitening.value += 1
       try {
         const processed = await enhanceFile(state.origin, 'normal')
-        if (processed) {
+        // 按叉 / Esc 关掉扫描弹窗＝取消这次选图：撤掉这一个，不压也不传
+        if (processed === null) {
+          if (uploadRef.value) uploadRef.value.handleRemove(file)
+          else handleFileRemove(file)
+          return
+        }
+        if (processed !== state.origin) {
           state.candidate = processed
           state.current = processed
         }

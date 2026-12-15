@@ -12,7 +12,7 @@ let pendingReject
 
 export function requestDocumentScan(file, options) {
   if (!available || !globalThis.Worker || !globalThis.WebAssembly || !globalThis.crypto?.subtle ||
-      !globalThis.OffscreenCanvas) return Promise.resolve(null)
+      !globalThis.OffscreenCanvas) return Promise.resolve(file)
   return new Promise(resolve => {
     queue.push({ id: ++sequence, file, options, resolve, settled: false })
     next()
@@ -23,7 +23,10 @@ function releasePreview(job) {
   if (job?.previewUrl) URL.revokeObjectURL(job.previewUrl)
 }
 
-/** 原图与处理结果只能提交一次；准备完成不是最终提交，仍可选择原图。 */
+/**
+ * 结束一个任务并交回结果：处理后的 File、原图 job.file，或 null 表示用户取消了选图。
+ * 三者只会有一次；准备完成不是最终提交，仍可选择原图或取消。
+ */
 function finish(job, result) {
   if (!job || job.settled) return false
   job.settled = true
@@ -39,7 +42,7 @@ function finish(job, result) {
 async function next() {
   if (preparing || scanRequest.value || !queue.length) return
   const job = queue.shift()
-  if (!available) { finish(job, null); return }
+  if (!available) { finish(job, job.file); return }
   preparing = job
   scanPreparation.value = { id: job.id, stage: 'initializing', loaded: 0, total: 0 }
   try {
@@ -63,7 +66,7 @@ async function next() {
     if (job.settled) return
     if (error.code === 'UNAVAILABLE') available = false
     stopScanWorker()
-    finish(job, null) // 下载、初始化或定位失败，与普通上传完全相同，不要求用户再确认。
+    finish(job, job.file) // 下载、初始化或定位失败，与普通上传完全相同，不要求用户再确认。
   }
 }
 
@@ -75,14 +78,23 @@ export function finishDocumentScan(result = null, id) {
 export function uploadOriginal(id) {
   // 准备到编辑的交接可能恰好发生在点击这一刻，两种状态都按同一个 job id 处理。
   const current = preparing?.id === id ? preparing : scanRequest.value?.id === id ? scanRequest.value : null
+  if (finish(current, current?.file)) stopScanWorker()
+}
+
+/**
+ * 关掉处理弹窗的叉（或 Esc）：取消这次选图，交回 null 而不是原图。
+ * 原图传回上传列表会把「不想要了」变成「就用这张」，所以取消必须和「使用原图」分开。
+ */
+export function cancelDocumentScan(id) {
+  const current = preparing?.id === id ? preparing : scanRequest.value?.id === id ? scanRequest.value : null
   if (finish(current, null)) stopScanWorker()
 }
 
 export function cancelDocumentScans() {
   stopScanWorker()
-  for (const item of queue.splice(0)) finish(item, null)
-  finish(preparing, null)
-  finish(scanRequest.value, null)
+  for (const item of queue.splice(0)) finish(item, item.file)
+  finish(preparing, preparing?.file)
+  finish(scanRequest.value, scanRequest.value?.file)
 }
 
 export function disableDocumentScanning() {

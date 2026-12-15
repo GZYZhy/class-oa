@@ -413,6 +413,12 @@ async function handleFileChange(file) {
   } finally {
     proofPercent.value = null
   }
+  // 按叉 / Esc 关掉扫描弹窗＝取消这次选图：清掉列表，别把原图留下
+  if (!source) {
+    fileList.value = []
+    resetProofWhiten()
+    return
+  }
   file.raw = await compressImage(source)
   fileList.value = [file]
 }

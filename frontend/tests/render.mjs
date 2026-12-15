@@ -2502,6 +2502,68 @@ console.log('\n▶ 办件下载按钮：慢网络下显示百分比，与其他�
   }
 }
 
+console.log('\n▶ 扫描弹窗按叉退出＝取消选图，不保留原图')
+{
+  const dialog = readFileSync(`${ROOT}/src/components/DocumentScanDialog.vue`, 'utf8')
+  const scan = readFileSync(`${ROOT}/src/utils/documentScan.js`, 'utf8')
+  const whiten = readFileSync(`${ROOT}/src/composables/useWhitenFile.js`, 'utf8')
+  check(dialog.includes('@close="cancelScan"') && !dialog.includes('@close="useOriginal"'),
+    '按叉关掉弹窗走取消，不再当成「使用原图」')
+  check(dialog.includes('cancelDocumentScan(props.job.id)'), '取消调用 cancelDocumentScan')
+  check(/export function cancelDocumentScan\(id\)[\s\S]{0,300}finish\(current, null\)/.test(scan),
+    '取消交回 null（原图交回 job.file）')
+  check(scan.includes('finish(current, current?.file)'), '「使用原图」交回原图文件')
+  check(scan.includes('return Promise.resolve(file)'), '引擎不可用时退回原图')
+  check(scan.includes('finish(job, job.file)'), '准备失败退回原图')
+  const evpass = readFileSync(`${ROOT}/src/views/EvPass.vue`, 'utf8')
+  check(/if \(!source\)\s*\{[\s\S]{0,160}handleRemove\(file\)/.test(evpass), '行驶证取消后从上传列表撤掉')
+  const leave = readFileSync(`${ROOT}/src/views/LeaveApply.vue`, 'utf8')
+  check(/if \(!source\)\s*\{[\s\S]{0,120}fileList\.value = \[\]/.test(leave), '请假证明取消后清空列表')
+  const cert = readFileSync(`${ROOT}/src/views/Certificate.vue`, 'utf8')
+  check(/if \(processed === null\)/.test(cert) && cert.includes('handleRemove(file)'), '证明附件取消后撤掉')
+  const ballot = readFileSync(`${ROOT}/src/components/CollectBallot.vue`, 'utf8')
+  check(ballot.includes('removeEntry(question, entry)'), '收集图片取消后撤掉那一项')
+  check(/if \(whitened === null\) return false/.test(ballot), '收集图片取消时不走上传')
+  check(whiten.includes('if (!result)') && whiten.includes('return null'), 'useWhitenFile 取消返回 null')
+}
+
+console.log('\n▶ 扫描处理：新增「仅矫正」，只做四角透视裁边')
+{
+  const dialog = readFileSync(`${ROOT}/src/components/DocumentScanDialog.vue`, 'utf8')
+  const worker = readFileSync(`${ROOT}/src/workers/documentScan.js`, 'utf8')
+  check(dialog.includes('value="rectify"') && dialog.includes('>仅矫正<'), '弹窗里有「仅矫正」选项')
+  check(worker.includes("options.mode === 'rectify'"), 'worker 认得 rectify 模式')
+  check(worker.includes('warpAndTrim'), '仅矫正走透视裁边（warpAndTrim），不做色彩增强')
+  const block = worker.slice(worker.indexOf("options.mode === 'rectify'"), worker.indexOf("options.mode === 'rectify'") + 900)
+  check(block.includes('return') && !block.includes('scanner.scan('),
+    '仅矫正提前返回，不进入彩色/灰度/黑白增强管线')
+}
+
+console.log('\n▶ 电动车审核：管理员按需生成行驶证复印件')
+{
+  const review = readFileSync(`${ROOT}/src/views/Review.vue`, 'utf8')
+  const backend = readFileSync(`${ROOT}/../backend/app/api/ev_passes.py`, 'utf8')
+  // 按钮只给管理员、且要有行驶证；有单独留存的原图才弹小菜单选哪张
+  check(/v-if="userStore\.isAdmin && canCopyLicense\(row\) && row\.license_raw_name"/.test(review),
+    '有扫描处理图与原图时出下拉菜单')
+  check(review.includes('function canCopyLicense(row)') &&
+    review.includes('.pdf$/i.test(row.license_original_name)'),
+    '学生上传的是 PDF 行驶证时不给复印件按钮')
+  check(review.includes('command="processed"') && review.includes('command="original"'),
+    '菜单里能选扫描处理图或原图')
+  check(review.includes("@click=\"openEvCopy(row, 'original')\""),
+    '只提交了原图时直接拿原图生成')
+  check(review.includes('`/api/ev-passes/${row.id}/copy-pdf?source=${source}`'),
+    '复印件走 copy-pdf 接口并带上所选来源')
+  check(review.includes('电动车行驶证复印件_${dateStr}.pdf'), '下载名带学生姓名与申请日期')
+  check(/v-model="evCopyViewerVisible"[\s\S]{0,200}title="电动车行驶证复印件"/.test(review),
+    '生成后用 FileViewer 给管理员看（下载按钮在组件上）')
+  check(backend.includes('def download_copy_pdf(') &&
+    /def download_copy_pdf\([\s\S]{0,900}admin_required/.test(backend),
+    '后端接口仅管理员可用')
+  check(backend.includes('行驶证是 PDF，不提供复印件'), '后端拒绝为 PDF 行驶证生成复印件')
+}
+
 console.log('\n▶ 请假与电动车：承诺语照抄表上原话，各加一条「确认签字」')
 {
   // 两个页面默认就停在「提交申请」那个 tab，表单本来就在页面上，不用灌数据

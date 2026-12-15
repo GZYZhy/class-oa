@@ -2568,6 +2568,8 @@ async function handleSignPicked(e) {
           photoUploadProgress.value = total ? Math.round((loaded / total) * 100) : 0
         })
       : raw
+    // 按叉 / Esc 关掉扫描弹窗＝取消选图：不上传，直接收手
+    if (!source) return
     const file = await compressImage(source)
     if (file.size > 10 * 1024 * 1024) {
       ElMessage.warning('签字图片不能超过 10MB')
