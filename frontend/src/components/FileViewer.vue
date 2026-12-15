@@ -183,7 +183,18 @@
 
     <template #footer>
       <span v-if="showDownload">
-        <el-button type="primary" :loading="downloading" @click="handleDownload">
+        <el-dropdown v-if="downloadItems.length > 1" trigger="click" @command="index => handleDownload(downloadItems[index])">
+          <el-button type="primary" :loading="downloading">
+            {{ downloading && downloadPercent !== null ? downloadPercent + '%' : '下载' }}
+            <el-icon><ArrowDown /></el-icon>
+          </el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item v-for="(item, index) in downloadItems" :key="item.url" :command="index">{{ item.name }}</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+        <el-button v-else type="primary" :loading="downloading" @click="handleDownload">
           <el-icon v-if="!downloading"><Download /></el-icon>
           <!-- 慢网络下大文件传得久，把百分比写出来免得让人以为卡死了 -->
           {{ downloading && downloadPercent !== null ? downloadPercent + '%' : '下载' }}
@@ -195,7 +206,7 @@
 </template>
 
 <script setup>
-import { ref, watch, nextTick, computed, onBeforeUnmount } from 'vue'
+import { ref, watch, nextTick, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import * as pdfjsLib from 'pdfjs-dist'
 import PdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
@@ -221,6 +232,7 @@ const props = defineProps({
   showDownload: { type: Boolean, default: true },
   /** 下载时的保存文件名，不传则用 fileName */
   downloadName: { type: String, default: '' },
+  downloadItems: { type: Array, default: () => [] },
 })
 
 const emit = defineEmits(['update:modelValue'])
@@ -256,7 +268,7 @@ function abortInFlight() {
 
 /** axios 主动取消时抛的不是「加载失败」，别当成错误弹提示（关窗时必然发生） */
 function isCanceled(e) {
-  return e?.code === 'ERR_CANCELED' || e?.name === 'CanceledError'
+  return e?.code === 'ERR_CANCELED' || e?.name === 'CanceledError' || e?.name === 'AbortError'
 }
 
 // ---- Word 预览（只抽文字）----
@@ -304,7 +316,7 @@ const loadingText = computed(() => {
 })
 
 // 监听弹框打开
-watch(() => props.modelValue, async (val) => {
+async function handleVisibilityChange(val) {
   if (!val) {
     // 关窗就把还在传的那份停掉，别让它占着带宽传完没人要的字节
     abortInFlight()
@@ -335,7 +347,9 @@ watch(() => props.modelValue, async (val) => {
   } else if (fileType.value === 'text') {
     loadPlain()
   }
-})
+}
+watch(() => props.modelValue, handleVisibilityChange)
+onMounted(() => handleVisibilityChange(props.modelValue))
 
 // ---- 加载图片 ----
 async function loadImage() {
@@ -557,12 +571,13 @@ async function fitWidth() {
 }
 
 // ---- 下载 ----
-async function handleDownload() {
-  const saveName = props.downloadName || props.fileName || 'download'
+async function handleDownload(item) {
+  if (downloading.value) return
+  const saveName = item?.url ? item.name : props.downloadName || props.fileName || 'download'
   downloading.value = true
   progress.value = null
   try {
-    await downloadFile(props.downloadUrl || props.fileUrl, saveName, (loaded, total) => {
+    await downloadFile(item?.url || props.downloadUrl || props.fileUrl, saveName, (loaded, total) => {
       progress.value = { loaded, total }
     })
   } catch (e) {

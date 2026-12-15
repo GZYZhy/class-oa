@@ -113,6 +113,8 @@ POST /api/certificates
 | `extra_request` | string | 否 | 其他要求；默认：`""`；最长长度：`1000` |
 | `attachments` | string[] | 否 | 依据/范本附件，最多 5 个；默认：`[]` |
 | `confirmed` | boolean | 否 | 是否确认信息真实并已联系班委；默认：`false` |
+| `attachment_originals` | string[] | 否 | 处理前原图，仅管理员下载；默认：`[]` |
+| `attachment_original_indexes` | integer[] | 否 | 每份原图对应的附件下标，与原图一一配对；默认：`[]` |
 
 ### 响应
 
@@ -214,6 +216,8 @@ PUT /api/certificates/{req_id}
 | `content` | string | 否 | 证明正文；默认：`""`；最长长度：`3000` |
 | `extra_request` | string | 否 | 其他要求；默认：`""`；最长长度：`1000` |
 | `attachments` | string[] / null | 否 | — |
+| `attachment_originals` | string[] | 否 | 处理前原图，仅管理员下载；默认：`[]` |
+| `attachment_original_indexes` | integer[] | 否 | 每份原图对应的附件下标，与原图一一配对；默认：`[]` |
 
 ### 响应
 
@@ -396,6 +400,7 @@ GET /api/certificates/{req_id}/attachment/{index}/admin
 | `req_id` | path | 是 | integer | — |
 | `index` | path | 是 | integer | 附件下标；最小值：`0` |
 | `download` | query | 否 | boolean | true=作为附件下载，false=浏览器内预览；默认：`false` |
+| `original` | query | 否 | boolean | 下载处理前原图，仅管理员可用；默认：`false` |
 
 ### 响应
 

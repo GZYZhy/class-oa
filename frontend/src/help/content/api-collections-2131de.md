@@ -190,7 +190,7 @@ POST /api/collections
 | `questions[].options` | string[] | 否 | 选择题选项 |
 | `questions[].max_choices` | integer / null | 否 | 多选题最多选几项 |
 | `questions[].max_files` | integer / null | 否 | 图片/附件题最大上传数量，默认 3 |
-| `questions[].whiten_mode` | string | 否 | 图片题白化策略：off 不开启 / prompt 由提交人逐张选 / force 强制开启；默认：`"prompt"` |
+| `questions[].whiten_mode` | string | 否 | 图片题扫描开关：off 关闭正常上传；prompt 开启，每次选一张后由提交人处理或用原图；旧 force 输入兼容为 prompt；默认：`"prompt"` |
 | `questions[].camera_only` | boolean | 否 | 图片题是否只允许现场拍摄（禁用相册，电脑端走摄像头）；默认：`false` |
 
 ### 响应
@@ -455,7 +455,7 @@ PATCH /api/collections/{collection_id}
 | `questions[].options` | string[] | 否 | 选择题选项 |
 | `questions[].max_choices` | integer / null | 否 | 多选题最多选几项 |
 | `questions[].max_files` | integer / null | 否 | 图片/附件题最大上传数量，默认 3 |
-| `questions[].whiten_mode` | string | 否 | 图片题白化策略：off 不开启 / prompt 由提交人逐张选 / force 强制开启；默认：`"prompt"` |
+| `questions[].whiten_mode` | string | 否 | 图片题扫描开关：off 关闭正常上传；prompt 开启，每次选一张后由提交人处理或用原图；旧 force 输入兼容为 prompt；默认：`"prompt"` |
 | `questions[].camera_only` | boolean | 否 | 图片题是否只允许现场拍摄（禁用相册，电脑端走摄像头）；默认：`false` |
 
 ### 响应

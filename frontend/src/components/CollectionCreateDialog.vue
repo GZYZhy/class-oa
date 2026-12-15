@@ -9,7 +9,7 @@
   <el-dialog append-to-body
     v-model="visible"
     :title="isEdit ? '编辑收集' : '发起收集'"
-    width="780px"
+    width="min(94vw, 780px)"
     :close-on-click-modal="false"
   >
     <div class="cc-body">
@@ -219,33 +219,25 @@
           </el-button>
         </div>
 
-        <div v-if="UPLOAD_TYPES.has(question.qtype)" class="cc-opt-actions">
-          <label :for="`upload-limit-${index}`">最多上传数量</label>
-          <el-input-number :id="`upload-limit-${index}`" v-model="question.max_files"
-            :min="1" :step="1" :precision="0" :disabled="structuralLocked" />
-          <span>{{ question.qtype === 'image' ? '张图片' : '个附件' }}</span>
-        </div>
-
-        <!-- 图片题专属的上传策略。附件题传的是 PDF/压缩包，扫描件处理和现场拍摄都无从谈起 -->
-        <div v-if="question.qtype === 'image'" class="cc-opt-actions">
-          <label :for="`whiten-mode-${index}`">提交前扫描件处理</label>
-          <el-select
-            :id="`whiten-mode-${index}`"
-            v-model="question.whiten_mode"
-            style="width: 190px;"
-            :disabled="structuralLocked"
-          >
-            <el-option label="不开启" value="off" />
-            <el-option label="由提交人逐张选择" value="prompt" />
-            <el-option label="强制开启" value="force" />
-          </el-select>
-          <span class="cc-inline-tip">去阴影压白，不裁边、不旋转</span>
-        </div>
-        <div v-if="question.qtype === 'image'" class="cc-opt-actions">
-          <el-checkbox v-model="question.camera_only" :disabled="structuralLocked">
-            只允许现场拍摄（禁用相册）
-          </el-checkbox>
-          <span class="cc-inline-tip">电脑端会调用摄像头</span>
+        <div v-if="UPLOAD_TYPES.has(question.qtype)" class="cc-upload-settings">
+          <div class="cc-upload-count">
+            <label :for="`upload-limit-${index}`">最多上传</label>
+            <el-input-number :id="`upload-limit-${index}`" v-model="question.max_files"
+              size="small" :min="1" :step="1" :precision="0" :disabled="structuralLocked" />
+            <span>{{ question.qtype === 'image' ? '张' : '个' }}</span>
+          </div>
+          <div v-if="question.qtype === 'image'" class="cc-upload-switches">
+            <div class="cc-upload-toggle">
+              <label :for="`whiten-mode-${index}`">扫描处理</label>
+              <el-switch :id="`whiten-mode-${index}`" v-model="question.whiten_mode"
+                active-value="prompt" inactive-value="off" aria-label="扫描处理" :disabled="structuralLocked" />
+            </div>
+            <div class="cc-upload-toggle">
+              <label :for="`camera-only-${index}`" title="禁用相册；电脑使用摄像头">仅限拍摄</label>
+              <el-switch :id="`camera-only-${index}`" v-model="question.camera_only"
+                aria-label="仅限拍摄" :disabled="structuralLocked" />
+            </div>
+          </div>
         </div>
 
         <template v-if="CHOICE_TYPES.has(question.qtype)">
@@ -524,9 +516,9 @@ function typeHint(question) {
   if (qtype === 'confirm') return '确认题：只有一个复选框，题干就是需要确认的表述'
   if (qtype === 'short_text') return '短文本：最多 200 字'
   if (qtype === 'long_text') return '长文本：最多 2000 字'
-  if (qtype === 'image') return `图片：每题最多 ${question.max_files || 3} 张，单张 10MB，前端会自动压缩`
+  if (qtype === 'image') return `JPG / PNG / WebP，单张 10MB，自动压缩${question.whiten_mode !== 'off' ? '；逐张选择，可用原图' : ''}`
   if (qtype === 'file') {
-    return `附件：每题最多 ${question.max_files || 3} 个，单个 50MB，支持图片 / 视频 / 音频 / 文档 / 压缩包`
+    return '图片 / 音视频 / 文档 / 压缩包，单个 50MB'
   }
   if (qtype === 'rating') return '评分：1–5 分'
   return ''
@@ -543,7 +535,7 @@ function buildQuestions() {
       max_files: UPLOAD_TYPES.has(question.qtype) ? question.max_files : null,
       // 白化和「只允许现场拍」只对图片题成立：附件题传的是 PDF/压缩包。
       // 后端也会再归零一次，这里显式给值是为了请求体自解释
-      whiten_mode: image ? question.whiten_mode || 'prompt' : 'off',
+      whiten_mode: image && question.whiten_mode !== 'off' ? 'prompt' : 'off',
       camera_only: image ? !!question.camera_only : false,
       options: choice ? question.options.map((option) => option.trim()) : [],
       max_choices:
@@ -766,4 +758,11 @@ defineExpose({ open, openForEdit })
   gap: 8px;
   margin-top: 8px;
 }
+.cc-upload-settings { display: grid; gap: 10px; margin-top: 12px; }
+.cc-upload-count, .cc-upload-switches, .cc-upload-toggle { display: flex; align-items: center; }
+.cc-upload-count { gap: 8px; }
+.cc-upload-count :deep(.el-input-number) { width: 112px; }
+.cc-upload-switches { flex-wrap: wrap; gap: 12px 28px; }
+.cc-upload-toggle { gap: 12px; }
+.cc-upload-toggle label { cursor: pointer; }
 </style>

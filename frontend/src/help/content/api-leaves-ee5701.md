@@ -33,6 +33,7 @@ GET /api/leaves/my
 | `[].destination` | string | 否 | 默认：`""` |
 | `[].destination_phone` | string | 否 | 默认：`""` |
 | `[].proof_original_name` | string / null | 否 | — |
+| `[].proof_raw_name` | string / null | 否 | 保留的处理前原图下载名，仅管理员可下载 |
 | `[].batch_no` | string | 否 | 默认：`""` |
 | `[].proxy_by_no` | string | 否 | 默认：`""` |
 | `[].proxy_by_name` | string | 否 | 默认：`""` |
@@ -100,6 +101,7 @@ GET /api/leaves
 | `[].destination` | string | 否 | 默认：`""` |
 | `[].destination_phone` | string | 否 | 默认：`""` |
 | `[].proof_original_name` | string / null | 否 | — |
+| `[].proof_raw_name` | string / null | 否 | 保留的处理前原图下载名，仅管理员可下载 |
 | `[].batch_no` | string | 否 | 默认：`""` |
 | `[].proxy_by_no` | string | 否 | 默认：`""` |
 | `[].proxy_by_name` | string | 否 | 默认：`""` |
@@ -147,6 +149,7 @@ POST /api/leaves
 | `destination` | string | 否 | 默认：`""` |
 | `destination_phone` | string | 否 | 默认：`""` |
 | `proof` | string / null | 否 | 请假辅助证明（图片或 PDF，选填；可后由管理员补录） |
+| `proof_original` | string / null | 否 | 扫描处理前的原图，仅管理员可下载 |
 
 ### 响应
 
@@ -169,6 +172,7 @@ POST /api/leaves
 | `destination` | string | 否 | 默认：`""` |
 | `destination_phone` | string | 否 | 默认：`""` |
 | `proof_original_name` | string / null | 否 | — |
+| `proof_raw_name` | string / null | 否 | 保留的处理前原图下载名，仅管理员可下载 |
 | `batch_no` | string | 否 | 默认：`""` |
 | `proxy_by_no` | string | 否 | 默认：`""` |
 | `proxy_by_name` | string | 否 | 默认：`""` |
@@ -234,6 +238,7 @@ PUT /api/leaves/{leave_id}
 | `destination` | string | 否 | 默认：`""` |
 | `destination_phone` | string | 否 | 默认：`""` |
 | `proof` | string / null | 否 | — |
+| `proof_original` | string / null | 否 | 扫描处理前的原图，与 proof 一起更换 |
 
 ### 响应
 
@@ -256,6 +261,7 @@ PUT /api/leaves/{leave_id}
 | `destination` | string | 否 | 默认：`""` |
 | `destination_phone` | string | 否 | 默认：`""` |
 | `proof_original_name` | string / null | 否 | — |
+| `proof_raw_name` | string / null | 否 | 保留的处理前原图下载名，仅管理员可下载 |
 | `batch_no` | string | 否 | 默认：`""` |
 | `proxy_by_no` | string | 否 | 默认：`""` |
 | `proxy_by_name` | string | 否 | 默认：`""` |
@@ -395,6 +401,7 @@ POST /api/leaves/{leave_id}/proof
 | `destination` | string | 否 | 默认：`""` |
 | `destination_phone` | string | 否 | 默认：`""` |
 | `proof_original_name` | string / null | 否 | — |
+| `proof_raw_name` | string / null | 否 | 保留的处理前原图下载名，仅管理员可下载 |
 | `batch_no` | string | 否 | 默认：`""` |
 | `proxy_by_no` | string | 否 | 默认：`""` |
 | `proxy_by_name` | string | 否 | 默认：`""` |
@@ -695,6 +702,7 @@ GET /api/leaves/{leave_id}/proof/admin
 | --- | --- | --- | --- | --- |
 | `leave_id` | path | 是 | integer | — |
 | `download` | query | 否 | boolean | true=作为附件下载，false=浏览器内预览；默认：`false` |
+| `original` | query | 否 | boolean | 下载处理前原图，仅管理员可用；默认：`false` |
 
 ### 响应
 
@@ -753,6 +761,7 @@ POST /api/leaves/{leave_id}/accept
 | `destination` | string | 否 | 默认：`""` |
 | `destination_phone` | string | 否 | 默认：`""` |
 | `proof_original_name` | string / null | 否 | — |
+| `proof_raw_name` | string / null | 否 | 保留的处理前原图下载名，仅管理员可下载 |
 | `batch_no` | string | 否 | 默认：`""` |
 | `proxy_by_no` | string | 否 | 默认：`""` |
 | `proxy_by_name` | string | 否 | 默认：`""` |
@@ -816,6 +825,7 @@ POST /api/leaves/{leave_id}/unaccept
 | `destination` | string | 否 | 默认：`""` |
 | `destination_phone` | string | 否 | 默认：`""` |
 | `proof_original_name` | string / null | 否 | — |
+| `proof_raw_name` | string / null | 否 | 保留的处理前原图下载名，仅管理员可下载 |
 | `batch_no` | string | 否 | 默认：`""` |
 | `proxy_by_no` | string | 否 | 默认：`""` |
 | `proxy_by_name` | string | 否 | 默认：`""` |
@@ -890,6 +900,7 @@ POST /api/leaves/{leave_id}/correcting
 | `destination` | string | 否 | 默认：`""` |
 | `destination_phone` | string | 否 | 默认：`""` |
 | `proof_original_name` | string / null | 否 | — |
+| `proof_raw_name` | string / null | 否 | 保留的处理前原图下载名，仅管理员可下载 |
 | `batch_no` | string | 否 | 默认：`""` |
 | `proxy_by_no` | string | 否 | 默认：`""` |
 | `proxy_by_name` | string | 否 | 默认：`""` |
@@ -988,6 +999,7 @@ body 整个是可选的：老前端那句 `approveLeave(id)` 不带 body 也得�
 | `destination` | string | 否 | 默认：`""` |
 | `destination_phone` | string | 否 | 默认：`""` |
 | `proof_original_name` | string / null | 否 | — |
+| `proof_raw_name` | string / null | 否 | 保留的处理前原图下载名，仅管理员可下载 |
 | `batch_no` | string | 否 | 默认：`""` |
 | `proxy_by_no` | string | 否 | 默认：`""` |
 | `proxy_by_name` | string | 否 | 默认：`""` |
@@ -1052,6 +1064,7 @@ POST /api/leaves/{leave_id}/revoke
 | `destination` | string | 否 | 默认：`""` |
 | `destination_phone` | string | 否 | 默认：`""` |
 | `proof_original_name` | string / null | 否 | — |
+| `proof_raw_name` | string / null | 否 | 保留的处理前原图下载名，仅管理员可下载 |
 | `batch_no` | string | 否 | 默认：`""` |
 | `proxy_by_no` | string | 否 | 默认：`""` |
 | `proxy_by_name` | string | 否 | 默认：`""` |
@@ -1162,6 +1175,7 @@ POST /api/leaves/{leave_id}/advisor-sign
 | `destination` | string | 否 | 默认：`""` |
 | `destination_phone` | string | 否 | 默认：`""` |
 | `proof_original_name` | string / null | 否 | — |
+| `proof_raw_name` | string / null | 否 | 保留的处理前原图下载名，仅管理员可下载 |
 | `batch_no` | string | 否 | 默认：`""` |
 | `proxy_by_no` | string | 否 | 默认：`""` |
 | `proxy_by_name` | string | 否 | 默认：`""` |
@@ -1230,6 +1244,7 @@ POST /api/leaves/{leave_id}/college-sign
 | `destination` | string | 否 | 默认：`""` |
 | `destination_phone` | string | 否 | 默认：`""` |
 | `proof_original_name` | string / null | 否 | — |
+| `proof_raw_name` | string / null | 否 | 保留的处理前原图下载名，仅管理员可下载 |
 | `batch_no` | string | 否 | 默认：`""` |
 | `proxy_by_no` | string | 否 | 默认：`""` |
 | `proxy_by_name` | string | 否 | 默认：`""` |
@@ -1297,6 +1312,7 @@ POST /api/leaves/{leave_id}/reject
 | `destination` | string | 否 | 默认：`""` |
 | `destination_phone` | string | 否 | 默认：`""` |
 | `proof_original_name` | string / null | 否 | — |
+| `proof_raw_name` | string / null | 否 | 保留的处理前原图下载名，仅管理员可下载 |
 | `batch_no` | string | 否 | 默认：`""` |
 | `proxy_by_no` | string | 否 | 默认：`""` |
 | `proxy_by_name` | string | 否 | 默认：`""` |

@@ -2530,7 +2530,7 @@ console.log('\n▶ 请假与电动车：承诺语照抄表上原话，各加一�
   // 请假证明已改成选填：不能再挂 required / 必填 validator，否则不传或传了
   // 都会被自动必填规则卡死。管理员另有补录入口。
   check(!L.includes('prop="proof"') && !L.includes("validateField('proof')") &&
-    L.includes('label="辅助证明"') && L.includes("fd.append('proof'"),
+    L.includes('label="辅助证明"') && L.includes("appendMaterial(fd, 'proof'"),
     '请假：辅助证明是选填，选填后能正常提交')
   const R = readFileSync(`${ROOT}/src/views/Review.vue`, 'utf8')
   check(R.includes('uploadLeaveProof') && R.includes('补证明') &&
@@ -4749,7 +4749,7 @@ console.log('\n▶ 材料预览小窗：图片能转正（手机拍的证明经�
     '每次转 90°，角度归一化到 0~359'
   )
   check(src.includes('rotate(${rotate}deg)'), '旋转真的应用在图片的 transform 上')
-  check(/watch\([\s\S]{0,400}rotate\.value = 0/.test(src), '每次打开都从正向开始')
+  check(/async function handleVisibilityChange\(val\)[\s\S]{0,400}rotate\.value = 0/.test(src) && src.includes('watch(() => props.modelValue, handleVisibilityChange)') && src.includes('onMounted(() => handleVisibilityChange(props.modelValue))'), '每次打开都从正向开始')
   // PDF 不跟着转：那两个按钮只写在图片分支里，PDF 分支没有
   const pdfBranch = src.slice(src.indexOf('<!-- PDF -->'), src.indexOf('<!-- 不支持的类型 -->'))
   check(!pdfBranch.includes('rotateLeft'), 'PDF 工具条没有旋转按钮')

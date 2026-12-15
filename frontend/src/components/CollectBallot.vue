@@ -92,31 +92,7 @@
           <div v-else class="cb-thumb cb-file-badge">{{ entry.badge }}</div>
           <div class="cb-image-info">
             <div class="cb-image-name">{{ entry.name }}</div>
-            <!-- 每张图各一个开关：一张卷子三页，可能只有中间那页反光，不该一刀切。
-                 whitening 没跑成（服务端解不开这张图）就不显示开关，免得给出一个
-                 切回去还是同一张的假选项 -->
-            <div
-              v-if="entry.whitenCandidate && q.whiten_mode === 'prompt'"
-              class="cb-whiten-row"
-            >
-              <el-switch
-                v-model="entry.useWhiten"
-                size="small"
-                inline-prompt
-                active-text="处理"
-                inactive-text="原图"
-                :disabled="entry.uploading || submitting"
-                @change="(use) => onWhitenChange(q, entry, use)"
-              />
-              <span
-                class="cb-whiten-hint"
-                title="按扫描件处理：自动裁掉桌面背景、压平纸色，看着像扫描件；不合适可以切回原图"
-              >
-                按扫描件处理
-              </span>
-            </div>
-            <!-- 处理阶段也走这条进度条：这一段的百分比是「图传上去没有」，服务端
-                 算的时候没有进度，退成不确定态 —— 总比只甩一行「正在处理…」强 -->
+            <!-- 扫描选择已在处理弹窗中确认；这里仅展示上传状态。 -->
             <div v-if="entry.whitening" class="cb-sub">
               处理中{{ entry.percent != null ? ` ${entry.percent}%` : '' }}…
             </div>
@@ -177,7 +153,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { uploadCollectionFile } from '@/api/collection'
 import CameraCaptureDialog from '@/components/CameraCaptureDialog.vue'
 import { compressImage } from '@/utils/imageCompress'
-import { whitenFile } from '@/utils/imageWhiten'
+import { enhanceFile } from '@/utils/imageWhiten'
 import {
   ATTACH_SUFFIXES,
   FILE_MAX_FILES,
@@ -238,8 +214,7 @@ function uploadHint(question) {
     const parts = [`JPG / PNG / WebP，单张 ≤${IMAGE_MAX_MB}MB，自动压缩`]
     if (question.camera_only) parts.push('仅限现场拍摄，不能从相册选')
     const mode = whitenModeOf(question)
-    if (mode === 'force') parts.push('提交前自动按扫描件处理')
-    else if (mode === 'prompt') parts.push('每张可单独选择处理或用原图')
+    if (mode !== 'off') parts.push('每次选一张，进入弹窗处理或使用原图')
     return parts.join('；')
   }
   return `图片 / 视频 / 音频 / 文档 / 压缩包，单个 ≤${FILE_MAX_MB}MB`
@@ -319,8 +294,8 @@ function openNativePicker(question, capture = '') {
   stalePicker?.remove()
   const input = document.createElement('input')
   input.type = 'file'
-  // 现场拍摄一次只有一张；同时给 multiple 的话部分安卓机会退回相册选择
-  input.multiple = !capture
+  // 开启扫描或现场拍摄时每次只选一张；题目总上传数量仍由 max_files 控制。
+  input.multiple = !capture && whitenModeOf(question) === 'off'
   if (question.qtype === 'image') input.accept = IMAGE_ACCEPT
   if (capture) input.capture = capture
   input.style.position = 'fixed'
@@ -354,6 +329,10 @@ async function onFilesPicked(question, picked) {
   if (!question || !picked.length) return
 
   const isImage = question.qtype === 'image'
+  if (isImage && whitenModeOf(question) !== 'off' && picked.length > 1) {
+    ElMessage.warning('开启扫描处理时每次只能选择一张图片，请逐张添加')
+    return
+  }
   const maxFiles = maxFilesOf(question)
   const unit = isImage ? '张图片' : '个附件'
   const slots = maxFiles - draft[question.id].length
@@ -397,17 +376,14 @@ async function onFilesPicked(question, picked) {
       error: '',
       // 白化为 null 表示这张没提亮：策略是 off，或者服务端没处理成功
       whitening: false,
-      whitenCandidate: null,
       // 处理前压过的那一份：切回「原图」时传它，别把 5MB 的原始照片再传一遍
       sourceFile: null,
-      useWhiten: false
     })
     draft[question.id].push(entry)
     created.push(entry)
   }
 
-  // 处理好一张传一张，但两两并行：处理是服务端的 CPU 活儿，十几张一起塞进去
-  // 只会互相拖慢；完全串行又要排队等，手机上一次选三张就能明显感觉到
+  // 上传保持两路并行；扫描弹窗与后台线程内部逐张处理，不会叠出多个确认框。
   const queue = created.slice()
   await Promise.all(
     Array.from({ length: Math.min(2, queue.length) }, async () => {
@@ -422,8 +398,7 @@ async function onFilesPicked(question, picked) {
 /**
  * 提亮这张图
  *
- * **先在本机压小再送去处理**：手机原图 5~8MB，整张往返两趟要十几秒；压到 1MB
- * 上下再传，服务端的解码和算法也快得多。压过的图带 __compressed 标记，上传那步
+ * 先在本机压小，降低后续扫描的解码内存。压过的图带 __compressed 标记，上传那步
  * 不会重复解码。
  *
  * 失败就什么都不做（whitenCandidate 保持 null），继续传原图 —— 美化不能挡路。
@@ -436,14 +411,12 @@ async function applyWhiten(entry) {
     const source = await compressImage(entry.originalFile)
     entry.sourceFile = source
     entry.file = source
-    // 处理阶段也报进度：送图这一段是实打实的传输，服务端算的时候没有进度可报
+    // 处理阶段的进度来自扫描资源下载，图片不会上传到扫描服务。
     entry.percent = 0
-    const whitened = await whitenFile(source, 'normal', (loaded, total) => {
+    const whitened = await enhanceFile(source, 'normal', (loaded, total) => {
       entry.percent = total ? Math.min(100, Math.round((loaded / total) * 100)) : null
     })
     if (!whitened) return
-    entry.whitenCandidate = whitened
-    entry.useWhiten = true
     entry.file = whitened
     if (entry.previewUrl) URL.revokeObjectURL(entry.previewUrl)
     entry.previewUrl = URL.createObjectURL(whitened)
@@ -452,18 +425,6 @@ async function applyWhiten(entry) {
     // 交给上传那一段重新从 0 数
     entry.percent = null
   }
-}
-
-/** 切「提亮 / 原图」：换了文件就必须重传，token 绑的是已经落到服务端那一份 */
-async function onWhitenChange(question, entry, use) {
-  // 切回「原图」用的是压过的那一份：原始 5MB 的原图再传一遍纯属浪费
-  const next = use ? entry.whitenCandidate : (entry.sourceFile || entry.originalFile)
-  if (!next) return
-  entry.file = next
-  if (entry.previewUrl) URL.revokeObjectURL(entry.previewUrl)
-  entry.previewUrl = URL.createObjectURL(next)
-  entry.token = ''
-  await uploadEntry(question, entry)
 }
 
 async function uploadEntry(question, entry) {

@@ -35,6 +35,7 @@
                 :auto-upload="false"
                 :limit="1"
                 :on-change="handleFileChange"
+                :on-preview="file => previewUploadFile(form.license || file)"
                 :on-exceed="handleExceed"
                 accept=".pdf,.jpg,.jpeg,.png,.gif,.bmp,.webp"
               >
@@ -51,30 +52,6 @@
                   </div>
                   <div v-if="licenseWhitening" class="el-upload__tip">
                     正在处理证件照片{{ licensePercent != null ? ` ${licensePercent}%` : '' }}…
-                  </div>
-                  <div
-                    v-else-if="licenseWhitened"
-                    class="el-upload__tip"
-                    style="display: flex; align-items: center; gap: 8px;"
-                  >
-                    <span>证件照片已按扫描件处理，请核对效果</span>
-                    <el-switch
-                      v-model="licenseUseWhiten"
-                      size="small"
-                      inline-prompt
-                      active-text="处理"
-                      inactive-text="原图"
-                      :disabled="submitting"
-                      @change="onLicenseWhitenChange"
-                    />
-                    <el-button
-                      link
-                      type="primary"
-                      size="small"
-                      @click="licensePreviewVisible = true"
-                    >
-                      看效果
-                    </el-button>
                   </div>
                 </template>
               </el-upload>
@@ -197,11 +174,6 @@
     />
 
     <!-- 扫描件处理前后对比，证件用 preserve，只压阴影不动颜色 -->
-    <WhitenPreviewDialog
-      v-model="licensePreviewVisible"
-      :origin="licenseOrigin"
-      :whitened="licenseWhitened"
-    />
 
     <!-- 没有签字图时先让人手写一张：承诺书上要印本人签字 -->
     <QuickSignDialog ref="signGuard" />
@@ -209,6 +181,8 @@
 </template>
 
 <script setup>
+import { appendMaterial } from '@/utils/scanOriginal'
+import { previewUploadFile } from '@/utils/uploadPreview'
 import { ref, reactive, onMounted } from 'vue'
 import { syncRecordTab } from '@/composables/recordTab'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -226,7 +200,6 @@ import { useWhitenFile } from '@/composables/useWhitenFile'
 import { blobErrorDetail } from '@/utils/download'
 import { useDownloadProgress } from '@/composables/useDownloadProgress'
 import FileViewer from '@/components/FileViewer.vue'
-import WhitenPreviewDialog from '@/components/WhitenPreviewDialog.vue'
 import ServiceIntro from '@/components/ServiceIntro.vue'
 import QuickSignDialog from '@/components/QuickSignDialog.vue'
 
@@ -280,24 +253,17 @@ const rules = {
 
 // 行驶证默认提亮，但留一个切回原图的开关
 const {
-  origin: licenseOrigin,
-  whitened: licenseWhitened,
   whitening: licenseWhitening,
-  useWhiten: licenseUseWhiten,
   accept: acceptLicense,
-  source: licenseSource,
   reset: resetLicenseWhiten
 } = useWhitenFile()
-const licensePreviewVisible = ref(false)
-/** 送图去处理的上传进度；服务端算的时候没有进度，那时显示「正在处理…」 */
+/** 扫描资源加载进度；处理像素时显示不确定状态 */
 const licensePercent = ref(null)
 
 // 选择文件
 async function handleFileChange(file) {
   if (!file.raw) return
-  // 行驶证是彩色证件，必须用 preserve：normal 会把蓝色/绿色底纹当阴影压白，
-  // 证件识别就废了。enhanceFile 内部会先把图压到长边 2000 再送出去（原图整张
-  // 往返太慢），处理完的结果再由这里压一遍兜底
+  // 行驶证保留彩色：进入本机扫描弹窗确认，不适合处理时可直接使用原图。
   licensePercent.value = null
   let source
   try {
@@ -322,14 +288,8 @@ async function handleFileChange(file) {
   }
   form.license = raw
   formRef.value?.validateField('license')
-  if (licenseWhitened.value) ElMessage.info('证件照片已按扫描件处理，不合适可切回原图')
 }
 
-/** 切「提亮 / 原图」：换源文件重新压一遍 */
-async function onLicenseWhitenChange() {
-  if (!licenseSource(form.license)) return
-  form.license = await compressImage(licenseSource(form.license))
-}
 
 function handleExceed() {
   ElMessage.warning('只能上传一个行驶证文件')
@@ -400,7 +360,7 @@ async function handleSubmit() {
     fd.append('plate_number', form.plate_number.trim())
     // 修改时不重选就是「行驶证不动」，所以没选文件就别 append 了
     if (form.license) {
-      fd.append('license_file', form.license)
+      appendMaterial(fd, 'license_file', form.license, 'license_original')
     }
 
     const onProgress = (loaded, total) => {

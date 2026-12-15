@@ -113,6 +113,8 @@
                           :src="photoPreview"
                           class="photo-pick-img"
                           alt="新证件照预览"
+                          role="button" tabindex="0" title="点击预览"
+                          @click="previewUploadFile(photoFile)" @keydown.enter="previewUploadFile(photoFile)"
                         />
                         <div>
                           <el-upload
@@ -718,6 +720,7 @@
 </template>
 
 <script setup>
+import { previewUploadFile } from '@/utils/uploadPreview'
 import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'

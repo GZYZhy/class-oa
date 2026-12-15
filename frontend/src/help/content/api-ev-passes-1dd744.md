@@ -27,6 +27,7 @@ GET /api/ev-passes/my
 | `[].brand` | string / null | 否 | — |
 | `[].plate_number` | string / null | 否 | — |
 | `[].license_original_name` | string / null | 否 | — |
+| `[].license_raw_name` | string / null | 否 | — |
 | `[].status` | string / null | 否 | — |
 | `[].created_at` | string (date-time) / null | 否 | — |
 | `[].reviewer_name` | string / null | 否 | — |
@@ -72,6 +73,7 @@ GET /api/ev-passes
 | `[].brand` | string / null | 否 | — |
 | `[].plate_number` | string / null | 否 | — |
 | `[].license_original_name` | string / null | 否 | — |
+| `[].license_raw_name` | string / null | 否 | — |
 | `[].status` | string / null | 否 | — |
 | `[].created_at` | string (date-time) / null | 否 | — |
 | `[].reviewer_name` | string / null | 否 | — |
@@ -106,6 +108,7 @@ POST /api/ev-passes
 | `brand` | string | 是 | 电动车品牌；最短长度：`1`；最长长度：`100` |
 | `plate_number` | string | 是 | 车牌号；最短长度：`1`；最长长度：`50` |
 | `license_file` | string | 是 | 行驶证照片（图片或 PDF） |
+| `license_original` | string / null | 否 | 扫描处理前的原图，仅管理员可下载 |
 
 ### 响应
 
@@ -122,6 +125,7 @@ POST /api/ev-passes
 | `brand` | string / null | 否 | — |
 | `plate_number` | string / null | 否 | — |
 | `license_original_name` | string / null | 否 | — |
+| `license_raw_name` | string / null | 否 | — |
 | `status` | string / null | 否 | — |
 | `created_at` | string (date-time) / null | 否 | — |
 | `reviewer_name` | string / null | 否 | — |
@@ -202,6 +206,7 @@ PUT /api/ev-passes/{req_id}
 | `brand` | string | 是 | 电动车品牌；最短长度：`1`；最长长度：`100` |
 | `plate_number` | string | 是 | 车牌号；最短长度：`1`；最长长度：`50` |
 | `license_file` | string / null | 否 | — |
+| `license_original` | string / null | 否 | 扫描处理前的原图 |
 
 ### 响应
 
@@ -218,6 +223,7 @@ PUT /api/ev-passes/{req_id}
 | `brand` | string / null | 否 | — |
 | `plate_number` | string / null | 否 | — |
 | `license_original_name` | string / null | 否 | — |
+| `license_raw_name` | string / null | 否 | — |
 | `status` | string / null | 否 | — |
 | `created_at` | string (date-time) / null | 否 | — |
 | `reviewer_name` | string / null | 否 | — |
@@ -361,6 +367,7 @@ POST /api/ev-passes/{req_id}/accept
 | `brand` | string / null | 否 | — |
 | `plate_number` | string / null | 否 | — |
 | `license_original_name` | string / null | 否 | — |
+| `license_raw_name` | string / null | 否 | — |
 | `status` | string / null | 否 | — |
 | `created_at` | string (date-time) / null | 否 | — |
 | `reviewer_name` | string / null | 否 | — |
@@ -409,6 +416,7 @@ POST /api/ev-passes/{req_id}/unaccept
 | `brand` | string / null | 否 | — |
 | `plate_number` | string / null | 否 | — |
 | `license_original_name` | string / null | 否 | — |
+| `license_raw_name` | string / null | 否 | — |
 | `status` | string / null | 否 | — |
 | `created_at` | string (date-time) / null | 否 | — |
 | `reviewer_name` | string / null | 否 | — |
@@ -468,6 +476,7 @@ POST /api/ev-passes/{req_id}/correcting
 | `brand` | string / null | 否 | — |
 | `plate_number` | string / null | 否 | — |
 | `license_original_name` | string / null | 否 | — |
+| `license_raw_name` | string / null | 否 | — |
 | `status` | string / null | 否 | — |
 | `created_at` | string (date-time) / null | 否 | — |
 | `reviewer_name` | string / null | 否 | — |
@@ -524,6 +533,7 @@ body 整个是可选的：老前端那句 `approveEvPass(id)` 不带 body 也得
 | `brand` | string / null | 否 | — |
 | `plate_number` | string / null | 否 | — |
 | `license_original_name` | string / null | 否 | — |
+| `license_raw_name` | string / null | 否 | — |
 | `status` | string / null | 否 | — |
 | `created_at` | string (date-time) / null | 否 | — |
 | `reviewer_name` | string / null | 否 | — |
@@ -571,6 +581,7 @@ POST /api/ev-passes/{req_id}/revoke
 | `brand` | string / null | 否 | — |
 | `plate_number` | string / null | 否 | — |
 | `license_original_name` | string / null | 否 | — |
+| `license_raw_name` | string / null | 否 | — |
 | `status` | string / null | 否 | — |
 | `created_at` | string (date-time) / null | 否 | — |
 | `reviewer_name` | string / null | 否 | — |
@@ -630,6 +641,7 @@ POST /api/ev-passes/{req_id}/sign
 | `brand` | string / null | 否 | — |
 | `plate_number` | string / null | 否 | — |
 | `license_original_name` | string / null | 否 | — |
+| `license_raw_name` | string / null | 否 | — |
 | `status` | string / null | 否 | — |
 | `created_at` | string (date-time) / null | 否 | — |
 | `reviewer_name` | string / null | 否 | — |
@@ -724,6 +736,7 @@ GET /api/ev-passes/{req_id}/license/admin
 | --- | --- | --- | --- | --- |
 | `req_id` | path | 是 | integer | — |
 | `download` | query | 否 | boolean | true=作为附件下载，false=浏览器内预览；默认：`false` |
+| `original` | query | 否 | boolean | 下载处理前原图，仅管理员可用；默认：`false` |
 
 ### 响应
 

@@ -1136,6 +1136,7 @@
       :download-url="proofDownloadUrl"
       :file-name="proofFileName"
       :download-name="proofDownloadName"
+      :download-items="proofDownloadItems"
       title="请假证明材料"
     />
 
@@ -1146,6 +1147,7 @@
       :download-url="evLicenseFileUrl + '?download=1'"
       :file-name="evLicenseFileName"
       :download-name="evLicenseDownloadName"
+      :download-items="evLicenseDownloadItems"
       title="电动车行驶证"
     />
 
@@ -1156,6 +1158,7 @@
       :download-url="certAttachFileUrl + '?download=1'"
       :file-name="certAttachFileName"
       :download-name="certAttachDownloadName"
+      :download-items="certAttachDownloadItems"
       title="依据/范本附件"
     />
 
@@ -1319,7 +1322,14 @@
               {{ item.name }}
             </span>
             <span class="attachment-size">{{ formatFileSize(item.size) }}</span>
-            <el-button
+            <el-dropdown v-if="item.raw_name" trigger="click">
+              <el-button size="small" link type="primary">下载 <el-icon><ArrowDown /></el-icon></el-button>
+              <template #dropdown><el-dropdown-menu>
+                <el-dropdown-item @click="downloadCertAttachmentFile(certDetail, i)">{{ item.name }}</el-dropdown-item>
+                <el-dropdown-item @click="downloadCertAttachmentFile(certDetail, i, true)">{{ item.raw_name }}</el-dropdown-item>
+              </el-dropdown-menu></template>
+            </el-dropdown>
+            <el-button v-else
               size="small"
               link
               type="primary"
@@ -1508,6 +1518,7 @@
           :auto-upload="false"
           :limit="certResultSlots"
           :on-change="handleCertResultFileChange"
+          :on-preview="previewUploadFile"
           :on-remove="handleCertResultRemove"
           :on-exceed="handleCertResultExceed"
           accept=".pdf,.zip,.rar,.7z"
@@ -1631,6 +1642,7 @@
             :auto-upload="false"
             :limit="1"
             :on-change="onProxyProofChange"
+            :on-preview="previewUploadFile"
             :on-remove="onProxyProofRemove"
             accept=".pdf,.jpg,.jpeg,.png,.gif,.bmp,.webp"
           >
@@ -1658,6 +1670,7 @@
 </template>
 
 <script setup>
+import { previewUploadFile } from '@/utils/uploadPreview'
 import ListFeedback from '@/components/ListFeedback.vue'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import { useIsMobile } from '@/composables/useIsMobile'
@@ -1665,7 +1678,7 @@ import { usePageState } from '@/composables/usePageState'
 import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { blobErrorDetail, saveBlob } from '@/utils/download'
+import { blobErrorDetail, saveBlob, downloadFile } from '@/utils/download'
 import { Right, ChatDotRound, Paperclip, UploadFilled } from '@element-plus/icons-vue'
 import {
   getChangeRequests,
@@ -2272,6 +2285,7 @@ const proofFileUrl = ref('')
 const proofDownloadUrl = ref('')
 const proofFileName = ref('')
 const proofDownloadName = ref('')
+const proofDownloadItems = ref([])
 // 管理员补录证明：选中的行和正在上传的行（同一时间只允许一个）
 const leaveProofInput = ref(null)
 const leaveProofRow = ref(null)
@@ -2356,6 +2370,9 @@ function viewLeaveProof(row) {
   const ext = (row.proof_original_name || '').match(/\.[^.]+$/)?.[0] || ''
   const dateStr = formatDate(row.start_at).replace(/-/g, '')
   proofDownloadName.value = `${row.student_name}_请假证明_${dateStr}${ext}`
+  proofDownloadItems.value = userStore.isAdmin && row.proof_raw_name
+    ? [{name: proofDownloadName.value, url: proofFileUrl.value + '?download=1'},
+       {name: row.proof_raw_name, url: proofFileUrl.value + '?download=1&original=1'}] : []
   proofViewerVisible.value = true
 }
 
@@ -2533,6 +2550,7 @@ const evLicenseViewerVisible = ref(false)
 const evLicenseFileUrl = ref('')
 const evLicenseFileName = ref('')
 const evLicenseDownloadName = ref('')
+const evLicenseDownloadItems = ref([])
 
 function viewEvLicense(row) {
   // 打开行驶证即受理（不 await、出错静默，理由同请假那边）
@@ -2543,6 +2561,9 @@ function viewEvLicense(row) {
   const ext = (row.license_original_name || '').match(/\.[^.]+$/)?.[0] || ''
   const dateStr = formatDate(row.created_at).replace(/-/g, '')
   evLicenseDownloadName.value = `${row.student_name}_电动车行驶证_${dateStr}${ext}`
+  evLicenseDownloadItems.value = userStore.isAdmin && row.license_raw_name
+    ? [{name: evLicenseDownloadName.value, url: evLicenseFileUrl.value + '?download=1'},
+       {name: row.license_raw_name, url: evLicenseFileUrl.value + '?download=1&original=1'}] : []
   evLicenseViewerVisible.value = true
 }
 
@@ -2699,6 +2720,7 @@ const certAttachViewerVisible = ref(false)
 const certAttachFileUrl = ref('')
 const certAttachFileName = ref('')
 const certAttachDownloadName = ref('')
+const certAttachDownloadItems = ref([])
 
 function viewCertAttachment(row, index = 0) {
   if (!row.attachments?.length) return
@@ -2712,6 +2734,9 @@ function viewCertAttachment(row, index = 0) {
   const dateStr = formatDate(row.created_at).replace(/-/g, '')
   const certPart = row.attachments.length > 1 ? `_${index + 1}` : ''
   certAttachDownloadName.value = `${row.student_name}_证明依据${certPart}_${dateStr}${ext}`
+  certAttachDownloadItems.value = userStore.isAdmin && item.raw_name
+    ? [{name: certAttachDownloadName.value, url: certAttachFileUrl.value + '?download=1'},
+       {name: item.raw_name, url: certAttachFileUrl.value + '?download=1&original=1'}] : []
   certAttachViewerVisible.value = true
 }
 
@@ -2730,11 +2755,15 @@ async function downloadCertAttachmentsZip(row) {
 }
 
 // 详情弹窗里下载单个附件：文件名口径和预览时另存的一致
-async function downloadCertAttachmentFile(row, index) {
+async function downloadCertAttachmentFile(row, index, original = false) {
   const item = row.attachments?.[index]
   if (!item) return
   try {
     await runDownload(`cert-att-${row.id}-${index}`, async () => {
+      if (original) {
+        await downloadFile(`/api/certificates/${row.id}/attachment/${index}/admin?download=1&original=1`, item.raw_name)
+        return
+      }
       const blob = await downloadCertificateAttachment(row.id, index, true)
       const ext = (item.name || '').match(/\.[^.]+$/)?.[0] || ''
       const dateStr = formatDate(row.created_at).replace(/-/g, '')
