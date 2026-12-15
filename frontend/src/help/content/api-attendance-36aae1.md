@@ -1,6 +1,6 @@
 # API · 考勤记录
 
-[返回 API 总览](api) · 17 个接口。访问条件来自依赖声明，额外数据范围和状态限制见接口说明。
+[返回 API 总览](api) · 18 个接口。访问条件来自依赖声明，额外数据范围和状态限制见接口说明。
 
 ## 统计周期内全勤名单（班委及以上）
 
@@ -385,7 +385,7 @@ GET /api/attendance
 | `items[].id` | integer | 是 | — |
 | `items[].call_date` | string (date) | 是 | — |
 | `items[].scope` | string | 是 | — |
-| `items[].scope_label` | string | 否 | 发起时确定并锁定的范围标记；导入仅为全班或N人，人员或明细变化不重算；默认：`""` |
+| `items[].scope_label` | string | 否 | 发起时确定的范围标记；仅在事后把某人移出范围时改成剩余 N 人，其余名单变化不重算；默认：`""` |
 | `items[].called_at` | string (date-time) / null | 否 | — |
 | `items[].operator_no` | string | 否 | 默认：`""` |
 | `items[].operator_name` | string | 否 | 默认：`""` |
@@ -447,7 +447,7 @@ POST /api/attendance
 | `id` | integer | 是 | — |
 | `call_date` | string (date) | 是 | — |
 | `scope` | string | 是 | — |
-| `scope_label` | string | 否 | 发起时确定并锁定的范围标记；导入仅为全班或N人，人员或明细变化不重算；默认：`""` |
+| `scope_label` | string | 否 | 发起时确定的范围标记；仅在事后把某人移出范围时改成剩余 N 人，其余名单变化不重算；默认：`""` |
 | `called_at` | string (date-time) / null | 否 | — |
 | `operator_no` | string | 否 | 默认：`""` |
 | `operator_name` | string | 否 | 默认：`""` |
@@ -514,7 +514,7 @@ POST /api/attendance/{record_id}/records
 | `id` | integer | 是 | — |
 | `call_date` | string (date) | 是 | — |
 | `scope` | string | 是 | — |
-| `scope_label` | string | 否 | 发起时确定并锁定的范围标记；导入仅为全班或N人，人员或明细变化不重算；默认：`""` |
+| `scope_label` | string | 否 | 发起时确定的范围标记；仅在事后把某人移出范围时改成剩余 N 人，其余名单变化不重算；默认：`""` |
 | `called_at` | string (date-time) / null | 否 | — |
 | `operator_no` | string | 否 | 默认：`""` |
 | `operator_name` | string | 否 | 默认：`""` |
@@ -630,7 +630,7 @@ GET /api/attendance/{record_id}
 | `id` | integer | 是 | — |
 | `call_date` | string (date) | 是 | — |
 | `scope` | string | 是 | — |
-| `scope_label` | string | 否 | 发起时确定并锁定的范围标记；导入仅为全班或N人，人员或明细变化不重算；默认：`""` |
+| `scope_label` | string | 否 | 发起时确定的范围标记；仅在事后把某人移出范围时改成剩余 N 人，其余名单变化不重算；默认：`""` |
 | `called_at` | string (date-time) / null | 否 | — |
 | `operator_no` | string | 否 | 默认：`""` |
 | `operator_name` | string | 否 | 默认：`""` |
@@ -688,7 +688,7 @@ PATCH /api/attendance/{record_id}
 | `id` | integer | 是 | — |
 | `call_date` | string (date) | 是 | — |
 | `scope` | string | 是 | — |
-| `scope_label` | string | 否 | 发起时确定并锁定的范围标记；导入仅为全班或N人，人员或明细变化不重算；默认：`""` |
+| `scope_label` | string | 否 | 发起时确定的范围标记；仅在事后把某人移出范围时改成剩余 N 人，其余名单变化不重算；默认：`""` |
 | `called_at` | string (date-time) / null | 否 | — |
 | `operator_no` | string | 否 | 默认：`""` |
 | `operator_name` | string | 否 | 默认：`""` |
@@ -773,7 +773,60 @@ PATCH /api/attendance/{record_id}/items/{student_no}
 | `id` | integer | 是 | — |
 | `call_date` | string (date) | 是 | — |
 | `scope` | string | 是 | — |
-| `scope_label` | string | 否 | 发起时确定并锁定的范围标记；导入仅为全班或N人，人员或明细变化不重算；默认：`""` |
+| `scope_label` | string | 否 | 发起时确定的范围标记；仅在事后把某人移出范围时改成剩余 N 人，其余名单变化不重算；默认：`""` |
+| `called_at` | string (date-time) / null | 否 | — |
+| `operator_no` | string | 否 | 默认：`""` |
+| `operator_name` | string | 否 | 默认：`""` |
+| `remark` | string | 否 | 这次点名的一句话备注，空串 = 没写；默认：`""` |
+| `total` | integer | 否 | 应到；默认：`0` |
+| `present` | integer | 否 | 默认：`0` |
+| `late` | integer | 否 | 迟到（只能由班委/管理员手动标记）；默认：`0` |
+| `leave` | integer | 否 | 默认：`0` |
+| `absent` | integer | 否 | 默认：`0` |
+| `items` | AttendanceItemResponse[] | 否 | — |
+| `items[].student_no` | string | 是 | — |
+| `items[].student_name` | string | 是 | — |
+| `items[].status` | string | 是 | — |
+
+[通用认证与错误处理](api)
+
+---
+
+## 把某人移出这次考勤范围（班委及以上）
+
+```http
+DELETE /api/attendance/{record_id}/items/{student_no}
+```
+
+**访问条件：** 班委及以上
+
+事后把人从这次考勤范围里移出：删除他的明细行，并把范围标记改成剩余人数
+
+和「改状态为无应答/请假」不同：那是把结果改了，这还是本人不在本次应到范围内。
+不可恢复；范围标记一律降级成「N人」（「全班/团员/班委」等 → 剩余 N 人，
+本来就是「N人」→「N-1人」），否则删了人还写着「全班」。
+范围里最后一人不能删除。签到结算生成的那条考勤要从签到接口移出
+（那边还要同步删签到目标），这里拦住。
+
+### 路径与查询参数
+
+| 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
+| --- | --- | --- | --- | --- |
+| `record_id` | path | 是 | integer | — |
+| `student_no` | path | 是 | string | — |
+
+### 响应
+
+**200 · 成功**
+
+媒体类型：`application/json`；模型：`AttendanceRecordResponse`。
+
+| 字段路径 | 类型 | 必需 | 说明 / 约束 |
+| --- | --- | --- | --- |
+| `id` | integer | 是 | — |
+| `call_date` | string (date) | 是 | — |
+| `scope` | string | 是 | — |
+| `scope_label` | string | 否 | 发起时确定的范围标记；仅在事后把某人移出范围时改成剩余 N 人，其余名单变化不重算；默认：`""` |
 | `called_at` | string (date-time) / null | 否 | — |
 | `operator_no` | string | 否 | 默认：`""` |
 | `operator_name` | string | 否 | 默认：`""` |

@@ -1,6 +1,6 @@
 # API · 签到
 
-[返回 API 总览](api) · 17 个接口。访问条件来自依赖声明，额外数据范围和状态限制见接口说明。
+[返回 API 总览](api) · 18 个接口。访问条件来自依赖声明，额外数据范围和状态限制见接口说明。
 
 ## 验证滚动码并领取签到资格
 
@@ -226,6 +226,7 @@ POST /api/checkins
 | `target_count` | integer | 否 | 默认：`0` |
 | `signed_count` | integer | 否 | 默认：`0` |
 | `link` | string | 否 | 默认：`""` |
+| `scope_label` | string | 否 | 范围标记（全班/团员/班委等；事后移出人员后改为剩余 N 人）；默认：`""` |
 | `remark` | string | 否 | 默认：`""` |
 | `require_photo` | boolean | 否 | 默认：`false` |
 | `camera_only` | boolean | 否 | 默认：`true` |
@@ -356,6 +357,7 @@ POST /api/checkins/{checkin_id}/pause
 | `target_count` | integer | 否 | 默认：`0` |
 | `signed_count` | integer | 否 | 默认：`0` |
 | `link` | string | 否 | 默认：`""` |
+| `scope_label` | string | 否 | 范围标记（全班/团员/班委等；事后移出人员后改为剩余 N 人）；默认：`""` |
 | `remark` | string | 否 | 默认：`""` |
 | `require_photo` | boolean | 否 | 默认：`false` |
 | `camera_only` | boolean | 否 | 默认：`true` |
@@ -428,6 +430,7 @@ POST /api/checkins/{checkin_id}/resume
 | `target_count` | integer | 否 | 默认：`0` |
 | `signed_count` | integer | 否 | 默认：`0` |
 | `link` | string | 否 | 默认：`""` |
+| `scope_label` | string | 否 | 范围标记（全班/团员/班委等；事后移出人员后改为剩余 N 人）；默认：`""` |
 | `remark` | string | 否 | 默认：`""` |
 | `require_photo` | boolean | 否 | 默认：`false` |
 | `camera_only` | boolean | 否 | 默认：`true` |
@@ -495,6 +498,7 @@ POST /api/checkins/{checkin_id}/close
 | `target_count` | integer | 否 | 默认：`0` |
 | `signed_count` | integer | 否 | 默认：`0` |
 | `link` | string | 否 | 默认：`""` |
+| `scope_label` | string | 否 | 范围标记（全班/团员/班委等；事后移出人员后改为剩余 N 人）；默认：`""` |
 | `remark` | string | 否 | 默认：`""` |
 | `require_photo` | boolean | 否 | 默认：`false` |
 | `camera_only` | boolean | 否 | 默认：`true` |
@@ -567,6 +571,7 @@ POST /api/checkins/{checkin_id}/extend
 | `target_count` | integer | 否 | 默认：`0` |
 | `signed_count` | integer | 否 | 默认：`0` |
 | `link` | string | 否 | 默认：`""` |
+| `scope_label` | string | 否 | 范围标记（全班/团员/班委等；事后移出人员后改为剩余 N 人）；默认：`""` |
 | `remark` | string | 否 | 默认：`""` |
 | `require_photo` | boolean | 否 | 默认：`false` |
 | `camera_only` | boolean | 否 | 默认：`true` |
@@ -664,6 +669,7 @@ GET /api/checkins/{checkin_id}
 | `target_count` | integer | 否 | 默认：`0` |
 | `signed_count` | integer | 否 | 默认：`0` |
 | `link` | string | 否 | 默认：`""` |
+| `scope_label` | string | 否 | 范围标记（全班/团员/班委等；事后移出人员后改为剩余 N 人）；默认：`""` |
 | `remark` | string | 否 | 默认：`""` |
 | `require_photo` | boolean | 否 | 默认：`false` |
 | `camera_only` | boolean | 否 | 默认：`true` |
@@ -745,6 +751,7 @@ PATCH /api/checkins/{checkin_id}
 | `target_count` | integer | 否 | 默认：`0` |
 | `signed_count` | integer | 否 | 默认：`0` |
 | `link` | string | 否 | 默认：`""` |
+| `scope_label` | string | 否 | 范围标记（全班/团员/班委等；事后移出人员后改为剩余 N 人）；默认：`""` |
 | `remark` | string | 否 | 默认：`""` |
 | `require_photo` | boolean | 否 | 默认：`false` |
 | `camera_only` | boolean | 否 | 默认：`true` |
@@ -797,6 +804,85 @@ DELETE /api/checkins/{checkin_id}
 媒体类型：`application/json`；模型：`未声明`。
 
 此响应未声明字段模型，请结合接口说明与实际响应使用；不能据此认定为空响应。
+
+[通用认证与错误处理](api)
+
+---
+
+## 把某人移出这次签到范围（班委及以上）
+
+```http
+DELETE /api/checkins/{checkin_id}/targets/{student_no}
+```
+
+**访问条件：** 班委及以上
+
+事后把一个人从这次签到范围里移出，不可恢复。
+
+- 还没结束（含宽限期 / 迟到期）：删掉他的签到目标，他就不能再签；
+  已经签过的连同签到记录、照片一起删掉，结算时不会再有这个人；
+- 已结算：同时删掉结算生成的那条考勤明细，签到详情与考勤记录的计数、
+  「范围」标记一起改成剩余人数；如果签到由本场生成，考勤记录的范围也同步。
+  范围标记一律降级成「N人」（「全班/团员/班委」等 → 剩余 N 人，
+  本来就是「N人」→「N-1人」）。
+- 范围里最后一人不能删除。
+
+### 路径与查询参数
+
+| 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
+| --- | --- | --- | --- | --- |
+| `checkin_id` | path | 是 | integer | — |
+| `student_no` | path | 是 | string | — |
+
+### 响应
+
+**200 · 成功**
+
+媒体类型：`application/json`；模型：`CheckinDetailResponse`。
+
+| 字段路径 | 类型 | 必需 | 说明 / 约束 |
+| --- | --- | --- | --- |
+| `id` | integer | 是 | — |
+| `code` | string | 是 | — |
+| `mode` | string | 否 | 默认：`"fixed"` |
+| `qr_interval` | integer | 否 | 默认：`30` |
+| `title` | string | 是 | — |
+| `status` | string | 是 | — |
+| `created_by_name` | string | 否 | 默认：`""` |
+| `created_at` | string (date-time) / null | 否 | — |
+| `start_at` | string (date-time) / null | 否 | — |
+| `end_at` | string (date-time) | 是 | — |
+| `grace_minutes` | integer | 否 | 默认：`0` |
+| `late_minutes` | integer | 否 | 默认：`0` |
+| `present_until` | string (date-time) / null | 否 | 记到的截止边界（含配置宽限）；提前结束时为提前结束时刻 |
+| `close_at` | string (date-time) / null | 否 | 关闭新签到的时刻，含宽限和迟到期；弱网保护单独计算 |
+| `notify_on_start` | boolean | 否 | 默认：`true` |
+| `start_notified_at` | string (date-time) / null | 否 | — |
+| `target_count` | integer | 否 | 默认：`0` |
+| `signed_count` | integer | 否 | 默认：`0` |
+| `link` | string | 否 | 默认：`""` |
+| `scope_label` | string | 否 | 范围标记（全班/团员/班委等；事后移出人员后改为剩余 N 人）；默认：`""` |
+| `remark` | string | 否 | 默认：`""` |
+| `require_photo` | boolean | 否 | 默认：`false` |
+| `camera_only` | boolean | 否 | 默认：`true` |
+| `location` | CheckinLocationResponse / null | 否 | — |
+| `location.lat` | number | 是 | — |
+| `location.lng` | number | 是 | — |
+| `location.radius_m` | integer | 是 | — |
+| `location.name` | string | 否 | 默认：`""` |
+| `created_by_no` | string | 否 | 默认：`""` |
+| `closed_at` | string (date-time) / null | 否 | — |
+| `finalized_at` | string (date-time) / null | 否 | — |
+| `attendance_record_id` | integer / null | 否 | — |
+| `targets` | CheckinTargetResponse[] | 否 | — |
+| `targets[].student_no` | string | 是 | — |
+| `targets[].student_name` | string | 是 | — |
+| `targets[].signed_at` | string (date-time) / null | 否 | — |
+| `targets[].arrival_at` | string (date-time) / null | 否 | 本次提交采用的有效进入或上传资格时间 |
+| `targets[].distance_m` | integer / null | 否 | — |
+| `targets[].on_leave` | boolean | 否 | 默认：`false` |
+| `targets[].status` | string | 否 | 默认：`""` |
+| `targets[].photo_url` | string | 否 | 默认：`""` |
 
 [通用认证与错误处理](api)
 

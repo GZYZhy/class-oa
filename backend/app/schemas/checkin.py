@@ -107,6 +107,7 @@ class CheckinListResponse(BaseModel):
 
 
 class CheckinDetailResponse(CheckinListItem):
+    scope_label: str = Field("", description="范围标记（全班/团员/班委等；事后移出人员后改为剩余 N 人）")
     remark: str = ""
     require_photo: bool = False
     camera_only: bool = True

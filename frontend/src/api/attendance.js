@@ -69,6 +69,14 @@ export function updateAttendanceItem(recordId, studentNo, status) {
   })
 }
 
+/** 把某人移出这次考勤范围（删除他的明细行，后端同步把范围标记改成剩余人数） */
+export function removeAttendanceItem(recordId, studentNo) {
+  return request({
+    url: `/attendance/${recordId}/items/${studentNo}`,
+    method: 'delete'
+  })
+}
+
 /** 删除一条考勤记录（含明细）。签到生成的记录会连签到一起删 */
 export function deleteAttendance(id) {
   return request({ url: `/attendance/${id}`, method: 'delete' })

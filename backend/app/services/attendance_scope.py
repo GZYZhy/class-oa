@@ -14,6 +14,15 @@ def manual_scope(scope: str, total: int) -> str:
     return f"{total}人"
 
 
+def scope_label_for_remaining(remaining_count: int) -> str:
+    """有人被事后移出范围后的标准标签
+
+    范围集合已经不再是发起时那一批人，不能再叫「全班 / 团员 / 班委」，
+    直接报剩余人数；两个模块（点名与签到）共用这一条口径。
+    """
+    return f"{remaining_count}人"
+
+
 def target_scope(db, numbers) -> str:
     selected = set(numbers)
     roster = db.query(Student.student_no, Student.political_status).all()

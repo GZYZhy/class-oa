@@ -2545,6 +2545,33 @@ console.log('\n▶ QQ 头像开关：默认照片逻辑，开启后才拉取一�
     header.includes('props.info.avatar'), '未开启时没有 qq_avatar，自动使用个人档案照片')
 }
 
+console.log('\n▶ 考勤与签到明细：事后把人移出范围（降级成 N 人、最后一人不可删）')
+{
+  const att = readFileSync(`${ROOT}/src/views/Attendance.vue`, 'utf8')
+  const chk = readFileSync(`${ROOT}/src/components/CheckinDetailDialog.vue`, 'utf8')
+  const attApi = readFileSync(`${ROOT}/src/api/attendance.js`, 'utf8')
+  const chkApi = readFileSync(`${ROOT}/src/api/checkin.js`, 'utf8')
+  check(att.includes('removeAttendanceItem') && att.includes("label=\"操作\""),
+    '点名明细有「操作」列与删除入口')
+  check(att.includes('此操作不可修改、不可恢复') && att.includes('ElMessageBox.confirm'),
+    '点名删除前弹不可恢复确认')
+  check(att.includes('范围里最后一位同学不能删除') && att.includes('(detail.items?.length || 0) <= 1'),
+    '点名最后一人禁用删除并拦截')
+  check(/范围标记会改为「\$\{remaining\}人」/.test(att), '确认文案说明范围标记改成剩余人数')
+  check(chk.includes('removeCheckinTarget') && chk.includes("label=\"操作\""),
+    '签到明细有「操作」列与删除入口')
+  check(chk.includes('此操作不可修改、不可恢复') && chk.includes('ElMessageBox.confirm'),
+    '签到删除前弹不可恢复确认')
+  check(chk.includes('范围里最后一位同学不能删除') && chk.includes('(detail.targets?.length || 0) <= 1'),
+    '签到最后一人禁用删除并拦截')
+  check(chk.includes('结算后的出勤状态') && chk.includes('不能再签到'),
+    '签到确认文案区分已签 / 未签 / 已结算三种情形')
+  check(attApi.includes("url: `/attendance/${recordId}/items/${studentNo}`") &&
+    attApi.includes("method: 'delete'"), '前端调用点名移出接口（DELETE）')
+  check(chkApi.includes("url: `/checkins/${id}/targets/${studentNo}`") &&
+    chkApi.includes("method: 'delete'"), '前端调用签到移出接口（DELETE）')
+}
+
 console.log('\n▶ 扫描资源后台静默预加载：不阻塞、不重复下载')
 {
   const app = readFileSync(`${ROOT}/src/App.vue`, 'utf8')

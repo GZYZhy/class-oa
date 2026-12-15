@@ -240,6 +240,20 @@
             </el-select>
           </template>
         </el-table-column>
+        <el-table-column label="操作" width="80" align="center">
+          <template #default="{ row }">
+            <el-button
+              link
+              type="danger"
+              size="small"
+              :disabled="detailSaving || !detailCanManage || (detail.items?.length || 0) <= 1"
+              :loading="detailRemoving === row.student_no"
+              @click="removeItem(row)"
+            >
+              删除
+            </el-button>
+          </template>
+        </el-table-column>
       </el-table>
       <template #footer>
         <!-- 只导这一次点名：抬头有日期/范围/应到实到，下面逐人状态 -->
@@ -298,6 +312,7 @@ import {
   deleteAttendance,
   getAttendance,
   getAttendanceOverview,
+  removeAttendanceItem,
   updateAttendanceItem,
   updateAttendanceRemark
 } from '@/api/attendance'
@@ -354,6 +369,7 @@ const importVisible = ref(false)
 const detailVisible = ref(false)
 const detailLoading = ref(false)
 const detailSaving = ref(false)
+const detailRemoving = ref('')
 const detailExporting = ref(false)
 const detail = ref({ items: [], call_date: '', scope: '' })
 
@@ -541,6 +557,42 @@ async function changeStatus(item, status) {
     ElMessage.error(errText(e, '修改失败'))
   } finally {
     detailSaving.value = false
+  }
+}
+
+const STATUS_TEXT = { present: '到', late: '迟到', leave: '请假', absent: '无应答' }
+
+/**
+ * 把一个人从这次考勤范围里移除（不是改成无应答，而是本次不应算他）
+ *
+ * 不可恢复：确认后他的明细行被删、范围标记改成剩余人数；签到结算生成的考勤
+ * 由签到明细自己的入口处理，后端也会拦住这里。
+ */
+async function removeItem(item) {
+  if (!detailCanManage.value) return ElMessage.warning('只有管理员或这场点名的发起者可以移出范围')
+  if ((detail.value.items?.length || 0) <= 1) return ElMessage.warning('范围里最后一位同学不能删除')
+  const name = item.student_name ? `${item.student_name}（${item.student_no}）` : item.student_no
+  const remaining = Math.max(0, (detail.value.items?.length || 0) - 1)
+  const statusText = STATUS_TEXT[item.status] || item.status || ''
+  try {
+    await ElMessageBox.confirm(
+      `确定把「${name}」从本次考勤范围中移除吗？他当前的明细（${statusText}）会被删除，`
+      + `范围标记会改为「${remaining}人」。此操作不可修改、不可恢复。`,
+      '移出考勤范围',
+      { confirmButtonText: '确定删除', cancelButtonText: '取消', type: 'warning' }
+    )
+  } catch {
+    return
+  }
+  detailRemoving.value = item.student_no
+  try {
+    detail.value = await removeAttendanceItem(detail.value.id, item.student_no)
+    ElMessage.success('已移出考勤范围')
+    fetchList()
+  } catch (e) {
+    ElMessage.error(errText(e, '移出范围失败'))
+  } finally {
+    detailRemoving.value = ''
   }
 }
 
