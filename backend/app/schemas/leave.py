@@ -45,6 +45,7 @@ class LeaveRequestResponse(BaseModel):
     destination: str = ""
     destination_phone: str = ""
     proof_original_name: Optional[str] = None
+    proof_raw_name: Optional[str] = Field(None, description="保留的处理前原图下载名，仅管理员可下载")
     # 代理请假（班委代提）：批号非空就说明这条不是本人交的 —— 本人不能改/撤，
     # 证明材料也不对本人开放。前端据此在「我的记录」里打「代理」标记
     batch_no: str = ""

@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..services.scan_original_service import save_original, original_info, original_response, remove_with_original
 from ..config import BASE_DIR, settings
 from ..utils.attachments import MAX_ATTACHMENT_BYTES
 from ..database import get_db
@@ -99,7 +100,7 @@ def _safe_license_name(original: str) -> str:
     return f"{uuid.uuid4().hex}{ext}"
 
 
-async def _save_license(license_file: UploadFile) -> str:
+async def _save_license(license_file: UploadFile, original: UploadFile | None = None) -> str:
     """校验并落盘一份行驶证，返回存盘文件名（提交与修改共用）"""
     if not license_file.filename:
         raise HTTPException(status_code=400, detail="请上传行驶证")
@@ -112,6 +113,11 @@ async def _save_license(license_file: UploadFile) -> str:
         )
     with open(EV_PASS_DIR / safe_name, "wb") as f:
         f.write(content)
+    try:
+        await save_original(EV_PASS_DIR, safe_name, original)
+    except BaseException:
+        remove_with_original(EV_PASS_DIR, safe_name)
+        raise
     return safe_name
 
 
@@ -145,6 +151,7 @@ def _to_response(db: Session, req: EvPassRequest) -> dict:
         "brand": req.brand,
         "plate_number": req.plate_number,
         "license_original_name": req.license_original_name,
+        "license_raw_name": (original_info(EV_PASS_DIR, req.license_file) or {}).get("name"),
         "status": req.status,
         "created_at": req.created_at,
         "reviewer_name": req.reviewer_name,
@@ -206,6 +213,7 @@ async def submit_application(
     brand: str = Form(..., min_length=1, max_length=100, description="电动车品牌"),
     plate_number: str = Form(..., min_length=1, max_length=50, description="车牌号"),
     license_file: UploadFile = File(..., description="行驶证照片（图片或 PDF）"),
+    license_original: UploadFile | None = File(None, description="扫描处理前的原图，仅管理员可下载"),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
     ip: str = Depends(get_client_ip),
@@ -215,7 +223,7 @@ async def submit_application(
     if not student:
         raise HTTPException(status_code=400, detail="未找到学生信息")
 
-    safe_name = await _save_license(license_file)
+    safe_name = await _save_license(license_file, license_original)
 
     req = EvPassRequest(
         student_id=student.id,
@@ -301,6 +309,7 @@ async def update_application(
     plate_number: str = Form(..., min_length=1, max_length=50, description="车牌号"),
     # 不传就是「行驶证不动」；传了就把旧的换成新的（旧文件提交成功后删掉）
     license_file: UploadFile | None = File(None),
+    license_original: UploadFile | None = File(None, description="扫描处理前的原图"),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
     ip: str = Depends(get_client_ip),
@@ -326,9 +335,11 @@ async def update_application(
             detail="该申请已受理，需要修改请联系班委先撤回受理",
         )
 
+    if license_original is not None and license_file is None:
+        raise HTTPException(400, "原图必须与行驶证一同提交")
     old_license = req.license_file
     if license_file is not None:
-        req.license_file = await _save_license(license_file)
+        req.license_file = await _save_license(license_file, license_original)
         req.license_original_name = license_file.filename
 
     req.brand = brand.strip()
@@ -347,7 +358,7 @@ async def update_application(
     # 提交成功了再删旧行驶证：反过来的话 commit 一失败，学生手里就只剩一条指着
     # 不存在文件的记录（照 approve 里「先落签字再改状态」的次序）
     if license_file is not None and old_license and old_license != req.license_file:
-        (EV_PASS_DIR / Path(old_license).name).unlink(missing_ok=True)
+        remove_with_original(EV_PASS_DIR, Path(old_license).name)
     db.refresh(req)
     if was_correcting:
         settle_topic(db, f"evpass:{req.id}")
@@ -386,7 +397,7 @@ def delete_application(
     db.delete(req)
     db.commit()
     if license_name:
-        (EV_PASS_DIR / Path(license_name).name).unlink(missing_ok=True)
+        remove_with_original(EV_PASS_DIR, Path(license_name).name)
     # 单子撤了，管理员收件箱里那条待办也就作废了（topic 是字符串，记录删了照样对得上）
     settle_topic(db, f"evpass:{req.id}")
     return {"ok": True}
@@ -858,6 +869,7 @@ def reject_application(
 def admin_license(
     req_id: int,
     download: bool = Query(False, description="true=作为附件下载，false=浏览器内预览"),
+    original: bool = Query(False, description="下载处理前原图，仅管理员可用"),
     user: User = Depends(committee_required),
     db: Session = Depends(get_db),
     ip: str = Depends(get_client_ip),
@@ -867,9 +879,16 @@ def admin_license(
     是 PDF 就盖隐写水印（来源码 evl，file_id 指向 ev_pass_requests.id），
     令牌记的是下这份文件的人。照片按原字节发。预览与下载分开记 action。
     """
+    if original and user.role != "admin":
+        raise HTTPException(403, "只有管理员可下载原图")
     req = db.query(EvPassRequest).filter(EvPassRequest.id == req_id).first()
     if not req:
         raise HTTPException(status_code=404, detail="申请不存在")
+    if original:
+        response = original_response(EV_PASS_DIR, req.license_file)
+        log_user_file_access(db, user, source="evpass_license", file_id=req.id, file_title="处理前原图", action="download", ip=ip)
+        db.commit()
+        return response
     if not req.license_file:
         raise HTTPException(status_code=404, detail="没有行驶证文件")
     file_path = EV_PASS_DIR /Path(req.license_file).name

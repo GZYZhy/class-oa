@@ -278,6 +278,9 @@ def _check_questions(items: list[CollectionQuestionIn]) -> list[dict]:
                 raise HTTPException(
                     status_code=400, detail=f"第 {index} 题的白化策略不支持"
                 )
+            # 兼容旧客户端，但不再保留「强制处理」语义；当前仅开启/关闭两种状态。
+            if whiten_mode == "force":
+                whiten_mode = "prompt"
             camera_only = bool(item.camera_only)
         else:
             whiten_mode, camera_only = "off", False

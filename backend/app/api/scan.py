@@ -81,6 +81,7 @@ def _run(data: bytes, strength: str, crop: bool) -> Response:
 @router.post(
     "/enhance",
     summary="扫描件增强：自动裁边 + 去阴影变白",
+    deprecated=True,
     response_class=Response,
     responses={200: _BINARY_200},
 )
@@ -94,7 +95,9 @@ def enhance_scan(
     crop: bool = Query(True, description="是否自动裁边（关掉就只做白化）"),
     _user: User = Depends(get_current_user),
 ):
-    """需要登录；Cookie 会话和 Bearer 令牌均可，令牌权限取签发范围与账号角色中较低者。
+    """已弃用，仅为兼容性保留。新页面使用浏览器本地扫描处理。
+
+    需要登录；Cookie 会话和 Bearer 令牌均可，令牌权限取签发范围与账号角色中较低者。
 
     返回 image/jpeg 二进制而不是 JSON，前端拿 blob 直接 `URL.createObjectURL`。
     判定结果在响应头：`X-Scan-Cropped` 为 1 表示找到纸面并做了透视矫正，
@@ -106,6 +109,7 @@ def enhance_scan(
 @router.post(
     "/whiten",
     summary="扫描件提亮：只去阴影变白，不动画面几何",
+    deprecated=True,
     response_class=Response,
     responses={200: _BINARY_200},
 )
@@ -118,10 +122,11 @@ def whiten_scan(
     ),
     _user: User = Depends(get_current_user),
 ):
-    """需要登录。只做背景归一化，不找纸边、不透视矫正、不裁切，输出尺寸与原图一致。
+    """已弃用，仅为兼容性保留。新页面使用浏览器本地扫描处理。
 
-    和 `/enhance?crop=false` 效果相同，单独开一个是为了前端的「只提亮」按钮不用
-    再传一个 false —— 少一个可以传错的参数。
+    需要登录。只做背景归一化，不找纸边、不透视矫正、不裁切，输出尺寸与原图一致。
+
+    与 `/enhance?crop=false` 效果相同，保留独立路径以兼容旧客户端。
 
     返回 image/jpeg 二进制，`X-Scan-Strength` 是实际生效的档位。这个接口不看纸色、
     不会把 normal 自动降成 preserve（那一步依赖裁边后才知道的纸面区域），要保色
@@ -130,9 +135,9 @@ def whiten_scan(
     return _run(_read_upload(file), strength, crop=False)
 
 
-@router.get("/strengths", summary="可用的白化档位", response_model=StrengthList)
+@router.get("/strengths", summary="可用的白化档位", response_model=StrengthList, deprecated=True)
 def list_strengths(_user: User = Depends(get_current_user)):
-    """档位清单，供前端做下拉框；带默认项标记，省得前端再硬编码一份对不上的。"""
+    """已弃用，仅为兼容性保留。旧客户端的白化档位清单，新页面不再调用。"""
     labels = {
         "light": "轻柔：只压一层阴影，适合本来就很白净的纸",
         "normal": "标准：常规白纸首选",

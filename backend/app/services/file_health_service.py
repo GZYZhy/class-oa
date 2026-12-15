@@ -290,19 +290,31 @@ def _collect(
     for row in query(Resource).all():
         add("resources", row.file_name, f"资料「{row.name}」", "文件")
 
+    def add_scan_original(domain, directory, stored, subject):
+        if not stored:
+            return
+        for suffix in (".original", ".original.json"):
+            name = Path(stored).name + suffix
+            if (directory / name).is_file():
+                add(domain, name, subject, "处理前原图" if suffix == ".original" else "原图文件名")
+
     for row in query(LeaveRequest).all():
         subject = f"请假申请 #{row.id}"
         add("leaves", row.proof_file, subject, "辅助证明")
+        add_scan_original("leaves", LEAVE_DIR, row.proof_file, subject)
         add("leaves", row.advisor_sign_file, subject, "班导师签字图")
 
     for row in query(EvPassRequest).all():
         subject = f"电动车通行证 #{row.id}"
         add("ev_passes", row.license_file, subject, "行驶证")
+        add_scan_original("ev_passes", EV_PASS_DIR, row.license_file, subject)
         add("ev_passes", row.sign_file, subject, "经办班委签字图")
 
     for row in query(CertificateRequest).all():
         subject = f"证明开具 #{row.id}"
         add_json("cert_attachments", row.attachments, subject, "申请附件")
+        for name in _json_files(row.attachments, "file") or []:
+            add_scan_original("cert_attachments", CERT_ATTACH_DIR, name, subject)
         add("cert_results", row.result_file, subject, "成品 PDF")
 
     for row in query(CheckinTarget).all():

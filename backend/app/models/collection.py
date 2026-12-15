@@ -146,7 +146,7 @@ class CollectionQuestion(Base):
     # 这个接口，所以这里不需要任何处理逻辑，只是把出卷人的意图带给答题页。
     whiten_mode = Column(
         String(10), nullable=False, default="prompt", server_default=text("'prompt'"),
-        comment="图片题白化策略：off=不开启 / prompt=由提交人逐张选 / force=强制开启",
+        comment="图片题扫描开关：off=关闭 / prompt=开启（兼容历史 force）",
     )
     camera_only = Column(
         Boolean, nullable=False, default=False, server_default=text("0"),
