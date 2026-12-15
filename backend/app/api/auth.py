@@ -17,7 +17,7 @@ from ..config import (
     smtp_enabled,
     turnstile_ready,
 )
-from ..database import get_db
+from ..database import SessionLocal, get_db
 from ..models import AccessToken, AccountEvent, IpBan, Student, User
 from ..schemas import (
     AccountEventResponse,
@@ -33,6 +33,7 @@ from ..schemas.auth import (
     EmailNotifyRequest,
     LoginRequest,
     ChangePasswordRequest,
+    QqAvatarSettingRequest,
     SetInitialPasswordRequest,
     UserInfoResponse,
     WebhookSettingRequest,
@@ -218,9 +219,9 @@ def build_user_info(db: Session, user: User, student: Student | None) -> UserInf
     """
     # 学生账号没有学生记录时（理论上不会发生）student 为 None，这里一并兜住
     file_name = user.avatar if user.is_external else _student_avatar_name(student)
+    # 默认开关关闭，不访问 QQ 镜像；只有开启且已经拉到并缓存过头像时，顶栏才用 QQ 头像
     qq = qq_avatar_service.normalize_qq(student.qq) if student and not user.is_external else None
-    if qq:
-        qq_avatar_service.prefetch_avatar(qq)
+    qq_version = qq_avatar_service.version(qq) if (qq and user.qq_avatar_enabled) else None
     return UserInfoResponse(
         student_no=user.student_no,
         name=account_name(db, user),
@@ -228,8 +229,7 @@ def build_user_info(db: Session, user: User, student: Student | None) -> UserInf
             f"/api/auth/avatar?u={user.student_no}&v={file_name}" if file_name else None
         ),
         qq_avatar=(
-            f"/api/auth/qq-avatar?u={user.student_no}&v={qq_avatar_service.avatar_hash(qq)}"
-            if qq else None
+            f"/api/auth/qq-avatar?u={user.student_no}&v={qq_version}" if qq_version else None
         ),
         class_name=student.class_name if student else None,
         role=user.role or "student",
@@ -535,29 +535,104 @@ def my_avatar(
     )
 
 
+def _my_qq(db: Session, user: User):
+    """当前账号有效且已开启开关时的 QQ 号；否则 None"""
+    if user.is_external or not user.qq_avatar_enabled:
+        return None
+    student = _student_of(db, user)
+    return qq_avatar_service.normalize_qq(student.qq) if student else None
+
+
+def _schedule_qq_retry(student_no: str, qq: str) -> None:
+    """首次拉取失败后后台重试；重试次数用尽仍失败，就静默把开关关上"""
+    def disable():
+        db = SessionLocal()
+        try:
+            current = db.query(User).filter(User.student_no == student_no).first()
+            if current and current.qq_avatar_enabled:
+                current.qq_avatar_enabled = False
+                db.commit()
+        finally:
+            db.close()
+
+    qq_avatar_service.retry_in_background(qq, on_exhausted=disable)
+
+
 @router.get("/qq-avatar", summary="当前用户右上角的 QQ 镜像头像")
 def my_qq_avatar(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
     u: str = "",
 ):
-    """只读取当前学生的 QQ，不接收目标 QQ 或学生标识。失败返回 404，前端回退照片。
+    """只读取当前账号已缓存的 QQ 头像，不接收目标 QQ 或学生标识。
 
     u 与当前会话账号不符时 404（见 _avatar_request_matches），避免旧标签页把
-    别人头像缓存到这个 URL 上。
-    首次使用会向镜像服务登记 QQ 与 SHA-256 映射，成功缓存一小时，失败缓存五分钟。
-    与学生档案照片、点名照片无关；域外账号继续使用原头像。
+    别人头像缓存到这个 URL 上。开关未开启或还没拉到过头像时也返回 404，
+    前端回退到个人档案照片。
     """
     if not _avatar_request_matches(u, user):
         raise HTTPException(status_code=404, detail="QQ头像暂不可用，请使用原头像")
-    student = None if user.is_external else _student_of(db, user)
-    avatar = qq_avatar_service.get_avatar(student.qq if student else None)
+    qq = _my_qq(db, user)
+    avatar = qq_avatar_service.cached(qq) if qq else None
     if not avatar:
         raise HTTPException(status_code=404, detail="QQ头像暂不可用，请使用原头像")
     data, media_type = avatar
     return Response(data, media_type=media_type, headers={
         "Cache-Control": "private, max-age=600", "X-Content-Type-Options": "nosniff",
     })
+
+
+@router.get("/qq-avatar-setting", summary="读取我的 QQ 头像设置")
+def get_qq_avatar_setting(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """返回开关状态与个人档案里登记的 QQ（给前端显示提示文案）"""
+    student = None if user.is_external else _student_of(db, user)
+    qq = qq_avatar_service.normalize_qq(student.qq) if student else None
+    return {"enabled": bool(user.qq_avatar_enabled), "qq": qq or ""}
+
+
+@router.put("/qq-avatar-setting", summary="保存我的 QQ 头像设置")
+def set_qq_avatar_setting(
+    data: QqAvatarSettingRequest,
+    user: User = Depends(require_cookie_auth),
+    db: Session = Depends(get_db),
+):
+    """开启时立即向镜像拉取一次并缓存；失败则后台重试，多次失败静默关闭开关"""
+    if not data.enabled:
+        user.qq_avatar_enabled = False
+        db.commit()
+        return {"message": "已关闭，将使用个人档案照片"}
+
+    student = None if user.is_external else _student_of(db, user)
+    qq = qq_avatar_service.normalize_qq(student.qq) if student else None
+    if not qq:
+        raise HTTPException(
+            status_code=400,
+            detail="个人档案中还没有登记有效的 QQ 号，请先在「基本信息」修改申请中填写 QQ",
+        )
+    user.qq_avatar_enabled = True
+    db.commit()
+    if qq_avatar_service.fetch_now(qq):
+        return {"message": "已开启，已获取 QQ 头像"}
+    _schedule_qq_retry(user.student_no, qq)
+    return {"message": "已开启，头像服务有点慢，正在后台重试"}
+
+
+@router.post("/qq-avatar/refresh", summary="重新获取 QQ 镜像头像")
+def refresh_qq_avatar(
+    user: User = Depends(require_cookie_auth),
+    db: Session = Depends(get_db),
+):
+    """用户主动点刷新按钮：立即重新拉一次；失败进入与其他路径相同的后台重试"""
+    qq = _my_qq(db, user)
+    if not qq:
+        raise HTTPException(status_code=400, detail="请先开启「使用 QQ 头像」")
+    if qq_avatar_service.fetch_now(qq):
+        return {"message": "头像已更新"}
+    _schedule_qq_retry(user.student_no, qq)
+    return {"message": "头像服务有点慢，正在后台重试"}
 
 
 @router.post("/set-initial-password", summary="首次登录设置密码（无需原密码）")

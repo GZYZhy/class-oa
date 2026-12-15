@@ -199,3 +199,22 @@ export function disableTwoFactor(data) {
 export function regenerateRecoveryCodes(data) {
   return request({ url: '/auth/2fa/recovery/regenerate', method: 'post', data })
 }
+
+/* ---------- QQ 镜像头像 ----------
+ * 默认关闭，顶栏用个人档案照片；用户主动打开开关或点刷新时才去镜像拉一次并缓存。
+ */
+
+/** 我的 QQ 头像设置：{ enabled, qq }（qq 是个人档案里登记的 QQ，没登记为空串） */
+export function getQqAvatarSetting() {
+  return request({ url: '/auth/qq-avatar-setting', method: 'get' })
+}
+
+/** 保存开关；开启时后端会立即拉取一次头像 */
+export function setQqAvatarSetting(enabled) {
+  return request({ url: '/auth/qq-avatar-setting', method: 'put', data: { enabled } })
+}
+
+/** 重新拉取 QQ 头像（开关旁的刷新按钮） */
+export function refreshQqAvatar() {
+  return request({ url: '/auth/qq-avatar/refresh', method: 'post' })
+}

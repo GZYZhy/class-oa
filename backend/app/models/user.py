@@ -75,6 +75,12 @@ class User(Base):
     # ---------- 以下几列仅域外账号用 ----------
     # 展示用户名：同时用作姓名、水印名、日志操作人、通知/公告发布人。
     # 学生账号留空，姓名仍从学生表实时取，这样学生改了名字各处能跟着变
+    # 是否使用个人档案 QQ 的镜像头像。默认关闭：未开启时顶栏只用个人档案照片，
+    # 也不会访问镜像服务。开启/刷新时拉取一次并缓存到 data/qq_avatars
+    qq_avatar_enabled = Column(
+        Boolean, nullable=False, default=False, server_default=text("0"),
+        comment="是否在顶栏使用个人档案 QQ 的镜像头像",
+    )
     display_name = Column(String(50), nullable=True, comment="域外账号展示名，学生账号为空")
     # 头像的裸文件名（与 Student.gaokao_photo 同样只存文件名，不存路径）
     avatar = Column(String(200), nullable=True, comment="域外账号头像文件名，学生账号为空")

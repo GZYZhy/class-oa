@@ -364,6 +364,9 @@
                 </el-form>
               </div>
 
+              <!-- QQ 头像开关：默认用个人档案照片，打开后到镜像拉取 QQ 头像并缓存 -->
+              <QqAvatarSetting />
+
               <!-- 访问令牌：同样是「账号安全」范畴（拿到令牌等于拿到你的账号），
                    所以和修改密码放同一个 tab。组件自己是折叠的，平时不占地方。
                    三块之间不再加 el-divider：折叠项自带分隔线，再加一道就成了双线 -->
@@ -765,6 +768,7 @@ import SignaturePadDialog from '@/components/SignaturePadDialog.vue'
 import Watermark from '@/components/Watermark.vue'
 import { useWatermark } from '@/composables/useWatermark'
 import AccessTokenSetting from '@/components/AccessTokenSetting.vue'
+import QqAvatarSetting from '@/components/QqAvatarSetting.vue'
 import AccountEventTag from '@/components/AccountEventTag.vue'
 import PasskeySetting from '@/components/PasskeySetting.vue'
 import TwoFactorSetting from '@/components/TwoFactorSetting.vue'
