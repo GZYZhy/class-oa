@@ -140,6 +140,11 @@ export default defineConfig(({ mode }) => ({
       '@': fileURLToPath(new URL('./src', import.meta.url))
     }
   },
+  // Worker 只在第一次扫描时创建。若届时才发现这些依赖，Vite 会重新预打包并
+  // 整页刷新，丢失正在处理的文件。启动时就纳入优化，避免扫描中途重载。
+  optimizeDeps: {
+    include: ['@aiif/docscan', 'onnxruntime-web/wasm']
+  },
   server: {
     port: 5173,
     proxy: {

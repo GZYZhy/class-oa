@@ -98,7 +98,7 @@ export function questionsFromCollection(collection) {
     max_choices: question.max_choices || 2,
     max_files: question.max_files || 3,
     // 老题后端给的是 off，照抄即可；不要在这里「补成默认值」，那等于偷偷改了卷子
-    whiten_mode: question.whiten_mode || 'off',
+    whiten_mode: question.whiten_mode && question.whiten_mode !== 'off' ? 'prompt' : 'off',
     camera_only: !!question.camera_only
   }))
   return questions.length ? questions : [blankQuestion()]

@@ -1,3 +1,4 @@
+import { appendCertificateMaterials } from '@/utils/scanOriginal'
 import request, { progressHandler } from '@/utils/request'
 
 /**
@@ -23,9 +24,7 @@ export function submitCertificate(data, onProgress) {
   formData.append('extra_request', data.extra_request || '')
   formData.append('confirmed', 'true')
   if (data.files) {
-    data.files.forEach((f) => {
-      formData.append('attachments', f)
-    })
+    appendCertificateMaterials(formData, data.files)
   }
   return request({
     url: '/certificates',
@@ -50,7 +49,7 @@ export function updateCertificate(id, data, onProgress) {
   formData.append('content', data.content || '')
   formData.append('extra_request', data.extra_request || '')
   if (data.files && data.files.length) {
-    data.files.forEach((f) => formData.append('attachments', f))
+    appendCertificateMaterials(formData, data.files)
   }
   return request({
     url: `/certificates/${id}`,

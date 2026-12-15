@@ -34,6 +34,7 @@
                 :multiple="true"
                 :limit="maxCount"
                 :on-change="handleFileChange"
+                :on-preview="previewUploadFile"
                 :on-exceed="handleExceed"
                 :accept="acceptTypes"
               >
@@ -128,6 +129,7 @@
 </template>
 
 <script setup>
+import { previewUploadFile } from '@/utils/uploadPreview'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { ref, reactive, onMounted } from 'vue'
 import { syncRecordTab } from '@/composables/recordTab'

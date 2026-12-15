@@ -1,15 +1,14 @@
 import { ref } from 'vue'
-import { enhanceFile, shouldWhitenPhoto } from '@/utils/imageWhiten'
+import { enhanceFile, canScanPhoto } from '@/utils/imageWhiten'
 
 /**
- * 「默认裁边 + 提亮，但留一个切回原图的口子」
+ * 上传材料的本机扫描确认与原图回退。
  *
- * 请假证明、行驶证、证明依据都是这个模式：选完图先自动跑一遍处理，同时把原图
- * 留着；用户看着缩略图觉得不对（纸边没找对、裁掉了内容），随时能切回去。切回去
+ * 请假证明、行驶证、证明依据选择图片后进入扫描弹窗，确认处理或直接使用原图。
+ * 原图始终保留；用户看着缩略图觉得不对时仍能切回去。切回去
  * 用的是**没处理也没压缩**的那一份，不是处理过的残次品。
  *
- * 走的是带裁边的 /scan/enhance：办件材料交上去要像扫描件，桌面背景和倾斜角度
- * 一并处理掉，只压背景不够。
+ * 后端扫描 API 只作兼容保留，页面不自动调用后端兜底。
  *
  * 一个实例管一个文件。多文件的页面（证明依据最多 5 个）就一个文件一个实例，
  * 别想着用一个实例管一堆 —— 那样就没法逐张切了。
@@ -23,8 +22,11 @@ export function useWhitenFile() {
   const useWhiten = ref(false)
   /** 正在跑提亮 */
   const whitening = ref(false)
+  let generation = 0
 
   function reset() {
+    generation++
+    whitening.value = false
     origin.value = null
     whitened.value = null
     useWhiten.value = false
@@ -41,14 +43,13 @@ export function useWhitenFile() {
    */
   async function accept(file, strength = 'normal', onProgress) {
     reset()
+    const current = generation
     origin.value = file
-    // PNG/WebP/GIF 可能是透明底电子签名，送进服务端会变成黑底，这里直接放过。
-    // 注意判断的是**原始文件**的类型：enhanceFile 内部会先压成 JPEG，压过之后
-    // 就分不出是不是透明底了
-    if (!shouldWhitenPhoto(file)) return file
+    if (!canScanPhoto(file)) return file
     whitening.value = true
     try {
       const result = await enhanceFile(file, strength, onProgress)
+      if (current !== generation) return file
       if (result) {
         whitened.value = result
         useWhiten.value = true
@@ -56,7 +57,7 @@ export function useWhitenFile() {
       }
       return file
     } finally {
-      whitening.value = false
+      if (current === generation) whitening.value = false
     }
   }
 

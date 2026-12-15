@@ -123,7 +123,7 @@ server {
     ssl_certificate     /path/fullchain.pem;
     ssl_certificate_key /path/privkey.pem;
 
-    client_max_body_size 170m;    # 请求总大小；同时核对容器与业务单文件限制
+    client_max_body_size 520m;    # 请求总大小；同时核对容器与业务单文件限制
 
     location / {
         proxy_pass http://127.0.0.1:8080;
@@ -178,7 +178,7 @@ server {
 | `SMTP_HOST` / `SMTP_USER` / `SMTP_PASSWORD` / `SMTP_SECURITY` | 邮件通知与邮箱验证码 |
 | `CAPTCHA_MODE` | 人机验证方式：`captcha`（默认，字符图 + 语音）/ `slider`（拖动拼图）/ `turnstile` |
 | `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile 的两个 Key，仅 `CAPTCHA_MODE=turnstile` 时用；两个都必须有 |
-| `HEAD_INJECT` | 原样插入每页 `<head>`，放统计或第三方脚本；非空时启动脚本会自动放宽 CSP 的 `script-src` |
+| `HEAD_INJECT` | 原样插入每页 `<head>`，放统计或第三方脚本；不自动放宽 CSP，同源脚本直接可用，外部来源需显式配置 |
 | `SCHEDULE_GEO_TITLES` | Apple 日历结构化地点的「坐标 → 名称」映射（JSON 数组），留空则使用日程的地点文本 |
 | `DATABASE_URL` | 默认 SQLite；也可指向 MySQL |
 | `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | 浏览器推送签名 |
@@ -373,7 +373,7 @@ for i in 1 2 3 4 5; do docker compose pull && break; sleep 5; done
 应当返回 401；如果返回 200，说明响应被缓存了。
 
 **上传大附件失败**
-宿主机 nginx 与容器内的 `client_max_body_size` 都要够大（默认 170M）。
+宿主机 nginx 与容器内的 `client_max_body_size` 都要够大（默认 520M）。
 超时类错误同时检查 `proxy_read_timeout`。
 
 **时间不对**
@@ -442,3 +442,24 @@ FOOTER_VISITS_ENABLED=true
 访问量是近 31 天按小时保留的页面打开与业务接口请求次数，非独立访客数；前端静态文件请求不在计数范围。显示文字为「本月访问」，悬停说明具体统计口径。数据不逐次写数据库，内存累计后每分钟原子保存至 `data/backend/site-visits.json`（容器内 `data/site-visits.json`），正常退出时再保存；备份时保留该文件。异常断电可能损失最后一分钟的数据。
 
 当前 Docker 启动命令为单进程，与该文件计数实现配套；不要直接增加多个 worker 或让多个后端实例共用统计文件。多班级实例应各自使用独立数据目录。统计读取失败时前端保留业务页面，不展示伪造的访问数字。
+
+
+## 扫描运行库的 CDN 与 CSP
+
+浏览器扫描使用锁定的 `@aiif/docscan@0.1.1` 与 `onnxruntime-web@1.31.1`。核心模块随前端构建；模型、OpenCV 和 WASM 按 `cdn.jsdmirror.com → cdn.jsdmirror.cn → cdn.bring.cool → jsd.onmicrosoft.cn → cdn.jsdelivr.net` 加载。所有镜像共用 SHA-384 摘要，摘要由 `frontend/scripts/scan-assets.mjs` 从 lockfile 安装的包生成；只缓存通过校验的字节。不能为某个失败镜像取消校验。
+
+前端 `security-headers.conf` 的 `connect-src` 已加入上述域名对应的 `/npm/@aiif/docscan@0.1.1/` 和 `/npm/onnxruntime-web@1.31.1/` 路径；`script-src` 不新增镜像、`blob:` 或内联权限。经验证的 OpenCV 在后台线程运行，复用现有地图所需的 `unsafe-eval`。使用单线程 WASM，不需要全站启用 COOP/COEP。
+
+**若宿主机反代隐藏上游 CSP 并另设策略，升级时必须同步这些 `connect-src` 路径，同时保留原来的 `frame-ancestors` 嵌入白名单。** 不要只改容器然后假定宿主机已生效，也不要追加一份更宽 CSP 试图覆盖旧策略（浏览器会同时执行各策略）。修改后校验 Nginx、重载，并在公网检查响应头与实际扫描。
+
+`HEAD_INJECT` 不再自动放开 `unsafe-inline` 或任意 HTTPS 脚本。同源统计脚本无需修改策略；确需内联脚本时应单独配置 nonce/哈希。1班的既有统计、回放及控制台嵌入应在上线验收中继续验证。
+
+升级扫描依赖时需同时更新 npm 精确版本、资源生成脚本的版本表和 CSP 路径，执行 `npm ci`、`node scripts/scan-assets.mjs`、构建及扫描专项验证。第三方许可与声明随站点保留在 `/licenses/scan-runtime.txt`。
+
+QQ 镜像头像由后端请求固定的 `gravatar.cdn.xzzo.cn`，前端只请求本站当前用户头像接口，无需新增跨域脚本权限。首次登记会向镜像提供 QQ 号；头像缓存仅在进程内存，成功一小时、失败五分钟，不额外写数据库。镜像失败或返回默认占位图时回退到原照片。
+
+### 办件处理图片的原图管理
+
+办件采用处理后的图片时，原始文件以同目录 `.original` 与 `.original.json` 配对保存，无需数据库迁移。备份应覆盖整个附件目录；替换、撤销、学生删除与文件体检均同步处理配对文件。只有管理员可下载处理前原图，下载列表以「（原图）」区分；办件附件导出也包含对应原图。历史材料不补造副本。
+
+原图与处理图同次上传，宿主机和容器的请求体上限都应核对为520M；业务单文件大小限制保持有效。

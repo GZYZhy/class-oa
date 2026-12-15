@@ -90,6 +90,7 @@
                 :auto-upload="false"
                 :limit="1"
                 :on-change="handleFileChange"
+                :on-preview="previewUploadFile"
                 :on-remove="handleFileRemove"
                 accept=".pdf,.jpg,.jpeg,.png,.gif,.bmp,.webp"
               >
@@ -113,25 +114,6 @@
                   </div>
                   <div v-if="proofWhitening" class="el-upload__tip">
                     正在处理照片{{ proofPercent != null ? ` ${proofPercent}%` : '' }}…
-                  </div>
-                  <div
-                    v-else-if="proofWhitened"
-                    class="el-upload__tip"
-                    style="display: flex; align-items: center; gap: 8px;"
-                  >
-                    <span>照片已按扫描件处理，请核对效果</span>
-                    <el-switch
-                      v-model="proofUseWhiten"
-                      size="small"
-                      inline-prompt
-                      active-text="处理"
-                      inactive-text="原图"
-                      :disabled="submitting"
-                      @change="onProofWhitenChange"
-                    />
-                    <el-button link type="primary" size="small" @click="proofPreviewVisible = true">
-                      看效果
-                    </el-button>
                   </div>
                 </template>
               </el-upload>
@@ -301,11 +283,6 @@
     />
 
     <!-- 扫描件处理前后对比：看得见效果，才谈得上「要不要切回原图」 -->
-    <WhitenPreviewDialog
-      v-model="proofPreviewVisible"
-      :origin="proofOrigin"
-      :whitened="proofWhitened"
-    />
 
     <!-- 没有签字图时先让人手写一张：请假审批表上要印本人签字 -->
     <QuickSignDialog ref="signGuard" />
@@ -313,6 +290,8 @@
 </template>
 
 <script setup>
+import { appendMaterial } from '@/utils/scanOriginal'
+import { previewUploadFile } from '@/utils/uploadPreview'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -325,7 +304,6 @@ import { useWhitenFile } from '@/composables/useWhitenFile'
 import { blobErrorDetail } from '@/utils/download'
 import { useDownloadProgress } from '@/composables/useDownloadProgress'
 import FileViewer from '@/components/FileViewer.vue'
-import WhitenPreviewDialog from '@/components/WhitenPreviewDialog.vue'
 import ServiceIntro from '@/components/ServiceIntro.vue'
 import QuickSignDialog from '@/components/QuickSignDialog.vue'
 
@@ -411,22 +389,16 @@ const days = computed(() => {
 
 // 证明多是拍照：默认提亮，同时留一份原图让提交人随时切回去
 const {
-  origin: proofOrigin,
-  whitened: proofWhitened,
   whitening: proofWhitening,
-  useWhiten: proofUseWhiten,
   accept: acceptProof,
-  source: proofSource,
   reset: resetProofWhiten
 } = useWhitenFile()
-const proofPreviewVisible = ref(false)
-/** 送图去处理的上传进度；服务端算的时候没有进度，那时显示「正在处理…」 */
+/** 扫描资源加载进度；处理像素时显示不确定状态 */
 const proofPercent = ref(null)
 
 async function handleFileChange(file) {
   if (!file.raw) return
-  // enhanceFile 内部会先把图压到长边 2000 再送去处理：原图整张往返太慢，而最终
-  // 存下来的也是这个尺寸。compressImage 对 PDF 原样放行（见 utils/imageCompress.js）
+  // 图片在本机扫描弹窗确认后继续；PDF 原样放行。
   proofPercent.value = null
   let source
   try {
@@ -443,16 +415,8 @@ async function handleFileChange(file) {
   }
   file.raw = await compressImage(source)
   fileList.value = [file]
-  if (proofWhitened.value) ElMessage.info('照片已按扫描件处理，不合适可切回原图')
 }
 
-/** 切「提亮 / 原图」：换源文件重新压一遍，提交时取的就是 file.raw */
-async function onProofWhitenChange() {
-  const file = fileList.value[0]
-  if (!file) return
-  file.raw = await compressImage(proofSource(file.raw))
-  fileList.value = [file]
-}
 
 function handleFileRemove() {
   fileList.value = []
@@ -558,7 +522,7 @@ async function handleSubmit() {
     // el-upload 的 raw 才是真实文件对象。
     // 修改时不选文件就是「证明不动」，所以这个地方是空的就别 append 了
     if (fileList.value.length) {
-      fd.append('proof', fileList.value[0].raw || fileList.value[0])
+      appendMaterial(fd, 'proof', fileList.value[0].raw || fileList.value[0], 'proof_original')
     }
 
     const onProgress = (loaded, total) => {

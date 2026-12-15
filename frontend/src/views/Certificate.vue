@@ -54,11 +54,11 @@
                 :auto-upload="false"
                 :limit="MAX_FILES"
                 :on-change="handleFileChange"
+                :on-preview="file => previewUploadFile(attachmentState.get(file.uid)?.current || file)"
                 :on-remove="handleFileRemove"
                 :on-exceed="handleFileExceed"
                 :file-list="fileList"
                 accept=".pdf,.jpg,.jpeg,.png,.gif,.bmp,.webp,.doc,.docx,.zip,.rar,.7z"
-                multiple
               >
                 <el-button type="primary" plain>
                   <el-icon><Upload /></el-icon>
@@ -66,32 +66,13 @@
                 </el-button>
                 <template #tip>
                   <div v-if="editingId" class="el-upload__tip">
-                    支持 PDF / 图片 / Word / 压缩包，每个文件不超过 50MB，最多 {{ MAX_FILES }} 个。超过 1MB 的图片会自动压缩；不重选就沿用当前那批
+                    支持 PDF / 图片 / Word / 压缩包，每个文件不超过 50MB，最多 {{ MAX_FILES }} 个；每次选择一个，图片可在弹窗处理或使用原图。超过 1MB 的图片会自动压缩；不重选就沿用当前那批
                   </div>
                   <div v-else class="el-upload__tip">
-                    支持 PDF / 图片 / Word / 压缩包，每个文件不超过 50MB，最多 {{ MAX_FILES }} 个。超过 1MB 的图片会自动压缩
+                    支持 PDF / 图片 / Word / 压缩包，每个文件不超过 50MB，最多 {{ MAX_FILES }} 个；每次选择一个，图片可在弹窗处理或使用原图。超过 1MB 的图片会自动压缩
                   </div>
                   <div v-if="attachmentsWhitening" class="el-upload__tip">
                     正在处理照片（{{ attachmentsWhitening }} 张）…
-                  </div>
-                  <div
-                    v-else-if="attachmentsCount"
-                    class="el-upload__tip"
-                    style="display: flex; align-items: center; gap: 8px;"
-                  >
-                    <span>照片已按扫描件处理，请核对效果</span>
-                    <el-switch
-                      v-model="attachmentsUseWhiten"
-                      size="small"
-                      inline-prompt
-                      active-text="处理"
-                      inactive-text="原图"
-                      :disabled="submitting"
-                      @change="onAttachmentsWhitenChange"
-                    />
-                    <el-button link type="primary" size="small" @click="openWhitenPreview">
-                      看效果
-                    </el-button>
                   </div>
                 </template>
               </el-upload>
@@ -283,12 +264,11 @@
       title="成品证明"
     />
 
-    <!-- 扫描件处理前后对比：整批用同一个档位，看一张就够判断 -->
-    <WhitenPreviewDialog v-model="preview.visible" :items="preview.items" />
   </div>
 </template>
 
 <script setup>
+import { previewUploadFile } from '@/utils/uploadPreview'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { ref, reactive, computed, onMounted } from 'vue'
 import { syncRecordTab } from '@/composables/recordTab'
@@ -302,8 +282,7 @@ import {
 } from '@/api/certificate'
 import { formatDateTime, formatFileSize } from '@/utils/format'
 import { compressImage } from '@/utils/imageCompress'
-import { enhanceFile, shouldWhitenPhoto } from '@/utils/imageWhiten'
-import WhitenPreviewDialog from '@/components/WhitenPreviewDialog.vue'
+import { enhanceFile, canScanPhoto } from '@/utils/imageWhiten'
 import { blobErrorDetail, downloadFile, canPreviewFile } from '@/utils/download'
 import { useDownloadProgress } from '@/composables/useDownloadProgress'
 import FileViewer from '@/components/FileViewer.vue'
@@ -338,19 +317,10 @@ const fileList = ref([])
 /**
  * 附件的处理状态，按 el-upload 的 uid 记
  *
- * 不往 UploadFile 上挂 __whitenCandidate 这类属性：el-upload 在 file-list 变化、
- * 重新渲染时会换掉对象，挂在对象上的东西跟着丢 —— 表现就是「看效果」说没有可
- * 对比的图片、按钮行忽隐忽现。uid 由 el-upload 生成且稳定，拿它当键。
- *
- * { origin, candidate, useWhiten, current }
- *   origin    选进来的原图（切回原图时拿它重压）
- *   candidate 扫描件处理的结果，失败为 null
- *   useWhiten 这一份用不用处理版
- *   current   当前该提交的那一份
+ * 按稳定的上传 uid 保存原始文件、处理结果与当前待提交文件。
  */
 const attachmentState = ref(new Map())
 // 手上有几个附件。不用 selectedFiles.length：那个要等压缩任务落地才准
-const attachmentsCount = computed(() => attachmentState.value.size)
 // 实际提交用的 File 对象数组（顺序即选择顺序）
 const selectedFiles = ref([])
 // 份数上限，与后端 certificates.MAX_ATTACHMENTS 对齐
@@ -358,12 +328,9 @@ const MAX_FILES = 5
 // 还没落地的图片压缩任务；提交前要等它们（提亮也串在这条链上）
 const compressTasks = ref([])
 
-// 证据/范本多是盖章的彩色材料，所以整批统一用 preserve 提亮；开关一关就全部用原图
-const attachmentsUseWhiten = ref(true)
 // 正在提亮的文件数，>0 时提示「正在提亮」
 const attachmentsWhitening = ref(0)
 // 对比弹窗：多张时攒成列表，弹窗里翻页看
-const preview = reactive({ visible: false, items: [] })
 
 const validateConfirmed = (_rule, _value, callback) => {
   if (!form.confirmed) callback(new Error('请勾选确认'))
@@ -394,7 +361,6 @@ function handleFileChange(file) {
   const state = {
     origin: file.raw,
     candidate: null,
-    useWhiten: attachmentsUseWhiten.value,
     current: file.raw
   }
   attachmentState.value.set(file.uid, state)
@@ -403,15 +369,14 @@ function handleFileChange(file) {
   // 图片附件先裁边处理再压小（PDF / Word / 压缩包原样，规则见 utils/imageCompress.js）。
   // 任务挂在 compressTasks 上，提交前会等它。别再往 file 上挂 —— 见 attachmentState 的注释
   const task = (async () => {
-    // 依据/范本用 normal 压到纸色；纸面带明显颜色时服务端会自动降级 preserve，
-    // 所以彩色表单不会整片洗白。只有行驶证固定 preserve（见 EvPass）
-    if (shouldWhitenPhoto(state.origin)) {
+    // 逐张进入本机扫描弹窗，默认彩色以保留印章；可切换灰度/黑白或直接用原图。
+    if (canScanPhoto(state.origin)) {
       attachmentsWhitening.value += 1
       try {
         const processed = await enhanceFile(state.origin, 'normal')
         if (processed) {
           state.candidate = processed
-          state.current = state.useWhiten ? processed : state.origin
+          state.current = processed
         }
       } finally {
         attachmentsWhitening.value -= 1
@@ -434,39 +399,6 @@ function handleFileRemove(file) {
   syncSelected()
 }
 
-/** 整批切「处理 / 原图」：每个文件重新压一遍，提交前 await 的就是这批新任务 */
-async function onAttachmentsWhitenChange() {
-  const tasks = []
-  for (const state of attachmentState.value.values()) {
-    state.useWhiten = attachmentsUseWhiten.value
-    // 处理失败的（candidate 为 null）没有第二份可切，保持原样
-    if (!state.candidate) continue
-    tasks.push(
-      (async () => {
-        state.current = await compressImage(state.useWhiten ? state.candidate : state.origin)
-        syncSelected()
-      })()
-    )
-  }
-  compressTasks.value.push(...tasks)
-  await Promise.all(tasks)
-}
-
-/** 预览对比：把所有处理过的图都攒起来（PDF / Word 没有可比的画面） */
-function openWhitenPreview() {
-  const items = [...attachmentState.value.values()]
-    .filter((item) => item.candidate)
-    .map((item) => ({ origin: item.origin, whitened: item.candidate }))
-  if (!items.length) {
-    ElMessage.info(
-      attachmentsWhitening.value ? '照片还在处理，稍后再看效果' : '这一批暂时没有可比对的处理结果'
-    )
-    return
-  }
-  preview.items = items
-  preview.visible = true
-}
-
 /** 超出份数上限时 el-upload 只会静默不接，得自己说一句 */
 function handleFileExceed() {
   ElMessage.warning(`最多上传 ${MAX_FILES} 个文件`)
@@ -483,7 +415,6 @@ function resetForm() {
   selectedFiles.value = []
   compressTasks.value = []
   attachmentState.value.clear()
-  attachmentsUseWhiten.value = true
   attachmentsWhitening.value = 0
   editingId.value = null
   uploadRef.value?.clearFiles()

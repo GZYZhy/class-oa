@@ -7,17 +7,20 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node tests/render.mjs && node tests/inject.mjs && node tests/maintenance.mjs && node tests/help.mjs && node tests/footer.mjs && node tests/attendance-schedule.mjs && cd .. && node scripts/test_wiki_export.mjs",
-    "prebuild": "node scripts/help.mjs",
-    "predev": "node scripts/help.mjs"
+    "test": "node tests/render.mjs && node tests/cdn.mjs && node tests/scan-original.mjs && node tests/inject.mjs && node tests/maintenance.mjs && node tests/help.mjs && node tests/footer.mjs && node tests/attendance-schedule.mjs && cd .. && node scripts/test_wiki_export.mjs",
+    "prebuild": "node scripts/scan-assets.mjs && node scripts/help.mjs",
+    "predev": "node scripts/scan-assets.mjs && node scripts/help.mjs",
+    "test:scanner": "node tests/scanner-browser.mjs"
   },
   "dependencies": {
+    "@aiif/docscan": "0.1.1",
     "@element-plus/icons-vue": "^2.3.1",
     "axios": "^1.7.0",
     "dompurify": "^3.4.16",
     "echarts": "^5.5.0",
     "element-plus": "^2.8.0",
     "marked": "^18.0.14",
+    "onnxruntime-web": "1.31.1",
     "pdfjs-dist": "^6.3.289",
     "pinia": "^2.2.0",
     "qrcode": "^1.5.4",

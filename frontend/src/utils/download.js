@@ -30,6 +30,16 @@ function toApiPath(url) {
  * total 为 0，调用方按「未知」处理就行）
  */
 export function fetchBlob(url, onProgress, signal) {
+  // 本机待上传文件由共享预览器创建 blob URL，不能交给带 /api baseURL 的 axios。
+  if (url.startsWith('blob:')) {
+    if (new URL(url).origin !== location.origin) return Promise.reject(new Error('文件预览来源无效'))
+    return fetch(url, { signal }).then(async response => {
+      if (!response.ok) throw new Error('文件预览已失效')
+      const blob = await response.blob()
+      onProgress?.(blob.size, blob.size)
+      return blob
+    })
+  }
   return request({
     url: toApiPath(url),
     method: 'get',

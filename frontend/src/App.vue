@@ -20,6 +20,11 @@
 
     <!-- 强制改密挂在布局外面：签到/登录这种 bare 页也要弹，改完留在原页面 -->
     <ForcePasswordDialog />
+    <DocumentScanDialog v-if="scanRequest" :key="scanRequest.id" :job="scanRequest" />
+    <ScanPreparationNotice v-if="scanPreparation" :key="scanPreparation.id" :preparation="scanPreparation" />
+    <UploadFileViewer v-if="uploadPreview" :key="uploadPreview.url" :model-value="true"
+      :file-url="uploadPreview.url" :file-name="uploadPreview.name" :show-download="false"
+      @update:model-value="value => { if (!value) closeUploadPreview() }" />
   </template>
 </template>
 
@@ -33,16 +38,33 @@ import { useBadgeStore } from '@/store/badge'
 import { saveWebpushSubscription } from '@/api/webpush'
 import { captureInstallPrompt, currentSubscription, unsubscribe } from '@/utils/webpush'
 import ForcePasswordDialog from '@/components/ForcePasswordDialog.vue'
+import { scanRequest, scanPreparation, cancelDocumentScans, disableDocumentScanning } from '@/utils/documentScan'
+import ScanPreparationNotice from '@/components/ScanPreparationNotice.vue'
+import { uploadPreview, closeUploadPreview } from '@/utils/uploadPreview'
 
 // 布局和初始化浮层都按需加载：签到、登录这类整屏页（meta.bare）用不到整套菜单与弹窗。
 // 这样签到页在弱网下只需等这份小外壳，不用先下载用不上的布局代码
 const SetupWizard = defineAsyncComponent(() => import('@/components/SetupWizard.vue'))
 const AppLayout = defineAsyncComponent(() => import('@/components/AppLayout.vue'))
+const UploadFileViewer = defineAsyncComponent(() => import('@/components/FileViewer.vue'))
+const DocumentScanDialog = defineAsyncComponent(async () => {
+  try { return await import('@/components/DocumentScanDialog.vue') }
+  catch {
+    // 弱网导致操作界面本身未能下载，也必须放行原图，不能让上传一直等弹窗。
+    disableDocumentScanning()
+    return { render: () => null }
+  }
+})
 
 const route = useRoute()
 const userStore = useUserStore()
 const badgeStore = useBadgeStore()
-watch([() => userStore.info?.student_no, () => userStore.info?.role], clearPageStates)
+watch([() => userStore.info?.student_no, () => userStore.info?.role], () => {
+  clearPageStates()
+  cancelDocumentScans()
+  closeUploadPreview()
+})
+watch(() => route.fullPath, () => { cancelDocumentScans(); closeUploadPreview() })
 // 顶部那条 2px 进度条的状态；挂载一次，之后由 router 钩子驱动
 const routeProgress = useRouteProgress()
 

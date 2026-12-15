@@ -24,6 +24,13 @@
     ]
   },
   {
+    "id": "scanning",
+    "group": "开始使用",
+    "title": "图片扫描处理",
+    "route": "/dashboard",
+    "tabs": []
+  },
+  {
     "id": "profile-apply",
     "group": "我的信息",
     "title": "申请修改资料",
