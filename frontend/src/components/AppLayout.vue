@@ -30,9 +30,7 @@
 
         <!-- 已登录：头像 + 姓名，点击跳转到账户设置 -->
         <button v-if="userStore.isLogin" type="button" class="user-box" :aria-label="`${userStore.info.name}的账户设置`" @click="router.push('/my-info?tab=account')">
-          <el-avatar :size="34" :src="userStore.info.avatar || ''" class="user-avatar">
-            {{ userStore.initial }}
-          </el-avatar>
+          <HeaderAvatar :info="userStore.info" />
           <span class="user-name">{{ userStore.info.name }}</span>
         </button>
 
@@ -146,6 +144,7 @@
 
 <script setup>
 import HelpButton from '@/components/HelpButton.vue'
+import HeaderAvatar from '@/components/HeaderAvatar.vue'
 import { ref, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
