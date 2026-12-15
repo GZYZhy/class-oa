@@ -1,7 +1,7 @@
 <template>
   <el-dialog
     :model-value="true" title="扫描处理" width="min(94vw, 880px)" append-to-body
-    :close-on-click-modal="false" @close="useOriginal"
+    :close-on-click-modal="false" @close="cancelScan"
   >
     <p class="scan-note">{{ job.file.name }} · 本机处理，可使用原图</p>
     <div class="scan-layout">
@@ -28,8 +28,9 @@
           <el-radio-button value="color">彩色</el-radio-button>
           <el-radio-button value="gray">灰度</el-radio-button>
           <el-radio-button value="bw">黑白</el-radio-button>
+          <el-radio-button value="rectify">仅矫正</el-radio-button>
         </el-radio-group>
-        <p class="scan-note">证件、印章建议保留彩色。</p>
+        <p class="scan-note">证件、印章建议保留彩色；仅矫正只按四角裁边，不改色彩。</p>
         <div class="scan-rotate">
           <el-button :disabled="busy" @click="rotate(false)">左转90°</el-button>
           <el-button :disabled="busy" @click="rotate(true)">右转90°</el-button>
@@ -56,7 +57,7 @@
 
 <script setup>
 import { ref, onBeforeUnmount } from 'vue'
-import { finishDocumentScan, processDocument, uploadOriginal, rotateDocument, exportRotatedDocument } from '@/utils/documentScan'
+import { finishDocumentScan, processDocument, uploadOriginal, cancelDocumentScan, rotateDocument, exportRotatedDocument } from '@/utils/documentScan'
 
 const props = defineProps({ job: { type: Object, required: true } })
 const mode = ref('color')
@@ -171,6 +172,11 @@ async function process() {
 function useOriginal() {
   generation++
   uploadOriginal(props.job.id)
+}
+/** 按叉或 Esc 关掉：取消这次选图，原图不留（也别把「取消」做成「使用原图」） */
+function cancelScan() {
+  generation++
+  cancelDocumentScan(props.job.id)
 }
 function confirm() { finishDocumentScan(result.value, props.job.id) }
 onBeforeUnmount(() => {

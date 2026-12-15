@@ -1,4 +1,4 @@
-import { createScanner, toImageData, imageDataToBlob } from '@aiif/docscan'
+import { createScanner, toImageData, imageDataToBlob, warpAndTrim } from '@aiif/docscan'
 import * as ort from 'onnxruntime-web/wasm'
 import { fetchCdnAsset } from '../utils/cdn'
 import { SCAN_ASSETS } from '../generated/scanAssets'
@@ -54,6 +54,23 @@ self.onmessage = async ({ data: { action = 'scan', requestId, file, options } })
       const order = options.clockwise ? [3, 0, 1, 2] : [1, 2, 3, 0]
       send({ type: 'result', preview: await imageDataToBlob(preparedImage, 'image/jpeg', 0.92),
         width: preparedImage.width, height: preparedImage.height, corners: order.map(i => transformed[i]) })
+      return
+    }
+    // 仅矫正：只按四角做透视裁边，不做白化/去阴影/二值化等色彩处理。
+    // 走 warpAndTrim 的纯 JS 通道，连 OpenCV 和识别模型都不用加载，比增强模式快得多
+    if (action === 'scan' && options.mode === 'rectify') {
+      phase = 'image'
+      progress('processing')
+      const image = options.jobId && preparedId === options.jobId
+        ? preparedImage : await toImageData(file, { maxSide: 2200 })
+      phase = 'corners'
+      const corners = validateCorners(
+        options.corners.map(p => ({ x: p.x * image.width, y: p.y * image.height })), image
+      )
+      phase = 'processing'
+      const { image: flat } = warpAndTrim(image, corners, { maxSide: 2000, trim: options.trim !== false })
+      const blob = await imageDataToBlob(flat, 'image/jpeg', 0.9)
+      send({ type: 'result', blob, corners: corners.map(p => ({ x: p.x / image.width, y: p.y / image.height })) })
       return
     }
     const needsDetector = action === 'prepare' ? options.crop : !options.corners

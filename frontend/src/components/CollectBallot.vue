@@ -388,7 +388,11 @@ async function onFilesPicked(question, picked) {
   await Promise.all(
     Array.from({ length: Math.min(2, queue.length) }, async () => {
       for (let entry = queue.shift(); entry; entry = queue.shift()) {
-        if (isImage && whitenModeOf(question) !== 'off') await applyWhiten(entry)
+        // 按叉 / Esc 关掉扫描弹窗＝取消这次选图：把这一项撤掉，不传原图
+        if (isImage && whitenModeOf(question) !== 'off' && !(await applyWhiten(entry))) {
+          removeEntry(question, entry)
+          continue
+        }
         await uploadEntry(question, entry)
       }
     })
@@ -416,10 +420,15 @@ async function applyWhiten(entry) {
     const whitened = await enhanceFile(source, 'normal', (loaded, total) => {
       entry.percent = total ? Math.min(100, Math.round((loaded / total) * 100)) : null
     })
-    if (!whitened) return
-    entry.file = whitened
-    if (entry.previewUrl) URL.revokeObjectURL(entry.previewUrl)
-    entry.previewUrl = URL.createObjectURL(whitened)
+    // 取消选图：返回 false，调用方把这一项从草稿里撤掉
+    if (whitened === null) return false
+    // 使用原图时返回的就是传进去的那份 source；只有真的换了图才更新预览
+    if (whitened !== source) {
+      entry.file = whitened
+      if (entry.previewUrl) URL.revokeObjectURL(entry.previewUrl)
+      entry.previewUrl = URL.createObjectURL(whitened)
+    }
+    return true
   } finally {
     entry.whitening = false
     // 交给上传那一段重新从 0 数
@@ -474,6 +483,13 @@ function retryUpload(question, entry) {
 function removeFile(question, index) {
   const [entry] = draft[question.id].splice(index, 1)
   if (entry?.previewUrl) URL.revokeObjectURL(entry.previewUrl)
+}
+
+/** 按对象把一项撤掉：取消选图时队列里拿到的是 entry 本身，不是下标 */
+function removeEntry(question, entry) {
+  const list = draft[question.id]
+  const index = list ? list.indexOf(entry) : -1
+  if (index >= 0) removeFile(question, index)
 }
 
 // ---------- 校验与提交 ----------

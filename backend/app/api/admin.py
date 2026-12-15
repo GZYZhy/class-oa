@@ -82,6 +82,7 @@ from ..services import (
     TOKEN_SOURCE_CERTIFICATE,
     TOKEN_SOURCE_COLLECTION,
     TOKEN_SOURCE_EV_APPLY,
+    TOKEN_SOURCE_EV_COPY,
     TOKEN_SOURCE_EV_LICENSE,
     TOKEN_SOURCE_EV_PROMISE,
     TOKEN_SOURCE_EXPORT,
@@ -1478,7 +1479,7 @@ async def extract_watermark_from_pdf(
     例外是本来就公开的东西：通知附件、资料下载、公开公告，以及反馈附件 —— 那些谁都
     拿得到，打水印没有溯源意义。令牌里的来源段决定 file_id 指哪张表（各表 id 都从 1
     开始，必然撞号）：ann = 公告文件、exp = 导出文件、lea = 请假审批表、lep = 请假
-    证明材料、evpa = 通行证申请表、evpc = 使用承诺书、evl = 行驶证、pvb = 选票、
+    证明材料、evpa = 通行证申请表、evpc = 使用承诺书、evl = 行驶证、evcp = 行驶证复印件、pvb = 选票、
     pvt = 计票报告、crt = 证明（成品与依据/范本）、col = 收集答卷附件、
     sra = 学生备注附件。
     """
@@ -1602,7 +1603,7 @@ async def extract_watermark_from_pdf(
     if source_code not in (
         TOKEN_SOURCE_EXPORT, TOKEN_SOURCE_LEAVE, TOKEN_SOURCE_LEAVE_PROOF,
         TOKEN_SOURCE_EV_APPLY, TOKEN_SOURCE_EV_PROMISE, TOKEN_SOURCE_EV_LICENSE,
-        TOKEN_SOURCE_POLL_BALLOT, TOKEN_SOURCE_POLL_TALLY,
+        TOKEN_SOURCE_EV_COPY, TOKEN_SOURCE_POLL_BALLOT, TOKEN_SOURCE_POLL_TALLY,
         TOKEN_SOURCE_CERTIFICATE, TOKEN_SOURCE_COLLECTION,
         TOKEN_SOURCE_STUDENT_REMARK,
     ):
@@ -1610,7 +1611,7 @@ async def extract_watermark_from_pdf(
     if file_row is None and source_code not in (
         TOKEN_SOURCE_ANNOUNCEMENT, TOKEN_SOURCE_LEAVE, TOKEN_SOURCE_LEAVE_PROOF,
         TOKEN_SOURCE_EV_APPLY, TOKEN_SOURCE_EV_PROMISE, TOKEN_SOURCE_EV_LICENSE,
-        TOKEN_SOURCE_POLL_BALLOT, TOKEN_SOURCE_POLL_TALLY,
+        TOKEN_SOURCE_EV_COPY, TOKEN_SOURCE_POLL_BALLOT, TOKEN_SOURCE_POLL_TALLY,
         TOKEN_SOURCE_CERTIFICATE, TOKEN_SOURCE_COLLECTION,
         TOKEN_SOURCE_STUDENT_REMARK,
     ):
@@ -1626,6 +1627,7 @@ async def extract_watermark_from_pdf(
     # 行驶证，先合起来查一次，再按来源决定标题
     if file_row is None and export_row is None and leave_row is None and source_code in (
         TOKEN_SOURCE_EV_APPLY, TOKEN_SOURCE_EV_PROMISE, TOKEN_SOURCE_EV_LICENSE,
+        TOKEN_SOURCE_EV_COPY,
     ):
         ev_pass_row = (
             db.query(EvPassRequest).filter(EvPassRequest.id == parsed["file_id"]).first()
@@ -1734,6 +1736,8 @@ async def extract_watermark_from_pdf(
         who = ev_pass_row.student.name if ev_pass_row.student else "（学生已删除）"
         if ev_is_license:
             what = "电动车行驶证"
+        elif source_code == TOKEN_SOURCE_EV_COPY:
+            what = "电动车行驶证复印件"
         elif source_code == TOKEN_SOURCE_EV_PROMISE:
             what = "电动车使用承诺书"
         else:
@@ -1843,7 +1847,7 @@ async def extract_watermark_from_pdf(
     # 核上了 = 这份水印确实是本实例下发的（日志是服务端写的，伪造不出来）；
     # 核不上有两种可能 —— 过了 180 天保留期，或者根本不是本实例签发的（伪造）。
     # 请假审批表从这一版起也写下发行了（leave_table），所以和证明材料一个口径；
-    # 电动车两份表（申请表 / 承诺书）仍然按设计不写日志，照旧要说明白，
+    # 电动车生成的表格与复印件（申请表 / 承诺书 / 复印件）仍然按设计不写日志，照旧要说明白，
     # 否则管理员会以为「核不到=有问题」。
     MATERIAL_LOG_SOURCES = {
         "certificate", "leave_proof", "leave", "evpass_license", "student_remark",
@@ -1855,7 +1859,7 @@ async def extract_watermark_from_pdf(
             else "没找到对应的下发记录：可能已过 180 天保留期，也可能不是本实例签发的文件"
         )
     elif source_type == "evpass":
-        message = "电动车两份表按设计不写访问日志，凭水印即可确定下载人"
+        message = "电动车生成的表格与复印件按设计不写访问日志，凭水印即可确定下载人"
     elif source_type == "collection":
         message = "答卷不记录日志"
     elif source_type in ("poll", "poll_tally"):

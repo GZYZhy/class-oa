@@ -491,6 +491,28 @@
           <el-table-column label="操作" :width="opWidth(320, 240)" class-name="op-cell" fixed="right" align="center">
             <template #default="{ row }">
               <el-button size="small" link type="primary" @click="viewEvLicense(row)">行驶证</el-button>
+              <!-- 管理员打印用的行驶证复印件：有扫描处理图时先选拿哪张生成，
+                   学生只交了原图（没有单独留存原图）就直接拿那张生成 -->
+              <el-dropdown
+                v-if="userStore.isAdmin && canCopyLicense(row) && row.license_raw_name"
+                trigger="click"
+                @command="source => openEvCopy(row, source)"
+              >
+                <el-button size="small" link type="primary">复印件</el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="processed">扫描处理图</el-dropdown-item>
+                    <el-dropdown-item command="original">原图</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+              <el-button
+                v-else-if="userStore.isAdmin && canCopyLicense(row)"
+                size="small"
+                link
+                type="primary"
+                @click="openEvCopy(row, 'original')"
+              >复印件</el-button>
               <!-- 生成的文档：班委和管理员都能下（留档、报学院盖章用）。
                    后端 _pdf_target 只在「本人或班委及以上」放行，且要已通过 -->
               <template v-if="row.status === 'approved'">
@@ -1149,6 +1171,15 @@
       :download-name="evLicenseDownloadName"
       :download-items="evLicenseDownloadItems"
       title="电动车行驶证"
+    />
+
+    <!-- 行驶证复印件预览弹框：后端现生成，管理员在这里看并点下载 -->
+    <FileViewer
+      v-model="evCopyViewerVisible"
+      :file-url="evCopyFileUrl"
+      :file-name="evCopyFileName"
+      :download-name="evCopyFileName"
+      title="电动车行驶证复印件"
     />
 
     <!-- 证明申请附件预览弹框：预览记「查看」，下载带 download=1 记「下载」 -->
@@ -2565,6 +2596,23 @@ function viewEvLicense(row) {
     ? [{name: evLicenseDownloadName.value, url: evLicenseFileUrl.value + '?download=1'},
        {name: row.license_raw_name, url: evLicenseFileUrl.value + '?download=1&original=1'}] : []
   evLicenseViewerVisible.value = true
+}
+
+// 行驶证复印件（管理员打印用）：后端按申请和所选图片来源现生成 PDF
+const evCopyViewerVisible = ref(false)
+const evCopyFileUrl = ref('')
+const evCopyFileName = ref('')
+
+// 学生上传的行驶证是 PDF 的不提供复印件（原件本身就是打印件，再生成没意义）
+function canCopyLicense(row) {
+  return Boolean(row.license_original_name) && !/\.pdf$/i.test(row.license_original_name)
+}
+
+function openEvCopy(row, source = 'original') {
+  const dateStr = formatDate(row.created_at).replace(/-/g, '')
+  evCopyFileUrl.value = `/api/ev-passes/${row.id}/copy-pdf?source=${source}`
+  evCopyFileName.value = `${row.student_name}_电动车行驶证复印件_${dateStr}.pdf`
+  evCopyViewerVisible.value = true
 }
 
 // 申请表 / 承诺书：班委和管理员都要留档，两种文档的处理完全一样，只是地址和名字不同

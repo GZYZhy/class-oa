@@ -1,4 +1,4 @@
-"""生成电动车通行证申请表与使用承诺书两份 PDF
+"""生成电动车通行证申请表、使用承诺书与行驶证复印件三份 PDF
 
 以前是套 backend/templates/电动车*.docx（python-docx 逐个 run 换占位符）。改用 reportlab
 照模板的排版数值重画，理由是那两条：签字图要落在打印线上，成品要能带不可见溯源水印
@@ -23,8 +23,10 @@ from pathlib import Path
 
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_RIGHT
+from PIL import Image, ImageOps
 from reportlab.lib.pagesizes import A4, landscape
-from reportlab.lib.units import cm
+from reportlab.lib.units import cm, mm
+from reportlab.platypus import Image as RLImage
 from reportlab.platypus import SimpleDocTemplate, Spacer, Table, TableStyle
 
 from ..config import settings
@@ -280,5 +282,63 @@ def generate_promise_pdf(student, req, *, applicant_sign: Path | None = None) ->
         leftMargin=PROMISE_MARGIN_LR - FRAME_PAD, rightMargin=PROMISE_MARGIN_LR - FRAME_PAD,
         topMargin=PROMISE_MARGIN_TB - FRAME_PAD, bottomMargin=PROMISE_MARGIN_TB - FRAME_PAD,
         title=f"{student.name}电动自行车使用承诺书", author=settings.school,
+    ).build(story)
+    return buf.getvalue()
+
+# ---------- 行驶证复印件（A4 竖版）----------
+#
+# 管理员打印用：把行驶证照片按证件实尺略放大贴在 A4 上，左上角写申请人姓名与学号。
+# 不加标题 —— 这是拿去打印核对的材料，不是公文，多一行大字反而占位置。
+# 行驶证（主页）实物约 88×60mm；这里长边给 100mm（1:1 的 1.14 倍），
+# 「再大一点点」—— 打印出来字迹更清楚，又不会糊。照片按原比例缩放，不拉伸，
+# 所以只定一个框，宽高由图片自己占。
+COPY_META_SIZE = 12.0
+COPY_IMAGE_MAX_W = 100 * mm
+COPY_IMAGE_MAX_H = 70 * mm
+COPY_MARGIN = 20 * mm
+
+
+def _copy_photo(image_bytes: bytes):
+    """复印件用的照片：先按 EXIF 摆正，再统一转成 JPEG
+
+    手机原图可能是 HEIC/PNG/P 模式，reportlab 只认常见位图；转一遍顺带把
+    拍照方向摆正，否则复印件会横着。
+    """
+    with Image.open(BytesIO(image_bytes)) as im:
+        im = ImageOps.exif_transpose(im)
+        rgb = im.convert("RGB")
+        stream = BytesIO()
+        rgb.save(stream, format="JPEG", quality=92)
+        return stream, rgb.width, rgb.height
+
+
+def generate_copy_pdf(student, req, image_bytes: bytes) -> bytes:
+    """生成「电动车行驶证复印件」PDF：A4 竖版，照证件实尺略放大，左上角写姓名学号
+
+    行驶证本身是 PDF 的不走这里（接口直接拒绝），所以入参一定是图片字节。
+    """
+    _register_family()
+    stream, px_w, px_h = _copy_photo(image_bytes)
+    scale = min(COPY_IMAGE_MAX_W / px_w, COPY_IMAGE_MAX_H / px_h)
+    story = [
+        # 不传 align：默认左对齐就是左上角那行
+        _ep(
+            f"姓名：{_txt(student.name)}　　学号：{_txt(student.student_no)}",
+            COPY_META_SIZE,
+        ),
+        _blank(COPY_META_SIZE),
+        RLImage(stream, width=px_w * scale, height=px_h * scale, hAlign="CENTER"),
+    ]
+    buf = BytesIO()
+    SimpleDocTemplate(
+        buf,
+        pagesize=A4,
+        # 减掉 Frame 自带的 6pt 内边距，姓名学号才恰好落在 20mm 页边距上
+        leftMargin=COPY_MARGIN - FRAME_PAD,
+        rightMargin=COPY_MARGIN - FRAME_PAD,
+        topMargin=COPY_MARGIN - FRAME_PAD,
+        bottomMargin=COPY_MARGIN - FRAME_PAD,
+        title=f"{_txt(student.name)}电动车行驶证复印件",
+        author=settings.school,
     ).build(story)
     return buf.getvalue()

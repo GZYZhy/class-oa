@@ -66,6 +66,9 @@ TOKEN_SOURCE_LEAVE = "lea"
 # 电动车那两份（见模块头：名字差一个字母也是必须的，两份的 file_id 是同一个数）
 TOKEN_SOURCE_EV_APPLY = "evpa"
 TOKEN_SOURCE_EV_PROMISE = "evpc"
+# 行驶证复印件（管理员打印用）：file_id 同样是 ev_pass_requests.id，三份共用 id，
+# 只能靠来源段分清是哪一份
+TOKEN_SOURCE_EV_COPY = "evcp"
 # 选票 PDF：file_id 是 polls.id，和导出申请、请假等表各自编号会撞号
 TOKEN_SOURCE_POLL_BALLOT = "pvb"
 # 计票报告：file_id 同样是 polls.id（和选票同号），但溯源要分清是哪种 PDF
@@ -80,7 +83,7 @@ TOKEN_SOURCE_STUDENT_REMARK = "sra"  # 学生备注附件，file_id = students.i
 
 TOKEN_SOURCES = (
     TOKEN_SOURCE_ANNOUNCEMENT, TOKEN_SOURCE_EXPORT, TOKEN_SOURCE_LEAVE,
-    TOKEN_SOURCE_EV_APPLY, TOKEN_SOURCE_EV_PROMISE,
+    TOKEN_SOURCE_EV_APPLY, TOKEN_SOURCE_EV_PROMISE, TOKEN_SOURCE_EV_COPY,
     TOKEN_SOURCE_POLL_BALLOT, TOKEN_SOURCE_POLL_TALLY,
     TOKEN_SOURCE_CERTIFICATE, TOKEN_SOURCE_LEAVE_PROOF,
     TOKEN_SOURCE_EV_LICENSE, TOKEN_SOURCE_COLLECTION,

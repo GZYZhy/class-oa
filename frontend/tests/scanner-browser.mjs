@@ -78,18 +78,21 @@ try {
       const auto = await run({ mode: 'color', trim: true })
       const gray = await run({ mode: 'gray', corners, trim: false })
       const bw = await run({ mode: 'bw', corners, trim: false })
+      const rectify = await run({ mode: 'rectify', corners, trim: false })
       const bad = await run({ mode: 'color', corners: [corners[0], corners[2], corners[1], corners[3]] })
-      return { manualFirst, auto, gray, bw, bad }
+      return { manualFirst, auto, gray, bw, rectify, bad }
     } finally { worker.terminate() }
   }, workerFile)
-  for (const item of [result.manualFirst, result.auto, result.gray, result.bw]) {
+  for (const item of [result.manualFirst, result.auto, result.gray, result.bw, result.rectify]) {
     assert.ok(item.size > 1000, JSON.stringify(item)); assert.ok(item.width > 100 && item.height > 100)
   }
+  assert.ok(Math.abs(result.rectify.width - 480) < 5 && Math.abs(result.rectify.height - 640) < 5,
+    '仅矫正只按四角裁边，尺寸应与手动坐标一致')
   assert.ok(Math.abs(result.gray.width - 480) < 5 && Math.abs(result.gray.height - 640) < 5, '手动坐标应保留选定区域')
   assert.match(result.bad.error, /四角/)
   assert.equal(downloads.length, 3, '复用处理引擎，禁止隐式下载额外 CDN 模块')
   assert.deepEqual(errors, [], '实际处理不能依赖放宽 script-src')
-  console.log('真实引擎通过：自动裁边、手动坐标、彩色/灰度/黑白、错误边角、复用与 CSP')
+  console.log('真实引擎通过：自动裁边、手动坐标、彩色/灰度/黑白/仅矫正、错误边角、复用与 CSP')
   await page.close()
 
   dev = await createServer({
@@ -144,6 +147,10 @@ try {
   await ui.evaluate(() => window.startScanTest())
   await ui.getByRole('button', { name: '使用原图', exact: true }).click()
   await ui.waitForFunction(() => window.scanTestResult === 'original')
+  // 按叉关掉弹窗＝取消选图，不能当成「使用原图」把原图交回去
+  await ui.evaluate(() => window.startScanTest())
+  await ui.locator('.el-dialog__headerbtn').click()
+  await ui.waitForFunction(() => window.scanTestResult === 'cancelled')
   await ui.evaluate(() => window.startScanTest())
   await ui.getByRole('button', { name: '调整左上角，可用方向键', exact: true }).press('ArrowRight')
   assert.equal(await ui.getByRole('button', { name: '调整左上角，可用方向键', exact: true }).evaluate(el => el.style.left), '11%')
@@ -176,7 +183,7 @@ try {
     try { await window.startScanTest() } finally { window.Worker = Worker }
   })
   await ui.waitForFunction(() => window.scanTestResult === 'original')
-  console.log('弹窗通过：手机布局、深色、手动四角、使用扫描件、取消和头像照片失败后的字首回退')
+  console.log('弹窗通过：手机布局、深色、手动四角、使用扫描件、按叉取消和头像照片失败后的字首回退')
   // 用真实开发 Worker 再做一次首次加载，确保依赖预打包不会中途整页刷新。
   await ui.unroute('**/src/workers/documentScan.js*')
   await ui.route('https://**/npm/**', async route => {
@@ -219,6 +226,14 @@ try {
   await on.setFiles({ name: 'material.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(jpeg) })
   await ui.getByRole('button', { name: '使用原图', exact: true }).click()
   await questions.nth(0).getByText('已上传', { exact: true }).waitFor()
+  // 按叉关掉弹窗＝取消这次选图：不该留下那一项，也不该上传原图
+  const cancelled = await select(0)
+  await cancelled.setFiles({ name: 'cancel.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(jpeg) })
+  await ui.getByRole('button', { name: '使用原图', exact: true }).waitFor()
+  await ui.locator('.el-dialog__headerbtn').click()
+  await ui.waitForFunction(() => !document.querySelector('.el-dialog'))
+  assert.equal(await questions.nth(0).locator('.cb-image').count(), 1, '取消选图后不留下那一项')
+  assert.equal(uploads, 1, '取消选图不上传原图')
   const off = await select(1)
   assert.equal(off.isMultiple(), true, '关闭扫描保持正常多选上传')
   await off.setFiles([
