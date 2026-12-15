@@ -41,6 +41,7 @@ import ForcePasswordDialog from '@/components/ForcePasswordDialog.vue'
 import { scanRequest, scanPreparation, cancelDocumentScans, disableDocumentScanning } from '@/utils/documentScan'
 import ScanPreparationNotice from '@/components/ScanPreparationNotice.vue'
 import { uploadPreview, closeUploadPreview } from '@/utils/uploadPreview'
+import { preloadScanAssets } from '@/utils/scanPreload'
 
 // 布局和初始化浮层都按需加载：签到、登录这类整屏页（meta.bare）用不到整套菜单与弹窗。
 // 这样签到页在弱网下只需等这份小外壳，不用先下载用不上的布局代码
@@ -59,6 +60,19 @@ const DocumentScanDialog = defineAsyncComponent(async () => {
 const route = useRoute()
 const userStore = useUserStore()
 const badgeStore = useBadgeStore()
+
+// 会用到扫描处理的页面：首页、办件页（办事中心及其四个办件表单）、投票收集页、
+// 收集分享页。进去一次就试一次后台静默预加载（已缓存 / 正在下载会直接跳过）。
+const SCAN_PRELOAD_ROUTES = new Set([
+  'Dashboard', 'ServiceCenter', 'LeaveApply', 'EvPass', 'Feedback', 'Certificate', 'Vote'
+])
+
+function preloadForRoute() {
+  if (SCAN_PRELOAD_ROUTES.has(route.name) ||
+      (route.name === 'SharePage' && route.params?.kind === 'collect')) {
+    preloadScanAssets()
+  }
+}
 watch([() => userStore.info?.student_no, () => userStore.info?.role], () => {
   clearPageStates()
   cancelDocumentScans()
@@ -119,5 +133,11 @@ onMounted(() => {
 
   // 接住浏览器的 PWA 安装提示事件（Chrome/Edge/Android 才有，iOS 没有）
   captureInstallPrompt()
+
+  // 后台静默预热扫描资源（仅从未下载过时；等空闲后再跑，不影响任何操作）
+  preloadForRoute()
 })
+
+// 换页不停预加载：这里只负责「进了目标页就触发一次」，不会取消已开始的下载
+watch([() => route.name, () => route.params?.kind], preloadForRoute)
 </script>
