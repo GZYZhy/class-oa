@@ -65,6 +65,7 @@ from ..services import (
 from ..services.email_service import TEST_BUDGET as EMAIL_TEST_BUDGET
 from ..services.email_service import TEST_TIMEOUT as EMAIL_TEST_TIMEOUT
 from ..services import runtime_config
+from ..services import qq_avatar_service
 from ..services.two_factor import start_login_two_factor
 from ..services.webpush_service import TEST_BUDGET
 from ..services.webpush_service import push as web_push
@@ -217,11 +218,18 @@ def build_user_info(db: Session, user: User, student: Student | None) -> UserInf
     """
     # 学生账号没有学生记录时（理论上不会发生）student 为 None，这里一并兜住
     file_name = user.avatar if user.is_external else _student_avatar_name(student)
+    qq = qq_avatar_service.normalize_qq(student.qq) if student and not user.is_external else None
+    if qq:
+        qq_avatar_service.prefetch_avatar(qq)
     return UserInfoResponse(
         student_no=user.student_no,
         name=account_name(db, user),
         avatar=(
             f"/api/auth/avatar?u={user.student_no}&v={file_name}" if file_name else None
+        ),
+        qq_avatar=(
+            f"/api/auth/qq-avatar?u={user.student_no}&v={qq_avatar_service.avatar_hash(qq)}"
+            if qq else None
         ),
         class_name=student.class_name if student else None,
         role=user.role or "student",
@@ -511,6 +519,26 @@ def my_avatar(
         str(file_path),
         media_type=_AVATAR_MEDIA_TYPES.get(file_path.suffix.lower(), "image/jpeg"),
     )
+
+
+@router.get("/qq-avatar", summary="当前用户右上角的 QQ 镜像头像")
+def my_qq_avatar(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """只读取当前学生的 QQ，不接收目标 QQ 或学生标识。失败返回 404，前端回退照片。
+
+    首次使用会向镜像服务登记 QQ 与 SHA-256 映射，成功缓存一小时，失败缓存五分钟。
+    与学生档案照片、点名照片无关；域外账号继续使用原头像。
+    """
+    student = None if user.is_external else _student_of(db, user)
+    avatar = qq_avatar_service.get_avatar(student.qq if student else None)
+    if not avatar:
+        raise HTTPException(status_code=404, detail="QQ头像暂不可用，请使用原头像")
+    data, media_type = avatar
+    return Response(data, media_type=media_type, headers={
+        "Cache-Control": "private, max-age=600", "X-Content-Type-Options": "nosniff",
+    })
 
 
 @router.post("/set-initial-password", summary="首次登录设置密码（无需原密码）")

@@ -187,6 +187,7 @@ class UserInfoResponse(BaseModel):
     student_no: str
     name: str
     avatar: Optional[str] = None
+    qq_avatar: Optional[str] = Field(None, description="仅供顶栏使用的 QQ 镜像头像；加载失败回退 avatar")
     class_name: Optional[str] = None
     # 角色决定前端能看到哪些菜单：admin 管理员 / committee 班委 / student 普通学生
     role: str = "student"
