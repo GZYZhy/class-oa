@@ -123,6 +123,10 @@ export function uploadCheckinPhoto(code, photo, { onProgress } = {}) {
  */
 export function signCheckin(code, { lat, lng, photoToken } = {}) {
   const form = new FormData()
+  // 务必至少带一个字段：签到不要求定位/照片时 FormData 为空，
+  // 宝塔 WAF 会把空 multipart 判成异常请求、返回 HTTP 200 的 HTML 页面，
+  // 前端把它当数据后整页误显示成「已结束」。
+  form.append('source', 'web')
   if (lat != null && lng != null) {
     form.append('lat', String(lat))
     form.append('lng', String(lng))

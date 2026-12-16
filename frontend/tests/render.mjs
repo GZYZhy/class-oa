@@ -2570,6 +2570,8 @@ console.log('\n▶ 考勤与签到明细：事后把人移出范围（降级成 
     attApi.includes("method: 'delete'"), '前端调用点名移出接口（DELETE）')
   check(chkApi.includes("url: `/checkins/${id}/targets/${studentNo}`") &&
     chkApi.includes("method: 'delete'"), '前端调用签到移出接口（DELETE）')
+  check(/export function signCheckin[\s\S]{0,400}?form\.append\('source', 'web'\)/.test(chkApi),
+    '签到提交始终带一个表单字段（空 multipart 会被宝塔 WAF 拦成 HTML，整页误显示已结束）')
 }
 
 console.log('\n▶ 扫描资源后台静默预加载：不阻塞、不重复下载')
