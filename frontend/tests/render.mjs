@@ -6362,6 +6362,23 @@ console.log('\n▶ 投票收集：双 Tab、七种题型、本人答卷与撤回
   check(existsSync(`${ROOT}/public/favicon.ico`),
     '根路径有实体 favicon.ico：浏览器自动请求不再 404')
 
+  // iOS 的 Safari 除了认 index.html 里的 <link rel="apple-touch-icon">，还会直接探根路径；
+  // nginx 用 alias 指到 /icons 下的同一张图，换校徽重跑脚本时根路径自动跟着变。
+  for (const confName of ['nginx.conf.template', 'nginx.conf', 'docker-entrypoint.sh']) {
+    const conf = readFileSync(`${ROOT}${confName}`, 'utf8')
+    check(conf.includes('location = /apple-touch-icon.png') &&
+      conf.includes('location = /apple-touch-icon-precomposed.png') &&
+      conf.includes('alias /usr/share/nginx/html/icons/apple-touch-icon.png') &&
+      conf.includes('Cache-Control'),
+    `${confName} 把根路径 apple-touch-icon 指向 /icons 下的图标且不缓存`)
+  }
+  const appleIcon = readFileSync(`${ROOT}public/icons/apple-touch-icon.png`)
+  const maskableIcon = readFileSync(`${ROOT}public/icons/icon-maskable-512.png`)
+  check(appleIcon.readUInt32BE(16) === 180 && appleIcon.readUInt32BE(20) === 180,
+    'apple-touch-icon.png 是 180×180')
+  check(maskableIcon.readUInt32BE(16) === 512 && maskableIcon.readUInt32BE(20) === 512,
+    'maskable 图标是 512×512')
+
   // ---------- 答过打开就是查看自己的答卷；允许时能撤回 ----------
   const myInfo = `info.value = {
     id: 9,

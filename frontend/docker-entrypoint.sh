@@ -167,6 +167,19 @@ if [ -n "$NGINX_SSL_CERT" ] && [ -n "$NGINX_SSL_KEY" ]; then
         add_header Cache-Control \"no-cache\";
     }
 
+    # Safari / iOS 会直接探测根路径的苹果主屏图标（即使页面里已经用 link 指定了
+    # /icons/apple-touch-icon.png）。alias 到 /icons 下同一张图：换校徽时启动脚本
+    # 只替换 /icons/apple-touch-icon.png，根路径自动跟着变，不用再生成一份。
+    location = /apple-touch-icon.png {
+        alias /usr/share/nginx/html/icons/apple-touch-icon.png;
+        add_header Cache-Control \"no-cache\";
+    }
+
+    location = /apple-touch-icon-precomposed.png {
+        alias /usr/share/nginx/html/icons/apple-touch-icon.png;
+        add_header Cache-Control \"no-cache\";
+    }
+
     # ES Module 的 .mjs：nginx 自带 mime.types 里没有这条，会落到 application/octet-stream，
     # 而浏览器对 module worker 强制校验 MIME，pdf.js 的 worker 就加载不了、只能退回主线程。
     # 类型只能在 types 块里补，types 块又会整份替换掉继承来的 mime.types，
