@@ -67,14 +67,24 @@ def protection_until(checkin: Checkin, arrived: datetime) -> datetime | None:
 
 
 def qualify(checkin: Checkin, arrived: datetime, now: datetime) -> Qualification | None:
-    """先保留原资格的5分钟；过期后只能在仍开放的迟到期续用，不重新计时。"""
+    """扫码/开页取得的资格怎么延续。
+
+    前 5 分钟是弱网保护（原样保留，跨阶段也认原资格）。保护期过了以后：
+    · 现在仍在「记到」阶段 —— 沿用原资格到记到截止（present_deadline），
+      不因为签到窗口很长就中途失效（17:40 扫的码，17:50 仍能提交）；
+    · 现在已进入迟到时段 —— 按迟到记，资格到 close（closing_time）；
+    · 其余（已关闭/还没到开始时间等）不再延续。
+    """
     status = arrival_status(checkin, arrived)
     if not status or arrived > now:
         return None
     until = arrived + NETWORK_GRACE
     if now <= until:
         return Qualification(arrived, status, until)
-    if checkin.closed_at is None and arrival_status(checkin, now) == "late":
+    now_status = arrival_status(checkin, now)
+    if now_status == "present":
+        return Qualification(arrived, "present", present_deadline(checkin))
+    if checkin.closed_at is None and now_status == "late":
         return Qualification(arrived, "late", closing_time(checkin))
     return None
 
