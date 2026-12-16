@@ -74,6 +74,36 @@ def test_rolling_claim_binding_and_resume(backend):
     assert b.rows('SELECT count(*) FROM checkin_receipts')[0][0]==0
 
 
+def test_rolling_scan_qualification_stays_valid_through_present_window(backend):
+    """扫码后过了 5 分钟弱网保护、但仍在记到时段内，不应该突然变成“签到已经结束”"""
+    from urllib.parse import urlparse, parse_qs
+
+    b = _world(backend, 'rolling-present-long.db', SESSION_SECRET_KEY='rolling-api-secret')
+    event = _create(b, [PEOPLE[0][0]], mode='rolling', qr_interval=30,
+                    grace_minutes=5, late_minutes=5)
+    root = f"/api/checkins/{event['id']}"
+    public = f"/api/checkins/public/{event['code']}"
+    token = parse_qs(urlparse(b.client.get(root + '/qr').json()['link']).query)['qr'][0]
+    _login(b, PEOPLE[0][0])
+    assert b.client.post(public + '/claim', json={'token': token}).status_code == 200
+
+    now = datetime.now()
+    b.run(
+        'UPDATE checkins SET start_at=?, end_at=?, grace_minutes=5, late_minutes=5 WHERE id=?',
+        (now - timedelta(minutes=20)).isoformat(' '),
+        (now + timedelta(minutes=10)).isoformat(' '),
+        event['id'],
+    )
+    b.run('UPDATE checkin_receipts SET arrived_at=?',
+          (now - timedelta(minutes=6)).isoformat(' '))
+
+    current = b.client.get(public).json()
+    assert current['can_sign'] and current['sign_status'] == 'present'
+    r = _sign(b, event['code'])
+    assert r.status_code == 200, r.text
+    assert r.json()['my_status'] == 'present'
+
+
 def test_rolling_expired_receipt_late_continuation_and_manual_priority(backend):
     b=_world(backend,'rolling-late.db',SESSION_SECRET_KEY='rolling-api-secret')
     event=_create(b,[no for no,_ in PEOPLE[:3]],mode='rolling',grace_minutes=5,late_minutes=2)
