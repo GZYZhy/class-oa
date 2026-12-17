@@ -573,6 +573,14 @@ def delete_student(db: Session, student_id: int, commit: bool = True) -> bool:
     if not db_student:
         return False
     # 先删子记录再删父记录：外键约束要求这个顺序
+    ev_ids = [
+        row[0] for row in db.query(EvPassRequest.id)
+        .filter(EvPassRequest.student_id == student_id).all()
+    ]
+    if ev_ids:
+        from .material_check_service import delete_material_versions
+        delete_material_versions(db, "ev_pass_form", ev_ids)
+        delete_material_versions(db, "ev_promise", ev_ids)
     db.query(CertificateRequest).filter(CertificateRequest.student_id == student_id).delete()
     db.query(EvPassRequest).filter(EvPassRequest.student_id == student_id).delete()
     db.delete(db_student)

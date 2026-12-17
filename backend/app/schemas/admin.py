@@ -117,13 +117,13 @@ class WatermarkExtractResponse(BaseModel):
     **生成时间**而不是访问时间，也没有 action / ip 可核 —— 前端要照着这个区别
     调整措辞，别写成「某人于某时下载了这份文件」。
 
-    请假审批表（source_type = "leave"）同样不在文件访问日志里，但它的
-    accessed_at 是**真的下载时间**（令牌是下载那一刻现打的），只是没有 action / ip
-    可核。前端措辞可以写「某人于某时下载了这张表」。
+    请假审批表（source_type = "leave"）写文件访问日志（source = leave_table），
+    accessed_at 是取件那一刻现打的水印时间，动作与 IP 可去日志里核对。
 
     电动车的申请表与承诺书（source_type = "evpass"，两份共用这一个值，
-    靠 file_title 区分是哪一份）和请假表一模一样：不写访问日志、accessed_at
-    是真的下载时间、没有 action / ip。措辞照请假那支写即可。
+    靠 file_title 区分是哪一份）也写文件访问日志（source 分别为 evpass_apply /
+    evpass_promise），同样可核对 action / ip；行驶证复印件（也归在 evpass 下）
+    仍按设计不写访问日志，只能凭水印确定取件人。
 
     计票报告（source_type = "poll_tally"）和选票压缩包（"poll"）从 3.0.12 起
     也写文件访问日志了（source 分别是 poll_tally / poll_ballot）：核到记录就有

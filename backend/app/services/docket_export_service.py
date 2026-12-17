@@ -223,8 +223,10 @@ def generated_specs(kind, db, row, student, operator_no):
                  _build_leave_pdf(db, row, operator_no))]
     if kind == "evpass":
         from ..api.ev_passes import EV_PASS_DIR
+        from ..services.material_check_service import (
+            build_ev_pass_form_pdf, build_ev_promise_pdf,
+        )
         from ..services.student_photo_service import sign_photo_path
-        from ..utils.ev_pass_pdf import generate_pass_pdf, generate_promise_pdf
 
         committee_sign = (
             EV_PASS_DIR / Path(row.sign_file).name if row.sign_file else None
@@ -232,11 +234,11 @@ def generated_specs(kind, db, row, student, operator_no):
         forms = [
             ("办理成品",
              f"{student.name}_电动车申请表_{_day(row)}.pdf",
-             generate_pass_pdf(student, row, committee_sign=committee_sign),
+             build_ev_pass_form_pdf(student, row, db=db, committee_sign=committee_sign),
              TOKEN_SOURCE_EV_APPLY),
             ("办理成品",
              f"{student.name}_电动车承诺书_{_day(row)}.pdf",
-             generate_promise_pdf(student, row, applicant_sign=sign_photo_path(student)),
+             build_ev_promise_pdf(student, row, db=db, applicant_sign=sign_photo_path(student)),
              TOKEN_SOURCE_EV_PROMISE),
         ]
         stamped = []

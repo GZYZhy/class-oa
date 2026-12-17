@@ -26,8 +26,10 @@ from ..config import BASE_DIR, settings
 from ..database import get_db
 from ..models import (
     AccessToken,
+    EvPassRequest,
     FileAccessLog,
     IpBan,
+    LeaveRequest,
     OperationLog,
     PasskeyCredential,
     Poll,
@@ -117,10 +119,28 @@ from ..services.ballot_pdf_service import (
     parse_check_code,
     tally_report_path,
 )
+from ..services.material_check_service import (
+    KIND_EV_PASS_FORM,
+    KIND_EV_PROMISE,
+    KIND_LEAVE_FORM,
+    MATERIAL_CHECK_KINDS,
+    build_ev_pass_form_pdf,
+    build_ev_promise_pdf,
+    build_leave_form_pdf,
+    diff_material_snapshots,
+    ev_pass_form_snapshot,
+    ev_promise_snapshot,
+    leave_form_snapshot,
+    load_material_snapshot,
+    mark_pdf_revoked,
+    material_version_and_code,
+)
 from ..services.poll_service import ballot_candidates, ballot_config
 from ..services.data_health_service import check_data as data_health
 from ..services.file_health_service import cleanup_orphans
-from ..services.student_photo_service import photo_path, photo_response, remove_photo, save_photo
+from ..services.student_photo_service import (
+    photo_path, photo_response, remove_photo, save_photo, sign_photo_path,
+)
 from ..utils.human_size import human_size
 from ..utils.ip import normalize_target, parse_cidrs, parse_network, target_matches
 from ..utils.security import hash_password, validate_password
@@ -1726,8 +1746,9 @@ async def extract_watermark_from_pdf(
             )
 
     elif ev_pass_row:
-        # 电动车那三份（申请表 / 承诺书 / 行驶证）同样不进文件访问日志，凭水印即可
-        # 确定下载人。**三份共用同一个 ev_pass_requests.id**，只能靠来源段分开；
+        # 电动车这几份的 file_id 都是 ev_pass_requests.id，只能靠来源段分开。
+        # 申请表 / 承诺书 / 行驶证都写文件访问日志（view / download 分开），可以核对
+        # 动作与 IP；行驶证复印件仍按设计不写日志，只能凭水印说清谁取的。
         # 申请表与承诺书共用 source_type="evpass"、靠标题区分（少给前端一支
         # v-else-if，反正「哪一份」从标题上一眼就看出来了），行驶证是学生传的
         # 材料、另给一支只在通用模板里显示
@@ -1743,17 +1764,20 @@ async def extract_watermark_from_pdf(
         else:
             what = "电动车通行证申请表"
         # 日期取申请当天（created_at），和下载下来的文件名口径一致；
-        # 手工导进来的行可能没有 created_at，退回下载时间，总之别让格式化炸掉
+        # 手工导进来的行可能没有 created_at，退回访问时间，总之别让格式化炸掉
         day = (ev_pass_row.created_at or accessed_at).strftime("%Y-%m-%d")
         file_title = f"{who}的{what}（{day}）"
         export_type = None
         export_scope = None
         export_status = None
         export_reviewer = None
-        # 申请表/承诺书由系统生成、不进日志；行驶证（学生传的）进，可以核
         action, ip, log_matched = (None, None, False)
         if ev_is_license:
-            action, ip, log_matched = _match_file_access_log(db, parsed, source_type)
+            action, ip, log_matched = _match_file_access_log(db, parsed, "evpass_license")
+        elif source_code == TOKEN_SOURCE_EV_APPLY:
+            action, ip, log_matched = _match_file_access_log(db, parsed, "evpass_apply")
+        elif source_code == TOKEN_SOURCE_EV_PROMISE:
+            action, ip, log_matched = _match_file_access_log(db, parsed, "evpass_promise")
 
     elif cert_row:
         # 证明这条申请下有两类 PDF：管理员上传的成品、学生传的依据/范本，
@@ -1847,8 +1871,8 @@ async def extract_watermark_from_pdf(
     # 核上了 = 这份水印确实是本实例下发的（日志是服务端写的，伪造不出来）；
     # 核不上有两种可能 —— 过了 180 天保留期，或者根本不是本实例签发的（伪造）。
     # 请假审批表从这一版起也写下发行了（leave_table），所以和证明材料一个口径；
-    # 电动车生成的表格与复印件（申请表 / 承诺书 / 复印件）仍然按设计不写日志，照旧要说明白，
-    # 否则管理员会以为「核不到=有问题」。
+    # 电动车申请表与承诺书同样写下发行（evpass_apply / evpass_promise），复印件仍按设计
+    # 不写日志，照旧要说明白，否则管理员会以为「核不到=有问题」。
     MATERIAL_LOG_SOURCES = {
         "certificate", "leave_proof", "leave", "evpass_license", "student_remark",
     }
@@ -1859,7 +1883,12 @@ async def extract_watermark_from_pdf(
             else "没找到对应的下发记录：可能已过 180 天保留期，也可能不是本实例签发的文件"
         )
     elif source_type == "evpass":
-        message = "电动车生成的表格与复印件按设计不写访问日志，凭水印即可确定下载人"
+        if log_matched:
+            message = "已核对到这次下发记录，动作与 IP 与系统一致"
+        elif source_code == TOKEN_SOURCE_EV_COPY:
+            message = "电动车行驶证复印件按设计不写访问日志，凭水印即可确定下载人"
+        else:
+            message = "没找到对应的下发记录：可能已过 180 天保留期，也可能不是本实例签发的文件"
     elif source_type == "collection":
         message = "答卷不记录日志"
     elif source_type in ("poll", "poll_tally"):
@@ -1897,6 +1926,119 @@ async def extract_watermark_from_pdf(
         "file_deleted": file_deleted,
         "candidates": _candidates(),
         "message": message,
+    }
+
+
+MATERIAL_LABELS = {
+    KIND_LEAVE_FORM: ("请假审批表", "审批表"),
+    KIND_EV_PASS_FORM: ("电动车通行证申请表", "申请表"),
+    KIND_EV_PROMISE: ("电动车使用承诺书", "承诺书"),
+}
+_MATERIAL_STATUS_LABELS = {
+    "pending": "待受理", "accepted": "已受理", "correcting": "待补正",
+    "approved": "已通过", "rejected": "已驳回", "revoked": "已撤销",
+}
+
+
+def _resolve_material_check_code(db: Session, parsed: tuple[str, int, int, str]) -> dict:
+    """解出办件成品校验码对应的记录与当前版本
+
+    版本摘要不参与校验位（校验位认的是单据创建时间 + 码里自带的版本号），所以旧版
+    校验码也能验真通过；返回里的 `outdated` 由「码里的版本 == 当前内容重算的版本」决定。
+    """
+    from .ev_passes import EV_PASS_DIR
+    from .leaves import LEAVE_DIR
+
+    kind, doc_id, version, _given = parsed
+    if kind == KIND_LEAVE_FORM:
+        record = db.query(LeaveRequest).filter(LeaveRequest.id == doc_id).first()
+        error = "对应请假记录不存在"
+    else:
+        record = db.query(EvPassRequest).filter(EvPassRequest.id == doc_id).first()
+        error = "对应电动车通行证申请不存在"
+    if record is None:
+        raise HTTPException(status_code=404, detail=error)
+    if not check_code_matches(parsed, record.created_at):
+        raise HTTPException(status_code=404, detail="校验码无效")
+    student = db.query(Student).filter(Student.id == record.student_id).first()
+    if student is None:
+        raise HTTPException(status_code=404, detail="申请人信息不存在")
+
+    if kind == KIND_LEAVE_FORM:
+        paths = {
+            "applicant_sign": sign_photo_path(student),
+            "advisor_sign": (
+                LEAVE_DIR / Path(record.advisor_sign_file).name
+                if record.advisor_sign_file else None
+            ),
+            "college_sign": (
+                LEAVE_DIR / Path(record.college_sign_file).name
+                if record.college_sign_file else None
+            ),
+        }
+        snapshot = leave_form_snapshot(student, record, **paths)
+    elif kind == KIND_EV_PASS_FORM:
+        paths = {
+            "committee_sign": (
+                EV_PASS_DIR / Path(record.sign_file).name if record.sign_file else None
+            ),
+        }
+        snapshot = ev_pass_form_snapshot(student, record, **paths)
+    else:
+        paths = {"applicant_sign": sign_photo_path(student)}
+        snapshot = ev_promise_snapshot(student, record, **paths)
+    revision, current_code = material_version_and_code(
+        kind, record.id, getattr(record, "created_at", None), snapshot,
+    )
+
+    return {
+        "kind": kind,
+        "record": record,
+        "student": student,
+        "paths": paths,
+        "version": version,
+        "current_version": revision,
+        "current_code": current_code,
+        "snapshot": snapshot,
+    }
+
+
+def _material_lookup_payload(info: dict, code: str, db: Session) -> dict:
+    """办件成品校验码的查询结果（元信息、是否过时、修改摘要）"""
+    kind = info["kind"]
+    record = info["record"]
+    student = info["student"]
+    label, pdf_label = MATERIAL_LABELS[kind]
+    outdated = info["version"] != info["current_version"]
+    changes: list[str] = []
+    if outdated:
+        old_snapshot = load_material_snapshot(db, kind, record.id, info["version"])
+        changes = diff_material_snapshots(kind, old_snapshot, info["snapshot"])
+    if kind == KIND_LEAVE_FORM:
+        def day(value):
+            return value.strftime("%Y-%m-%d") if value else "日期不详"
+        title = (
+            f"{student.name}的请假申请"
+            f"（{day(record.start_at)} 至 {day(record.end_at)}）"
+        )
+    else:
+        title = f"{student.name}的电动车申请（{record.plate_number or '未填车牌'}）"
+    status = record.status
+    return {
+        "kind": kind,
+        "label": label,
+        "pdf_label": pdf_label,
+        "code": code.strip().upper(),
+        "current_code": info["current_code"],
+        "record_id": record.id,
+        "title": title,
+        "applicant": {"name": student.name, "no": student.student_no},
+        "status": status,
+        "status_label": _MATERIAL_STATUS_LABELS.get(status, status),
+        "created_at": getattr(record, "created_at", None),
+        "reviewed_at": getattr(record, "reviewed_at", None),
+        "outdated": outdated,
+        "changes": changes,
     }
 
 
@@ -1968,7 +2110,7 @@ def _resolve_check_code(
 )
 def lookup_by_check_code(
     request: Request,
-    code: str = Query(..., description="票面章里／报告落款处的校验码"),
+    code: str = Query(..., description="材料上的校验码（票面章／报告落款／办件成品右下角）"),
     user: User = Depends(committee_required),
     db: Session = Depends(get_db),
 ):
@@ -1976,6 +2118,8 @@ def lookup_by_check_code(
 
     纸质件没法重算摘要，只能反过来查库 —— 拿着手里的纸对着屏幕上的记录逐项
     核：名称、当事人、勾选、章上几个数、日期都对得上，就说明纸上的字没人动过。
+    办件成品（请假审批表 / 电动车申请表 / 承诺书）补过签字或意见后，旧码也认可，
+    返回里 outdated 标出它是否已不是当前版本，changes 是相对当前版本的改动摘要。
 
     只给元信息，「应有的样子」另外走 `/code-lookup/pdf`。
 
@@ -1988,6 +2132,12 @@ def lookup_by_check_code(
         detail=f"校验码：{code.strip().upper()}", ip=get_client_ip(request),
     )
     db.commit()
+
+    parsed = parse_check_code(code)
+    if parsed is None:
+        raise HTTPException(status_code=400, detail="校验码无效")
+    if parsed[0] in MATERIAL_CHECK_KINDS:
+        return _material_lookup_payload(_resolve_material_check_code(db, parsed), code, db)
 
     kind, poll, submission, index, total = _resolve_check_code(db, code)
 
@@ -2046,22 +2196,52 @@ def lookup_by_check_code(
 )
 def lookup_by_check_code_pdf(
     request: Request,
-    code: str = Query(..., description="票面章里／报告落款处的校验码"),
+    code: str = Query(..., description="材料上的校验码（票面章／报告落款／办件成品右下角）"),
     user: User = Depends(committee_required),
     db: Session = Depends(get_db),
 ):
-    """把码指向的那张票／那份报告拿出来，和手里的纸逐项对
+    """把码指向的那张票／那份报告／那份办件成品拿出来，和手里的纸逐项对
 
     选票是按数据库记录重排的一份：勾选、章上四数、票名、日期与原件一致，
     但**不印「导出自…导出时间」那行** —— 那是当时导出人的信息，纸上有、
     重排的副本里没有，印上反而让人以为哪里不对。
     计票报告直接给存档原件（每场只生成一次、生成即落盘），逐字一致。
+    办件成品按当前库里的签字、意见生成当前版本（旧码查到的也是当前版本，带当前码）；
+    已撤销的仍会生成，但页面中央盖一枚可见的「已撤销」标记，避免被当成现行材料。
     """
     _audit_office_call(
         db, user, "调用材料校验",
         detail=f"校验码：{code.strip().upper()}", ip=get_client_ip(request),
     )
     db.commit()
+
+    parsed = parse_check_code(code)
+    if parsed is None:
+        raise HTTPException(status_code=400, detail="校验码无效")
+    if parsed[0] in MATERIAL_CHECK_KINDS:
+        info = _resolve_material_check_code(db, parsed)
+        record = info["record"]
+        if record.status not in ("approved", "revoked"):
+            raise HTTPException(status_code=400, detail="该申请当前不在已通过状态，无法生成应有材料")
+        student, kind, paths = info["student"], info["kind"], info["paths"]
+        if kind == KIND_LEAVE_FORM:
+            content = build_leave_form_pdf(student, record, db=db, **paths)
+        elif kind == KIND_EV_PASS_FORM:
+            content = build_ev_pass_form_pdf(student, record, db=db, **paths)
+        else:
+            content = build_ev_promise_pdf(student, record, db=db, **paths)
+        if record.status == "revoked":
+            content = mark_pdf_revoked(content)
+        db.commit()
+        return Response(
+            content=content,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": "inline; filename*=utf-8''check-copy.pdf",
+                "Content-Length": str(len(content)),
+                "Cache-Control": "no-store",
+            },
+        )
 
     kind, poll, submission, index, total = _resolve_check_code(db, code)
 

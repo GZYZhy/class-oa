@@ -68,7 +68,9 @@ from ..services.review_flow import (
 )
 from ..services.signer_service import copy_signature, signer_options
 from ..services.student_photo_service import sign_photo_path
-from ..utils.leave_pdf import generate_leave_pdf
+from ..services.material_check_service import (
+    build_leave_form_pdf, delete_material_versions,
+)
 from ..utils.media_type import guess_media_type
 from ..utils.pdf_download import watermarked_download_response
 from .deps import (
@@ -420,6 +422,7 @@ def delete_leave(
         ip=ip,
     )
     proof = leave.proof_file
+    delete_material_versions(db, "leave_form", leave.id)
     db.delete(leave)
     db.commit()
     if proof:
@@ -1023,8 +1026,8 @@ def _build_leave_pdf(db: Session, leave: LeaveRequest, downloader_no: str) -> by
         raise HTTPException(status_code=404, detail="学生信息不存在")
     advisor_sign = LEAVE_DIR / leave.advisor_sign_file if leave.advisor_sign_file else None
     college_sign = LEAVE_DIR / leave.college_sign_file if leave.college_sign_file else None
-    pdf_bytes = generate_leave_pdf(
-        student, leave,
+    pdf_bytes = build_leave_form_pdf(
+        student, leave, db=db,
         applicant_sign=sign_photo_path(student),
         advisor_sign=advisor_sign,
         college_sign=college_sign,

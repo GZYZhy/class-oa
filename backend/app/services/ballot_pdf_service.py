@@ -207,10 +207,10 @@ STAMP_LEAD = 5 * mm
 
 # ---- 校验码 ---------------------------------------------------------------
 #
-# 章里最后那行「校验码」是这张票在库里的**位置**，不是内容摘要：
-#     第 1 位    种类：B 选票 / T 计票报告
-#     接下来 4 位  场次号（poll id）
-#     再 5 位    记录号（选票是投票记录 id；报告一场一份，填 0）
+# 章里最后那行「校验码」是这份材料在库里的**位置**（或版本），不是内容摘要：
+#     第 1 位    种类：B 选票 / T 计票报告 / A 请假审批表 / E 电动车申请表 / P 电动车承诺书
+#     接下来 4 位  记录号（投票是 poll id；办件成品是 leave_requests / ev_pass_requests id）
+#     再 5 位    记录号（选票是投票记录 id；报告一场一份填 0；办件成品是内容版本摘要）
 #     末 2 位    校验位：抄错一位就过不了，不会查到「另一张票」
 # 拿着码去后台查，能把这票**应有的样子**调出来 —— 纸、PDF、屏幕三边逐项
 # 对，对得上就说明纸上的字没被改过。
@@ -236,7 +236,13 @@ CHECK_CODE_GROUPS = (4, 4, 4)
 _CHECK_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 # 抄的人常把 O 写成 0、I/L 写成 1，认下来，别为一个字母把人挡在门外
 _CODE_REDEEM = {"O": "0", "I": "1", "L": "1", "U": "V"}
-_CODE_KINDS = {"B": "ballot", "T": "tally"}
+_CODE_KINDS = {
+    "B": "ballot",
+    "T": "tally",
+    "A": "leave_form",
+    "E": "ev_pass_form",
+    "P": "ev_promise",
+}
 _CODE_KIND_CHARS = {kind: char for char, kind in _CODE_KINDS.items()}
 _CODE_POLL_LEN = 4
 _CODE_RECORD_LEN = 5
@@ -302,25 +308,27 @@ def _decode_number(digits: str) -> int | None:
     return value
 
 
-def poll_check_code(
-    kind: str, poll_id: int, record_id: int = 0, created_at: datetime | None = None,
+def make_check_code(
+    kind: str, doc_id: int, revision: int = 0, created_at: datetime | None = None,
 ) -> str:
-    """给一条记录发码：种类位 + 场次号 + 记录号 + 校验位，12 位分 4-4-4
+    """发一个校验码：种类位 + 材料号 + 记录/版本号 + 校验位，12 位分 4-4-4
 
-    计票报告一场一份，`record_id` 留 0；选票填投票记录 id。`created_at` 是这
-    一场的发起时刻 —— 同一场必须传同一个值，校验位靠它认场次。
+    对选票/计票报告，`doc_id` 是场次 id、`revision` 是投票记录 id（报告填 0）；
+    对请假审批表、电动车申请表/承诺书，`doc_id` 是办件 id、`revision` 是内容版本的
+    摘要值。`created_at` 是这张单子不可变的发起/提交时刻 —— 校验位靠它认这张单子；
+    它不随补签字/补意见变化，所以旧版本的码仍然验得过，查询时再拿版本号判断是否过时。
     """
     if kind not in _CODE_KIND_CHARS:
         raise ValueError(f"不认识的文档种类：{kind}")
-    if not 0 <= poll_id <= _CODE_POLL_MAX:
-        raise ValueError("场次号超出校验码能表示的范围")
-    if not 0 <= record_id <= _CODE_RECORD_MAX:
+    if not 0 <= doc_id <= _CODE_POLL_MAX:
         raise ValueError("记录号超出校验码能表示的范围")
+    if not 0 <= revision <= _CODE_RECORD_MAX:
+        raise ValueError("版本号超出校验码能表示的范围")
     raw = (
         _CODE_KIND_CHARS[kind]
-        + _encode_number(poll_id, _CODE_POLL_LEN)
-        + _encode_number(record_id, _CODE_RECORD_LEN)
-        + _check_digits(kind, poll_id, record_id, poll_stamp(created_at))
+        + _encode_number(doc_id, _CODE_POLL_LEN)
+        + _encode_number(revision, _CODE_RECORD_LEN)
+        + _check_digits(kind, doc_id, revision, poll_stamp(created_at))
     )
     parts, at = [], 0
     for size in CHECK_CODE_GROUPS:
@@ -329,8 +337,15 @@ def poll_check_code(
     return "-".join(parts)
 
 
+def poll_check_code(
+    kind: str, poll_id: int, record_id: int = 0, created_at: datetime | None = None,
+) -> str:
+    """选票/计票报告发码的旧入口：语义与 `make_check_code` 相同"""
+    return make_check_code(kind, poll_id, record_id, created_at)
+
+
 def parse_check_code(code: str) -> tuple[str, int, int, str] | None:
-    """把码拆回 `(种类, 场次号, 记录号, 校验位)`；格式不对一律 None
+    """把码拆回 `(种类, 记录号, 记录/版本号, 校验位)`；格式不对一律 None
 
     这里只认形状，不判真伪 —— 判真伪要用这一场的发起时刻重算校验位，那一步
     是 `check_code_matches`。分两步是为了让「码抄错了」和「号被别的场次用掉
