@@ -348,17 +348,16 @@
               <span v-else style="color: var(--el-text-color-disabled); font-size: 12px;">
                 未上传证明
               </span>
-              <!-- 申请人本人走学生端那个入口，这里只给管理员（班委点了必然 403） -->
+              <!-- 申请人本人走学生端那个入口，这里只给管理员（班委点了必然 403）。
+                   先预览，下载按钮在 FileViewer 里：预览记查看、下载记下载 -->
               <el-button
                 v-if="row.status === 'approved' && userStore.isAdmin"
                 size="small"
                 link
                 type="success"
-                :loading="isDownloading(`leave-${row.id}`)"
-                @click="handleDownloadLeavePdf(row)"
+                @click="openLeaveTableViewer(row)"
               >
-                {{ isDownloading(`leave-${row.id}`) && downloadPercent
-                  ? `${downloadPercent}%` : '下载请假表' }}
+                查看请假表
               </el-button>
               <!-- 只有「已批准但当初选了暂不签字」才有得补。已签过的后端也会 400 -->
               <el-button
@@ -513,28 +512,25 @@
                 type="primary"
                 @click="openEvCopy(row, 'original')"
               >复印件</el-button>
-              <!-- 生成的文档：班委和管理员都能下（留档、报学院盖章用）。
-                   后端 _pdf_target 只在「本人或班委及以上」放行，且要已通过 -->
+              <!-- 生成的文档：班委和管理员都能看（留档、报学院盖章用）。
+                   后端 _pdf_target 只在「本人或班委及以上」放行，且要已通过；
+                   点击先预览，下载按钮在 FileViewer 里 -->
               <template v-if="row.status === 'approved'">
                 <el-button
                   size="small"
                   link
                   type="success"
-                  :loading="isDownloading(`evpass-pass-${row.id}`)"
-                  @click="downloadEvPassDoc(row, 'pass')"
+                  @click="openEvPassDocViewer(row, 'pass')"
                 >
-                  {{ isDownloading(`evpass-pass-${row.id}`) && downloadPercent
-                    ? `${downloadPercent}%` : '申请表' }}
+                  申请表
                 </el-button>
                 <el-button
                   size="small"
                   link
                   type="success"
-                  :loading="isDownloading(`evpass-promise-${row.id}`)"
-                  @click="downloadEvPassDoc(row, 'promise')"
+                  @click="openEvPassDocViewer(row, 'promise')"
                 >
-                  {{ isDownloading(`evpass-promise-${row.id}`) && downloadPercent
-                    ? `${downloadPercent}%` : '承诺书' }}
+                  承诺书
                 </el-button>
               </template>
               <!-- 只有「已批准但当初选了暂不签署」才有得补。已签过的后端也会 400 -->
@@ -679,18 +675,17 @@
               >
                 {{ row.attachments?.length ? '补依据' : '上传依据' }}
               </el-button>
-              <!-- 成品：仅管理员可见下载，班委不能下。多份时按份挑，也能整包带走 -->
+              <!-- 成品：仅管理员可见，班委不能下。先预览，下载按钮在 FileViewer 里；
+                   压缩包不能预览，点开直接下载；多份时也能整包带走 -->
               <template v-if="row.status === 'approved'">
                 <el-button
                   v-if="userStore.isAdmin && row.results?.length === 1"
                   size="small"
                   link
                   type="success"
-                  :loading="isDownloading(`cert-${row.id}`)"
-                  @click="downloadCertResult(row, 0)"
+                  @click="openCertResultViewer(row, 0)"
                 >
-                  {{ isDownloading(`cert-${row.id}`) && downloadPercent
-                    ? `${downloadPercent}%` : '下载成品' }}
+                  查看成品
                 </el-button>
                 <el-dropdown
                   v-else-if="userStore.isAdmin && row.results?.length > 1"
@@ -704,7 +699,7 @@
                       <el-dropdown-item
                         v-for="item in row.results"
                         :key="item.index"
-                        @click="downloadCertResult(row, item.index)"
+                        @click="openCertResultViewer(row, item.index)"
                       >
                         {{ item.name }}
                       </el-dropdown-item>
@@ -1200,6 +1195,36 @@
       :file-name="signFileName"
       :download-name="signFileName"
       title="学生签字"
+    />
+
+    <!-- 请假审批表预览：预览记「查看」，弹窗里的下载带 download=1 记「下载」 -->
+    <FileViewer
+      v-model="leaveTableViewer.visible"
+      :file-url="leaveTableViewer.url"
+      :download-url="leaveTableViewer.downloadUrl"
+      :file-name="leaveTableViewer.fileName"
+      :download-name="leaveTableViewer.fileName"
+      title="请假审批表"
+    />
+
+    <!-- 电动车申请表 / 承诺书预览：预览记「查看」，下载带 download=1 记「下载」 -->
+    <FileViewer
+      v-model="evDocViewer.visible"
+      :file-url="evDocViewer.url"
+      :download-url="evDocViewer.downloadUrl"
+      :file-name="evDocViewer.fileName"
+      :download-name="evDocViewer.fileName"
+      :title="evDocViewer.title"
+    />
+
+    <!-- 成品证明预览：预览记「查看」，下载带 download=1 记「下载」 -->
+    <FileViewer
+      v-model="certResultViewer.visible"
+      :file-url="certResultViewer.url"
+      :download-url="certResultViewer.downloadUrl"
+      :file-name="certResultViewer.fileName"
+      :download-name="certResultViewer.fileName"
+      title="成品证明"
     />
 
     <!-- 导出申请详情：审批前核对被导出人和字段，和操作日志里的口径一致 -->
@@ -1709,7 +1734,7 @@ import { usePageState } from '@/composables/usePageState'
 import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { blobErrorDetail, saveBlob, downloadFile } from '@/utils/download'
+import { blobErrorDetail, canPreviewFile, saveBlob, downloadFile } from '@/utils/download'
 import { Right, ChatDotRound, Paperclip, UploadFilled } from '@element-plus/icons-vue'
 import {
   getChangeRequests,
@@ -1735,8 +1760,7 @@ import {
   revokeLeave,
   revokeLeaveBatch,
   downloadLeaveProof,
-  uploadLeaveProof,
-  downloadLeavePdf as apiDownloadLeavePdf
+  uploadLeaveProof
 } from '@/api/leave'
 import { getStudentList } from '@/api/student'
 import {
@@ -1755,9 +1779,7 @@ import {
   signEvPass,
   getEvPassSigners,
   rejectEvPass,
-  revokeEvPass,
-  downloadEvPassPdf,
-  downloadEvPromisePdf
+  revokeEvPass
 } from '@/api/evPass'
 import { FIELD_LABELS, PHOTO_FIELD, STATUS_LABELS, STATUS_TYPES } from '@/utils/changeFields'
 import { formatDate, formatDateTime, formatFileSize } from '@/utils/format'
@@ -2520,20 +2542,21 @@ function handleRejectLeave(row) {
   }).catch(() => {}).finally(done)
 }
 
-async function handleDownloadLeavePdf(row) {
-  try {
-    await runDownload(`leave-${row.id}`, async (onProgress) => {
-      const blob = await apiDownloadLeavePdf(row.id, onProgress)
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `${row.student_name}_请假审批表_${formatDate(row.start_at).replace(/-/g, '')}.pdf`
-      a.click()
-      URL.revokeObjectURL(url)
-    })
-  } catch (e) {
-    ElMessage.error(await blobErrorDetail(e, '下载失败，请稍后重试'))
-  }
+// 请假审批表预览：预览走 inline（记「查看」），弹窗里的下载带 download=1（记「下载」）
+const leaveTableViewer = reactive({
+  visible: false,
+  url: '',
+  downloadUrl: '',
+  fileName: ''
+})
+
+function openLeaveTableViewer(row) {
+  const base = `/api/leaves/${row.id}/pdf`
+  leaveTableViewer.url = base
+  leaveTableViewer.downloadUrl = `${base}?download=1`
+  leaveTableViewer.fileName =
+    `${row.student_name}_请假审批表_${formatDate(row.start_at).replace(/-/g, '')}.pdf`
+  leaveTableViewer.visible = true
 }
 
 // —— 电动车通行证 ——
@@ -2615,24 +2638,25 @@ function openEvCopy(row, source = 'original') {
   evCopyViewerVisible.value = true
 }
 
-// 申请表 / 承诺书：班委和管理员都要留档，两种文档的处理完全一样，只是地址和名字不同
-async function downloadEvPassDoc(row, kind) {
-  const [fetchBlob, label, key] = kind === 'promise'
-    ? [downloadEvPromisePdf, '电动车承诺书', `evpass-promise-${row.id}`]
-    : [downloadEvPassPdf, '电动车通行证申请表', `evpass-pass-${row.id}`]
-  try {
-    await runDownload(key, async (onProgress) => {
-      const blob = await fetchBlob(row.id, onProgress)
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `${row.student_name}_${label}_${formatDate(row.created_at).replace(/-/g, '')}.pdf`
-      a.click()
-      URL.revokeObjectURL(url)
-    })
-  } catch (e) {
-    ElMessage.error(await blobErrorDetail(e, '下载失败'))
-  }
+// 申请表 / 承诺书预览：两类文档处理完全一样，只是地址和名字不同
+const evDocViewer = reactive({
+  visible: false,
+  url: '',
+  downloadUrl: '',
+  fileName: '',
+  title: ''
+})
+
+function openEvPassDocViewer(row, kind) {
+  const isPass = kind === 'pass'
+  const label = isPass ? '电动车通行证申请表' : '电动车承诺书'
+  const base = `/api/ev-passes/${row.id}/${isPass ? 'pass-pdf' : 'promise-pdf'}`
+  evDocViewer.url = base
+  evDocViewer.downloadUrl = `${base}?download=1`
+  evDocViewer.fileName =
+    `${row.student_name}_${label}_${formatDate(row.created_at).replace(/-/g, '')}.pdf`
+  evDocViewer.title = label
+  evDocViewer.visible = true
 }
 
 // 批准 / 补签字共用一套弹窗：'approve' 走通过接口，'sign' 走补签字接口
@@ -2823,7 +2847,29 @@ async function downloadCertAttachmentFile(row, index, original = false) {
   }
 }
 
-// 下载成品（管理员用）：多份时按份下，也可以整包带走
+// 成品证明预览：能预览的先看再在弹窗里下载；压缩包等不能预览的直接走下载
+const certResultViewer = reactive({
+  visible: false,
+  url: '',
+  downloadUrl: '',
+  fileName: ''
+})
+
+function openCertResultViewer(row, index = 0) {
+  const item = row.results?.[index]
+  const name = item?.name || `${row.student_name}_证明.pdf`
+  if (!canPreviewFile(name)) {
+    downloadCertResult(row, index)
+    return
+  }
+  const base = `/api/certificates/${row.id}/result/${index}`
+  certResultViewer.url = base
+  certResultViewer.downloadUrl = `${base}?download=1`
+  certResultViewer.fileName = name
+  certResultViewer.visible = true
+}
+
+// 成品直接下载（管理员用，压缩包等不可预览时走这里）
 async function downloadCertResult(row, index = 0) {
   const item = row.results?.[index]
   try {

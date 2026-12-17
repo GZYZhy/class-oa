@@ -2151,7 +2151,7 @@ console.log('\n▶ 审核页：批准时填班导师意见、选谁的签字')
     [['const userStore = useUserStore()', who('admin')],
      ...leaveTab(row({ status: 'approved', has_advisor_sign: true, advisor_sign_name: '甲' }))])
   const sb = buttonTexts(signed)
-  check(sb.includes('下载请假表'), '已批准：有「下载请假表」')
+  check(sb.includes('查看请假表'), '已批准：有「查看请假表」')
   check(!sb.includes('补签字'), '签过的没有「补签字」（后端也会 400）')
   check(stripComments(signed).includes('甲 已签'), '签字状态那列写着是谁签的')
 
@@ -2165,7 +2165,7 @@ console.log('\n▶ 审核页：批准时填班导师意见、选谁的签字')
   const { html: asCm } = await renderPatchedMany(REVIEW,
     [['const userStore = useUserStore()', who('committee')], ...leaveTab(row({ status: 'approved' }))])
   const cb = buttonTexts(asCm)
-  check(!cb.includes('下载请假表'), '班委的列表里没有「下载请假表」')
+  check(!cb.includes('查看请假表'), '班委的列表里没有「查看请假表」')
   check(!cb.includes('补签字'), '班委也没有「补签字」')
   check(stripComments(asCm).includes('暂不签字'), '但那列状态他看得到（不是整列藏起来）')
 
@@ -2236,7 +2236,7 @@ console.log('\n▶ 撤销：三个办件都能撤，撤完是终态')
         status: 'approved', has_advisor_sign: true, advisor_sign_name: '甲',
         created_at: '2026-10-12 09:00', ...o
       }),
-      download: '下载请假表'
+      download: '查看请假表'
     },
     {
       name: '电动车', tab: 'evpass', list: 'evPassList',
@@ -2252,11 +2252,11 @@ console.log('\n▶ 撤销：三个办件都能撤，撤完是终态')
       row: (o) => ({
         id: 1, student_name: '丙', title: '在读证明', recipient: '某某公司',
         status: 'approved', attachments: [],
-        // 成品是一份时按钮直接显示「下载成品」；多份才变成下拉
+        // 成品是一份时按钮直接显示「查看成品」；多份才变成下拉
         results: [{ index: 0, name: '在读证明.pdf' }],
         created_at: '2026-10-12 09:00', ...o
       }),
-      download: '下载成品'
+      download: '查看成品'
     }
   ]
 
@@ -2495,13 +2495,31 @@ console.log('\n▶ 办件下载按钮：慢网络下显示百分比，与其他�
     '学生端：申请表、承诺书、请假表不再直接下载，改走 FileViewer 预览')
 
   const review = reads('/src/views/Review.vue')
-  for (const k of ['leave', 'cert', 'feedback']) {
+  for (const k of ['leave-zip', 'cert-zip', 'feedback']) {
     check(review.includes(`isDownloading(\`${k}-\${`) && review.includes(`runDownload(\`${k}-\${`),
       `审核页：「${k}」这个下载入口接了进度`)
   }
-  check(review.includes('`evpass-pass-${row.id}`') && review.includes('`evpass-promise-${row.id}`') &&
-    review.includes('await runDownload(key,'),
-    '审核页：申请表、承诺书也各自带 key 走进度')
+  // 审核页三份办件成品也改成先预览：预览记查看、弹窗下载带 download=1 记下载
+  check(review.includes('openLeaveTableViewer(row)') &&
+    review.includes('const base = `/api/leaves/${row.id}/pdf`') &&
+    review.includes(':download-url="leaveTableViewer.downloadUrl"') &&
+    review.includes('`${base}?download=1`'),
+  '审核页：请假审批表先预览，弹窗里的下载带 download=1')
+  check(review.includes("openEvPassDocViewer(row, 'pass')") &&
+    review.includes("openEvPassDocViewer(row, 'promise')") &&
+    review.includes(':download-url="evDocViewer.downloadUrl"') &&
+    review.includes("isPass ? 'pass-pdf' : 'promise-pdf'"),
+  '审核页：电动车申请表、承诺书先预览，下载带 download=1')
+  check(review.includes('openCertResultViewer(row, 0)') &&
+    review.includes('openCertResultViewer(row, item.index)') &&
+    review.includes(':download-url="certResultViewer.downloadUrl"') &&
+    review.includes("`/api/certificates/${row.id}/result/${index}`") &&
+    review.includes('canPreviewFile(name)'),
+  '审核页：证明成品先预览（压缩包直接下），下载带 download=1')
+  check(!review.includes('apiDownloadLeavePdf') &&
+    !review.includes('downloadEvPassPdf') && !review.includes('downloadEvPromisePdf') &&
+    !review.includes('handleDownloadLeavePdf') && !review.includes('downloadEvPassDoc'),
+  '审核页：单份成品不再保留直接下载旧入口')
   // 百分比为 0（后端没给总大小）时保留原文案，别把按钮变成空白
   for (const p of ['/src/views/Certificate.vue', '/src/views/Review.vue']) {
     check(/isDownloading\([^)]*\) && downloadPercent\s*\n?\s*\? `\$\{downloadPercent\}%`/.test(reads(p)),
