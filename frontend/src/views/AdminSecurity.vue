@@ -154,16 +154,29 @@
                 </div>
               </template>
 
-              <!-- 电动车的申请表与承诺书和请假表一个待遇：不写访问日志，
-                   时间戳也是**真的下载时间**。source_type 是 "evpass"，
-                   到底是哪一份看 file_title（后端已经写成「某某的电动车通行证申请表（日期）」）。
-                   同样不在界面上解释「为什么不写日志」—— 只显示谁于何时下载 -->
+              <!-- 电动车的申请表与承诺书也写文件访问日志（view / download 分开），
+                   核对到就显示动作与 IP；旧的或按设计不写日志的复印件则显示动作未知，
+                   并用后端写好的 message 说明。source_type 是 "evpass"，到底是哪一份
+                   看 file_title（后端已经写成「某某的电动车通行证申请表（日期）」）。 -->
               <template v-else-if="watermarkResult.source_type === 'evpass'">
                 <el-icon><CircleCheck /></el-icon>
                 检测到水印：{{ watermarkResult.file_title }}
                 <div class="extract-hint">
                   <strong>{{ watermarkResult.user_name || watermarkResult.user_no }}</strong>
-                  于 <strong>{{ formatDateTime(watermarkResult.accessed_at) }}</strong> 下载
+                  于 <strong>{{ formatDateTime(watermarkResult.accessed_at) }}</strong>
+                  <template v-if="watermarkResult.log_matched">
+                    <el-tag :type="watermarkResult.action === 'download' ? 'danger' : 'primary'"
+                            size="small">
+                      {{ watermarkResult.action === 'download' ? '下载' : '在线查看' }}
+                    </el-tag>
+                    <span v-if="watermarkResult.ip" class="extract-ip">IP {{ watermarkResult.ip }}</span>
+                  </template>
+                  <template v-else>
+                    <el-tag type="info" size="small">动作未知</el-tag>
+                  </template>
+                </div>
+                <div v-if="!watermarkResult.log_matched" class="extract-hint">
+                  {{ watermarkResult.message }}
                 </div>
               </template>
 
@@ -261,9 +274,9 @@
              原件可重算，只能反过来查 —— 输码把这条记录应有的样子调出来，拿手里的
              纸逐项对。和水印溯源是两件事，各占一块。
 
-             名字叫「材料」而不是「选票」：现在只有选票和计票报告印码，以后凡是
-             印了校验码的纸都走这一块。所以这里的名称、按钮文案一律读后端给的
-             label，别在前端按 kind 写死 —— 加一种新材料时前端不用改分支 -->
+             名字叫「材料」而不是「选票」：选票、计票报告、请假审批表和电动车两份
+             成品都印码，以后凡是印了校验码的纸都走这一块。所以这里的名称、按钮文案
+             一律读后端给的 label，别在前端按 kind 写死 —— 加一种新材料时前端不用改分支 -->
         <div class="watermark-extract-box">
           <span class="extract-label">材料校验：</span>
           <el-input
@@ -278,12 +291,25 @@
           <div
             v-if="checkLookupResult"
             class="extract-result"
-            :class="checkLookupResult.found ? 'found' : 'not-found'"
+            :class="checkLookupResult.found
+              ? (checkLookupResult.data.outdated
+                ? 'outdated'
+                : (checkLookupResult.data.status === 'revoked' ? 'revoked' : 'found'))
+              : 'not-found'"
           >
             <template v-if="checkLookupResult.found">
-              <el-icon><CircleCheck /></el-icon>
+              <el-icon v-if="checkLookupResult.data.outdated || checkLookupResult.data.status === 'revoked'">
+                <Warning />
+              </el-icon>
+              <el-icon v-else><CircleCheck /></el-icon>
               {{ checkLookupResult.data.label || '材料' }}：
               「{{ checkLookupResult.data.title }}」
+              <el-tag v-if="checkLookupResult.data.outdated" type="warning" size="small">
+                已过时
+              </el-tag>
+              <el-tag v-if="checkLookupResult.data.status === 'revoked'" type="danger" size="small">
+                已撤销
+              </el-tag>
               <div v-if="checkLookupResult.data.kind === 'ballot'" class="extract-hint">
                 第 <strong>{{ checkLookupResult.data.index }}</strong> 张，共
                 <strong>{{ checkLookupResult.data.total }}</strong> 张；
@@ -297,11 +323,21 @@
                 ；提交于 {{ formatDateTime(checkLookupResult.data.submitted_at) }}，
                 {{ checkLookupResult.data.valid ? '计为有效票' : '计为无效票' }}
               </div>
-              <div v-else class="extract-hint">
+              <div v-else-if="checkLookupResult.data.kind === 'tally'" class="extract-hint">
                 生成于 {{ formatDateTime(checkLookupResult.data.generated_at) }}
                 <template v-if="checkLookupResult.data.generated_by">
                   ，由 {{ checkLookupResult.data.generated_by }} 签署
                 </template>
+              </div>
+              <!-- 办件成品：只摆号本身，新旧版本靠不同样式区分，不加说明 -->
+              <div v-if="checkLookupResult.data.current_code" class="code-chips">
+                <span
+                  class="code-chip"
+                  :class="checkLookupResult.data.outdated ? 'old' : 'current'"
+                >{{ checkLookupResult.data.code }}</span>
+                <span v-if="checkLookupResult.data.outdated" class="code-chip current">
+                  {{ checkLookupResult.data.current_code }}
+                </span>
               </div>
               <div class="extract-hint">
                 <el-button size="small" type="primary" plain @click="handleCodeLookupPdf">
@@ -557,6 +593,7 @@
       v-model="codePdfVisible"
       :file-url="codePdfUrl"
       :title="codePdfTitle"
+      :details="codePdfDetails"
     />
   </div>
 </template>
@@ -671,6 +708,7 @@ const lookingUpCode = ref(false)
 const codePdfVisible = ref(false)
 const codePdfUrl = ref('')
 const codePdfTitle = ref('')
+const codePdfDetails = ref([])
 const checkLookupResult = ref(null)
 const watermarkFileInput = ref(null)
 const extractingWatermark = ref(false)
@@ -773,9 +811,11 @@ async function handleCodeLookup() {
 function handleCodeLookupPdf() {
   const code = checkCode.value.trim()
   if (!code) return
-  const isTally = checkLookupResult.value?.data?.kind === 'tally'
+  const data = checkLookupResult.value?.data
+  const label = data?.pdf_label || '原件'
   codePdfUrl.value = `/api/admin/code-lookup/pdf?code=${encodeURIComponent(code)}`
-  codePdfTitle.value = isTally ? '应有的计票报告' : '应有的票面'
+  codePdfTitle.value = `应有${label}`
+  codePdfDetails.value = data?.changes || []
   codePdfVisible.value = true
 }
 
@@ -1224,6 +1264,46 @@ onBeforeUnmount(() => {
 
 .extract-result.not-found {
   color: #e6a23c;
+}
+
+.extract-result.outdated {
+  color: var(--el-color-warning-dark-2);
+}
+
+.extract-result.revoked {
+  color: var(--el-color-danger);
+}
+
+/* 办件成品校验码：只显示号本身，新旧版本用不同样式区分 */
+.code-chips {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+.code-chip {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.4;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid;
+}
+
+.code-chip.old {
+  color: var(--el-color-warning-dark-2);
+  border-color: var(--el-color-warning-light-5);
+  border-style: dashed;
+  background: var(--el-color-warning-light-9);
+}
+
+.code-chip.current {
+  color: var(--el-color-success-dark-2);
+  border-color: var(--el-color-success-light-5);
+  background: var(--el-color-success-light-9);
 }
 
 .extract-result strong {

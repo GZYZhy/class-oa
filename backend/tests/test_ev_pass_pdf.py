@@ -473,3 +473,28 @@ def test_only_the_title_is_semibold(kind, title):
         "标题该是思源宋体 SemiBold"
     others = {s["font"] for s in spans if title not in s["text"]}
     assert others == {"ZhuqueFangsong-Regular"}, f"正文里混进了别的字体：{others}"
+
+
+# ---------- 校验码：右下角小字灰码，不带任何说明 ----------
+
+@pytest.mark.parametrize("kind", ["pass", "promise"])
+def test_check_code_is_bare_gray_bottom_right(kind):
+    from app.utils.pdf_kit import CHECK_CODE_COLOR, CHECK_CODE_SIZE
+
+    student, req = _sample()
+    code = "ABCD-EFGH-JKMN"
+    from app.utils.ev_pass_pdf import generate_pass_pdf, generate_promise_pdf
+    blob = (generate_pass_pdf(student, req, check_code=code) if kind == "pass"
+            else generate_promise_pdf(student, req, check_code=code))
+    page = pymupdf.open(stream=blob, filetype="pdf")[0]
+    text = page.get_text()
+    assert text.count(code) == 1
+    assert "校验码" not in text and "说明" not in text, "只印号本身，不带字样或说明"
+    assert "页，共" not in text, "单页不印页码"
+    span = next(s for b in page.get_text("dict")["blocks"]
+                for line in b.get("lines", []) for s in line["spans"]
+                if code in s["text"])
+    assert round(span["size"], 1) == CHECK_CODE_SIZE
+    assert span["color"] == int(CHECK_CODE_COLOR.hexval(), 16)
+    assert abs((page.rect.width - span["bbox"][2]) - 24.0) < 1.0
+    assert page.rect.height - span["bbox"][3] < 25.0

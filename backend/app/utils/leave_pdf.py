@@ -45,6 +45,7 @@ from .pdf_kit import (  # noqa: F401
     _CANNOT_START,
     _date_cn,
     _font,
+    material_canvasmaker,
     _height,
     _leading_for,
     _p,
@@ -308,6 +309,7 @@ def generate_leave_pdf(
     applicant_sign: Path | None = None,
     advisor_sign: Path | None = None,
     college_sign: Path | None = None,
+    check_code: str = "",
 ) -> bytes:
     """根据学生信息和请假申请，生成填好的请假审批表 PDF（返回二进制内容）
 
@@ -316,6 +318,7 @@ def generate_leave_pdf(
     少一个签字不该让管理员下载不到表。
 
     水印不在这里加（接口层调 pdf_watermark_service.add_invisible_watermark）。
+    `check_code` 由接口层按材料版本算好传入，只在页面右下角多画一行小字灰码，不参与排版。
     """
     # 登记字体族，段落里的 <b> 才会真加粗（否则 reportlab 静默退回 Regular，
     # 不报错也不加粗）。字面不改版式：中文全角恒为 1em，换字体不改行宽
@@ -342,5 +345,5 @@ def generate_leave_pdf(
         leftMargin=MARGIN_LR - FRAME_PAD, rightMargin=MARGIN_LR - FRAME_PAD,
         topMargin=MARGIN_TB - FRAME_PAD, bottomMargin=MARGIN_TB - FRAME_PAD,
         title=f"{leave.student_name}请假审批表", author=settings.school,
-    ).build(story)
+    ).build(story, canvasmaker=material_canvasmaker(check_code))
     return buf.getvalue()

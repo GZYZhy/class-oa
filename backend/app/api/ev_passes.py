@@ -48,6 +48,9 @@ from ..services import (
     settle_topic,
 )
 from ..services.list_filters import created_between, keyword_like
+from ..services.material_check_service import (
+    build_ev_pass_form_pdf, build_ev_promise_pdf, delete_material_versions,
+)
 from ..services.review_flow import (
     ADMIN_TODO,
     CLOSED,
@@ -69,11 +72,7 @@ from .deps import (
     get_current_user,
     is_committee,
 )
-from ..utils.ev_pass_pdf import (
-    generate_copy_pdf,
-    generate_pass_pdf,
-    generate_promise_pdf,
-)
+from ..utils.ev_pass_pdf import generate_copy_pdf
 from ..utils.media_type import guess_media_type
 from ..utils.pdf_download import watermarked_download_response
 
@@ -401,6 +400,8 @@ def delete_application(
         ip=ip,
     )
     license_name = req.license_file
+    delete_material_versions(db, "ev_pass_form", req.id)
+    delete_material_versions(db, "ev_promise", req.id)
     db.delete(req)
     db.commit()
     if license_name:
@@ -432,9 +433,10 @@ def _pdf_target(db: Session, req_id: int, user: User) -> tuple[EvPassRequest, St
     return req, student
 
 
-def _pdf_response(content: bytes, filename: str) -> Response:
-    """下载 PDF 的响应
+def _pdf_response(content: bytes, filename: str, *, download: bool = True) -> Response:
+    """PDF 的响应
 
+    download=False 给页面预览用（inline），True 才作为附件下载。
     文件名必须按 RFC 5987 百分号编码：HTTP 头只装得下 latin-1，
     直接塞中文名会让 Starlette 在编码响应头时抛 UnicodeEncodeError
     """
@@ -442,7 +444,10 @@ def _pdf_response(content: bytes, filename: str) -> Response:
         content=content,
         media_type="application/pdf",
         headers={
-            "Content-Disposition": "attachment; filename*=utf-8''" + quote(filename),
+            "Content-Disposition": (
+                ("attachment" if download else "inline")
+                + "; filename*=utf-8''" + quote(filename)
+            ),
             "Cache-Control": "no-store",
         },
     )
@@ -459,10 +464,10 @@ def _file_name(req: EvPassRequest, student: Student, what: str) -> str:
 
 
 def _stamp(content: bytes, req: EvPassRequest, user: User, source: str) -> bytes:
-    """盖不可见溯源水印（谁下载的、下的是哪一份）
+    """盖不可见溯源水印（谁取的、取的是哪一份）
 
-    **不写访问日志**：学生和班委下的是同一份文件，记下来只是一堆噪音，凭水印就够了。
-    打水印失败不阻断下载 —— 学生等着要表，不能因为这一步炸了就空手出去。
+    访问日志由接口层写（申请表与承诺书按 view/download 分开记）；预览和下载拿到的
+    都有水印。打水印失败不阻断下载 —— 学生等着要表，不能因为这一步炸了就空手出去。
     """
     try:
         token = make_watermark_token(req.id, user.student_no, source=source)
@@ -472,46 +477,59 @@ def _stamp(content: bytes, req: EvPassRequest, user: User, source: str) -> bytes
         return content
 
 
-@router.get("/{req_id}/pass-pdf", summary="下载电动车通行证申请表 PDF")
+@router.get("/{req_id}/pass-pdf", summary="获取电动车通行证申请表 PDF")
 def download_pass_pdf(
     req_id: int,
+    download: bool = Query(False, description="true=作为附件下载，false=浏览器内预览"),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    ip: str = Depends(get_client_ip),
 ):
-    """下载申请表：本人或班委及以上，且仅已通过的可下载
+    """获取申请表 PDF：本人或班委及以上，且仅已通过的可获取
 
-    经办班委那一行的签字取**批准当时**存下的那张副本（见 _save_committee_signature）——
-    原图后来换了或删了，都不该让这张表掉签字。没签字就不加那一行。
+    默认 inline 供在线预览，带 download=1 才作为附件下载；两种都记一条文件访问
+    日志，动作分开写（view / download）。经办班委那一行的签字取**批准当时**存下的
+    那张副本（见 _save_committee_signature）—— 原图后来换了或删了，都不该让这张表
+    掉签字。没签字就不加那一行。
     """
     req, student = _pdf_target(db, req_id, user)
     committee_sign = EV_PASS_DIR / Path(req.sign_file).name if req.sign_file else None
-    pdf = generate_pass_pdf(student, req, committee_sign=committee_sign)
-    # 表到手，这件对下载者就算办完了（只清他自己的，见 leaves.download_pdf）
-    settle_topic(db, f"evpass:{req.id}", student_no=user.student_no)
-    return _pdf_response(
-        _stamp(pdf, req, user, TOKEN_SOURCE_EV_APPLY),
-        _file_name(req, student, "通行证申请表"),
+    log_user_file_access(
+        db, user, source="evpass_apply", file_id=req.id,
+        file_title=f"{student.name}的电动车通行证申请表",
+        action="download" if download else "view", ip=ip,
     )
+    pdf = build_ev_pass_form_pdf(student, req, db=db, committee_sign=committee_sign)
+    content = _stamp(pdf, req, user, TOKEN_SOURCE_EV_APPLY)
+    # 表到手，这件对取件者就算办完了（只清他自己的，见 leaves.download_pdf）
+    settle_topic(db, f"evpass:{req.id}", student_no=user.student_no)
+    return _pdf_response(content, _file_name(req, student, "通行证申请表"), download=download)
 
 
-@router.get("/{req_id}/promise-pdf", summary="下载电动车使用承诺书 PDF")
+@router.get("/{req_id}/promise-pdf", summary="获取电动车使用承诺书 PDF")
 def download_promise_pdf(
     req_id: int,
+    download: bool = Query(False, description="true=作为附件下载，false=浏览器内预览"),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    ip: str = Depends(get_client_ip),
 ):
-    """下载承诺书：本人或班委及以上，且仅已通过的可下载
+    """获取承诺书 PDF：本人或班委及以上，且仅已通过的可获取
 
+    默认 inline 供在线预览，带 download=1 才作为附件下载；访问日志和申请表同口径。
     「本人签字：」那行印**学生本人**的签字图（申请里传过才有，没传就留一条空下划线手签）
     """
     req, student = _pdf_target(db, req_id, user)
-    pdf = generate_promise_pdf(student, req, applicant_sign=sign_photo_path(student))
-    # 同申请表下载的口径：只清下载者自己的
-    settle_topic(db, f"evpass:{req.id}", student_no=user.student_no)
-    return _pdf_response(
-        _stamp(pdf, req, user, TOKEN_SOURCE_EV_PROMISE),
-        _file_name(req, student, "承诺书"),
+    log_user_file_access(
+        db, user, source="evpass_promise", file_id=req.id,
+        file_title=f"{student.name}的电动车使用承诺书",
+        action="download" if download else "view", ip=ip,
     )
+    pdf = build_ev_promise_pdf(student, req, db=db, applicant_sign=sign_photo_path(student))
+    content = _stamp(pdf, req, user, TOKEN_SOURCE_EV_PROMISE)
+    # 同申请表口径：只清取件者自己的
+    settle_topic(db, f"evpass:{req.id}", student_no=user.student_no)
+    return _pdf_response(content, _file_name(req, student, "承诺书"), download=download)
 
 
 @router.get("/{req_id}/copy-pdf", summary="生成电动车行驶证复印件 PDF（管理员）")

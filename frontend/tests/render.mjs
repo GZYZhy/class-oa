@@ -2075,9 +2075,14 @@ console.log('\n▶ 请假审批表：学生端下到的是 PDF，班导师意见
   // 旧入口是 admin_required 的 docx —— 学生点那个按钮必定 403，是个死按钮。
   // 这次把它连同地址一起换掉，残留一处就又是一条死路
   check(!/downloadLeaveDocx|downloadDocx/i.test(src), '学生端不再碰 docx（连名字都不留）')
-  check(src.includes('downloadLeavePdf'), '下载走 downloadLeavePdf')
-  check(/a\.download = `\$\{row\.student_name\}_请假审批表_[\s\S]{0,80}\.pdf`/.test(src),
-    '下载下来的文件名是 .pdf')
+  check(src.includes('viewLeaveTable(row)') && src.includes('/api/leaves/${row.id}/pdf'),
+    '学生端点击先打开预览（不是直接下载）')
+  check(src.includes(':file-url="tableViewer.url"') &&
+    src.includes(':download-url="tableViewer.downloadUrl"') &&
+    src.includes('`${base}?download=1`'),
+  '预览记「查看」，预览弹窗里的下载带 download=1 记「下载」')
+  check(/tableViewer\.fileName =[\s\S]{0,100}_请假审批表_[\s\S]{0,120}\.pdf/.test(src),
+    '下载保存名仍是 .pdf（姓名_请假审批表_日期）')
 
   const api = readFileSync(`${ROOT}/src/api/leave.js`, 'utf8')
   check(api.includes('url: `/leaves/${id}/pdf`'), '接口地址是 /leaves/{id}/pdf')
@@ -2311,13 +2316,17 @@ console.log('\n▶ 电动车：两份都改成 PDF，批准时选经办班委签
   check(api.includes('url: `/ev-passes/${id}/sign`'), '补签字走单独那个接口（不是「再批一次」）')
   check(api.includes("url: '/ev-passes/signers'"), '签字人列表单独一个接口')
 
-  // 学生端：文件名从写死的 .docx 改成 .pdf，两个按钮都走 api 函数拿 blob
+  // 学生端：两份成品都先预览，下载按钮在 FileViewer 弹窗里；文件名仍是 .pdf
   const stu = readFileSync(`${ROOT}/src/views/EvPass.vue`, 'utf8')
   check(!/docx/i.test(stu), '学生端不再碰 docx')
-  check(/a\.download = `\$\{row\.student_name\}_\$\{label\}_[\s\S]{0,80}\.pdf`/.test(stu),
-    '下载下来的文件名是 .pdf')
-  check(stu.includes('downloadEvPassPdf') && stu.includes('downloadEvPromisePdf'),
-    '两个按钮都走 api 函数（不再裸拼 URL 下载）')
+  check(/docViewer\.fileName =[\s\S]{0,140}\.pdf/.test(stu),
+    '预览/下载文件名仍是 .pdf')
+  check(/viewDoc\(row, 'pass'\)/.test(stu) && /viewDoc\(row, 'promise'\)/.test(stu) &&
+    stu.includes('pass-pdf') && stu.includes('promise-pdf'),
+  '申请表、承诺书两个入口都先打开预览')
+  check(stu.includes(':file-url="docViewer.url"') &&
+    stu.includes(':download-url="docViewer.downloadUrl"') && stu.includes('`${base}?download=1`'),
+  '预览记「查看」，预览弹窗里的下载带 download=1 记「下载」')
   // 学生端「我的申请」不再挂「经办班委签字」列：状态列已经是「已通过」，
   // 谁签的是管理员批准那一步的事（审核页那列还要用来判断补签字，保留）
   check(!stu.includes('经办班委签字'), '学生端电动车列表不再有「经办班委签字」列')
@@ -2461,10 +2470,11 @@ console.log('\n▶ 办件下载按钮：慢网络下显示百分比，与其他�
     '申请表、承诺书两个下载函数都收 onProgress')
   check((evApi.match(/onDownloadProgress: progressHandler\(onProgress\)/g) || []).length === 2,
     '两个地址都挂了进度回调')
+  check((evApi.match(/params: \{ download: 1 \}/g) || []).length === 2,
+    '电动车两个下载函数都带 download=1（管理端直接下载仍记「下载」）')
 
   // 页面层：key 区分「哪一行、哪个按钮」，按钮 loading 与百分比都用同一个 key
   const keys = {
-    '/src/views/LeaveApply.vue': ['leave'],
     // 单份成品改成了预览（不带下载进度），带 key 的只剩打包下载那一个入口
     '/src/views/Certificate.vue': ['cert-zip'],
     '/src/views/Feedback.vue': ['feedback']
@@ -2478,13 +2488,11 @@ console.log('\n▶ 办件下载按钮：慢网络下显示百分比，与其他�
     check(src.includes("import { useDownloadProgress } from '@/composables/useDownloadProgress'"),
       `${p} 用的是同一个下载进度实现（不是各写一套）`)
   }
-  // 电动车两个入口的 key 是拼好后传进 savePdf / downloadEvPassDoc 的，
-  // 断言 key 的拼法，再断言那个函数里确实走了 runDownload
+  // 学生端三份办件成品都改成先预览，下载按钮由 FileViewer 接管，不再各自拼 blob 下载
   const evStu = reads('/src/views/EvPass.vue')
-  check(evStu.includes('savePdf(downloadEvPassPdf, row,') &&
-    evStu.includes('`pass-${row.id}`') && evStu.includes('savePdf(downloadEvPromisePdf, row,') &&
-    evStu.includes('`promise-${row.id}`') && evStu.includes('await runDownload(key,'),
-    '学生端：申请表、承诺书两个入口各自带 key 走进度')
+  check(!evStu.includes('downloadEvPassPdf') && !evStu.includes('downloadEvPromisePdf') &&
+    !reads('/src/views/LeaveApply.vue').includes('downloadLeavePdf'),
+    '学生端：申请表、承诺书、请假表不再直接下载，改走 FileViewer 预览')
 
   const review = reads('/src/views/Review.vue')
   for (const k of ['leave', 'cert', 'feedback']) {
@@ -2495,8 +2503,7 @@ console.log('\n▶ 办件下载按钮：慢网络下显示百分比，与其他�
     review.includes('await runDownload(key,'),
     '审核页：申请表、承诺书也各自带 key 走进度')
   // 百分比为 0（后端没给总大小）时保留原文案，别把按钮变成空白
-  for (const p of ['/src/views/LeaveApply.vue', '/src/views/EvPass.vue',
-    '/src/views/Certificate.vue', '/src/views/Review.vue']) {
+  for (const p of ['/src/views/Certificate.vue', '/src/views/Review.vue']) {
     check(/isDownloading\([^)]*\) && downloadPercent\s*\n?\s*\? `\$\{downloadPercent\}%`/.test(reads(p)),
       `${p}：没有百分比时显示原文案`)
   }
@@ -2884,19 +2891,18 @@ console.log('\n▶ 系统管理：水印溯源认得电动车申请表与承诺�
 
   const at = src.indexOf("watermarkResult.source_type === 'evpass'")
   check(at > 0, '水印结果有电动车这一支')
-  const branch = src.slice(at, at + 900)
+  const branch = src.slice(at, at + 1500)
   // 两份共用一个 source_type，到底是哪一份靠后端写好的 file_title 分
   check(branch.includes('watermarkResult.file_title'),
     '这一支直接显示后端写好的标题（「某某的电动车通行证申请表（日期）」）')
-  // 「不写日志」是设计如此，界面上不再解释这一句：提它反而让人以为该去日志里
-  // 找一条本来就不存在的记录
-  check(!branch.includes('不写文件访问日志'),
-    '不再解释「为什么没有访问日志」，只显示谁于何时下载')
-  check(branch.includes('下载'), '说的是「谁于何时下载的」')
-
-  // 顺序要紧：这一支必须排在那个通用 v-else 之前，排后面就永远轮不到它
-  const fallback = src.indexOf('watermarkResult.log_matched', at)
-  check(fallback > at, '通用那一支（带 log_matched 的）排在它后面')
+  check(branch.includes('watermarkResult.log_matched') &&
+    branch.includes("watermarkResult.action === 'download'") &&
+    branch.includes('extract-ip') && branch.includes('动作未知'),
+    '申请表/承诺书核对到日志就显示下载/在线查看与 IP，核不到显示动作未知')
+  check(branch.includes('watermarkResult.message'),
+    '核不到时照后端说明说清楚（老文件或按设计不记日志的复印件）')
+  const generic = src.indexOf("检测到水印：\n                <strong>", at)
+  check(generic > at, '通用那一支（带 log_matched 的）排在它后面')
 }
 
 console.log('\n▶ 系统管理：计票报告与选票的水印溯源按访问日志核对')
@@ -2964,6 +2970,39 @@ console.log('\n▶ 系统管理：材料校验按校验码查记录')
   // 副本与原件差在哪（不印导出人那行）也是 PDF 自己的事，不占这几行
   check(!src.includes('对着纸核') && !src.includes('其余与原件一致'),
     '「查看应有票面」按钮边上不挂说明文字')
+
+  // 办件成品（请假审批表 / 电动车两份）：补签字、补意见后旧码仍可查，
+  // 但用不同样式展示旧码与当前码；码本身只摆一串号，不带「校验码：」字样或说明
+  check(src.includes('class="code-chips"') &&
+    src.includes("checkLookupResult.data.outdated ? 'old' : 'current'") &&
+    src.includes('checkLookupResult.data.current_code'),
+  '办件成品校验码展示旧码与当前码，并按新旧分样式')
+  const chipAt = src.indexOf('class="code-chips"')
+  const chipBlock = src.slice(chipAt, chipAt + 500)
+  check(chipBlock.includes('checkLookupResult.data.code') &&
+    !chipBlock.includes('校验码：') && !chipBlock.includes('旧校验码') &&
+    !chipBlock.includes('当前校验码') && !chipBlock.includes('说明'),
+  '校验码只摆一串号，不加「校验码：」字样或说明')
+  check(/checkLookupResult\.data\.outdated[\s\S]{0,80}'outdated'[\s\S]{0,120}'revoked'/.test(src) &&
+    /<el-tag[^>]*>\s*已过时\s*<\/el-tag>/.test(src) &&
+    src.includes('.code-chip.old') && src.includes('.code-chip.current'),
+  '过时版本用不同的样式提示')
+  check(/<el-tag[^>]*>\s*已撤销\s*<\/el-tag>/.test(src) &&
+    src.includes('.extract-result.revoked') &&
+    src.includes('查看应有{{ checkLookupResult.data.pdf_label'),
+  '已撤销材料仍可查看应有原件，查询结果标注已撤销')
+
+  // 新旧版本的修改摘要只在「查看应有材料」弹窗里给，查询结果区不堆说明
+  const viewer = readFileSync(`${ROOT}/src/components/PdfViewer.vue`, 'utf8')
+  check(src.includes(':details="codePdfDetails"') &&
+    src.includes('codePdfDetails.value = data?.changes || []') &&
+    viewer.includes('details: { type: Array') &&
+    viewer.includes('v-if="details.length"') &&
+    viewer.includes('v-for="(item, i) in details"') &&
+    viewer.includes('.pdf-details'),
+  '修改摘要只在查看应有材料弹窗里展示，没有就不占位置')
+  check(!src.includes('outdated_notice') && !src.includes('status_notice'),
+    '查询结果区不显示额外说明文案')
 }
 
 console.log('\n▶ 系统管理：水印溯源认得请假审批表')

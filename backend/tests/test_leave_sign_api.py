@@ -693,3 +693,104 @@ def test_college_signature_requires_opinion_or_signer(sp):
     lid = submit(sp.applicant_client)
     assert approve(sp.b, lid).status_code == 200
     assert college_sign(sp.b, lid).status_code == 400
+
+
+# ---------- 校验码（补签字 / 补意见后旧码仍认可，但提示过时）----------
+
+def _pdf_flat(data: bytes) -> str:
+    return "".join("".join(page.get_text().split())
+                   for page in open_pdf(stream=data, filetype="pdf"))
+
+
+def _pdf_code(data: bytes) -> str:
+    import re
+    match = re.search(r"[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}", _pdf_flat(data))
+    assert match, "审批表里没找到校验码"
+    return match.group(0)
+
+
+def test_leave_pdf_check_code_survives_supplements(sp):
+    import re
+    lid = submit(sp.applicant_client)
+    assert approve(sp.b, lid).status_code == 200
+
+    first_pdf = sp.applicant_client.get(f"/api/leaves/{lid}/pdf").content
+    first_flat = _pdf_flat(first_pdf)
+    assert "校验码" not in first_flat, "号码旁边不该带任何字样或说明"
+    code1 = _pdf_code(first_pdf)
+
+    body = sp.b.client.get("/api/admin/code-lookup", params={"code": code1}).json()
+    assert body["kind"] == "leave_form" and body["record_id"] == lid
+    assert body["label"] == "请假审批表" and body["pdf_label"] == "审批表"
+    assert body["outdated"] is False and body["current_code"] == code1
+    assert body["changes"] == []
+
+    # 补签字 + 意见：新版有字有图，旧码仍应查得到，但标记过时并给出改动
+    assert advisor_sign(
+        sp.b, lid, advisor_opinion="班导师同意", advisor_sign_no=ADMIN,
+    ).status_code == 200
+    second_pdf = sp.applicant_client.get(f"/api/leaves/{lid}/pdf").content
+    second_flat = _pdf_flat(second_pdf)
+    assert "班导师同意" in second_flat and "校验码" not in second_flat
+    code2 = _pdf_code(second_pdf)
+    assert code2 != code1
+
+    body1 = sp.b.client.get("/api/admin/code-lookup", params={"code": code1}).json()
+    assert body1["outdated"] is True and body1["current_code"] == code2
+    assert body1["changes"] == [
+        "班导师意见：无 → 班导师同意",
+        "补签班导师签字：甲",
+    ]
+    body2 = sp.b.client.get("/api/admin/code-lookup", params={"code": code2}).json()
+    assert body2["outdated"] is False and body2["changes"] == []
+    # 旧码查「应有材料」给的是当前版本：带着补上的内容与新码
+    r = sp.b.client.get("/api/admin/code-lookup/pdf", params={"code": code1})
+    assert r.status_code == 200 and r.content[:4] == b"%PDF"
+    copy_flat = _pdf_flat(r.content)
+    assert "班导师同意" in copy_flat and code2 in copy_flat and code1 not in copy_flat
+
+    # 再补学院意见：中间版 code2 也变成旧码，新旧都认，但只有最新版是当前版本
+    assert college_sign(sp.b, lid, college_opinion="学院同意").status_code == 200
+    third_pdf = sp.applicant_client.get(f"/api/leaves/{lid}/pdf").content
+    code3 = _pdf_code(third_pdf)
+    assert len({code1, code2, code3}) == 3
+    b1 = sp.b.client.get("/api/admin/code-lookup", params={"code": code1}).json()
+    b2 = sp.b.client.get("/api/admin/code-lookup", params={"code": code2}).json()
+    assert b1["outdated"] is True and b1["current_code"] == code3
+    assert b1["changes"] == [
+        "班导师意见：无 → 班导师同意",
+        "补签班导师签字：甲",
+        "学院意见：无 → 学院同意",
+    ]
+    assert b2["outdated"] is True and b2["current_code"] == code3
+    assert b2["changes"] == ["学院意见：无 → 学院同意"]
+    body3 = sp.b.client.get("/api/admin/code-lookup", params={"code": code3}).json()
+    assert body3["outdated"] is False and body3["changes"] == []
+    assert "学院同意" in _pdf_flat(third_pdf)
+
+    # 抄错的码 / 普通学生不能查
+    wrong = code3[:-1] + ("A" if code3[-1] != "A" else "B")
+    assert sp.b.client.get(
+        "/api/admin/code-lookup", params={"code": wrong},
+    ).status_code == 404
+    assert sp.applicant_client.get(
+        "/api/admin/code-lookup", params={"code": code3},
+    ).status_code == 403
+
+
+def test_revoked_leave_still_renders_marked_copy(sp):
+    """撤销后的材料仍能画出应有原件，但副本上要明显标注「已撤销」"""
+    lid = submit(sp.applicant_client)
+    assert approve(sp.b, lid, advisor_opinion="同意", advisor_sign_no=ADMIN).status_code == 200
+    pdf = sp.applicant_client.get(f"/api/leaves/{lid}/pdf").content
+    code = _pdf_code(pdf)
+
+    assert sp.b.client.post(f"/api/leaves/{lid}/revoke").status_code == 200
+    body = sp.b.client.get("/api/admin/code-lookup", params={"code": code}).json()
+    assert body["status"] == "revoked" and body["outdated"] is False
+
+    r = sp.b.client.get("/api/admin/code-lookup/pdf", params={"code": code})
+    assert r.status_code == 200 and r.content[:4] == b"%PDF"
+    flat = _pdf_flat(r.content)
+    assert "已撤销" in flat, "撤销后的应有材料必须标注已撤销"
+    assert code in flat and "同意" in flat

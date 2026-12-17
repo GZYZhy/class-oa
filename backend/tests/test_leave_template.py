@@ -374,3 +374,64 @@ def test_no_hardcoded_branding():
         source = Path(module.__file__).read_text(encoding="utf-8")
         for word, config in HARDCODED_BRANDING.items():
             assert word not in source, f"{name} 里又写死了「{word}」，该从配置取（{config}）"
+
+
+# ---------- 校验码：右下角小字灰码，不带任何说明 ----------
+
+def test_check_code_is_bare_gray_bottom_right():
+    from app.utils.leave_pdf import generate_leave_pdf
+    from app.utils.pdf_kit import CHECK_CODE_COLOR, CHECK_CODE_SIZE
+
+    student, leave = _sample()
+    code = "ABCD-EFGH-JKMN"
+    page = pymupdf.open(
+        stream=generate_leave_pdf(student, leave, check_code=code), filetype="pdf"
+    )[0]
+    text = page.get_text()
+    assert text.count(code) == 1
+    assert "校验码" not in text and "说明" not in text, "只印号本身，不带字样或说明"
+    assert "页，共" not in text, "单页不印页码"
+    spans = [s for b in page.get_text("dict")["blocks"]
+             for line in b.get("lines", []) for s in line["spans"]
+             if code in s["text"]]
+    assert len(spans) == 1
+    span = spans[0]
+    assert round(span["size"], 1) == CHECK_CODE_SIZE
+    assert span["color"] == int(CHECK_CODE_COLOR.hexval(), 16)
+    assert abs((page.rect.width - span["bbox"][2]) - 24.0) < 1.0
+    assert page.rect.height - span["bbox"][3] < 25.0
+
+
+def test_multi_page_has_page_numbers_and_code_on_every_page():
+    from io import BytesIO
+    from reportlab.lib.pagesizes import A4
+    from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate
+    from app.utils.pdf_kit import (
+        BODY, CHECK_CODE_COLOR, CHECK_CODE_SIZE, LINE_H, _style, material_canvasmaker,
+    )
+
+    code = "ABCD-EFGH-JKMN"
+    buf = BytesIO()
+    story = [
+        Paragraph("第一页", _style(BODY, LINE_H)),
+        PageBreak(),
+        Paragraph("第二页", _style(BODY, LINE_H)),
+    ]
+    SimpleDocTemplate(buf, pagesize=A4).build(
+        story, canvasmaker=material_canvasmaker(code),
+    )
+    doc = pymupdf.open(stream=buf.getvalue(), filetype="pdf")
+    assert doc.page_count == 2
+    for no, page in enumerate(doc, 1):
+        text = page.get_text()
+        label = f"第{no}页，共2页"
+        assert code in text and label in text
+        spans = [s for b in page.get_text("dict")["blocks"]
+                 for line in b.get("lines", []) for s in line["spans"]]
+        code_span = next(s for s in spans if code in s["text"])
+        page_span = next(s for s in spans if label in s["text"])
+        assert round(code_span["size"], 1) == CHECK_CODE_SIZE
+        assert round(page_span["size"], 1) == CHECK_CODE_SIZE
+        assert page_span["color"] == int(CHECK_CODE_COLOR.hexval(), 16)
+        assert abs(page_span["bbox"][0] - 24.0) < 1.0 and page.rect.height - page_span["bbox"][3] < 25
+        assert abs((page.rect.width - code_span["bbox"][2]) - 24.0) < 1.0

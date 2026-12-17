@@ -57,6 +57,10 @@
       </div>
     </div>
 
+    <div v-if="details.length" class="pdf-details">
+      <div v-for="(item, i) in details" :key="i" class="pdf-detail-line">{{ item }}</div>
+    </div>
+
     <!-- 外层：定位基准，不滚动。热区和底部栏挂在这里，一直固定在视口位置 -->
     <div class="pdf-viewer-wrap">
       <!-- 滚动区：canvas + 水印在这里面滚，滚到哪里水印都铺在内容上 -->
@@ -133,6 +137,8 @@ const props = defineProps({
   fileUrl: { type: String, default: '' },
   /** 弹框标题 */
   title: { type: String, default: '' },
+  /** 可选：在 PDF 上方展示的少量补充信息（如版本修改摘要），为空就完全不占位置 */
+  details: { type: Array, default: () => [] },
 })
 
 const emit = defineEmits(['update:modelValue'])
@@ -487,6 +493,16 @@ onBeforeUnmount(() => {
   background: rgba(255, 255, 255, 0.6);
   border-radius: 50%;
   padding: 8px;
+}
+
+.pdf-details {
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+  line-height: 1.7;
 }
 
 /* ---- 底部浮动翻页栏 ---- */

@@ -11,7 +11,8 @@
   已批准的单子能再点一次「通过」，就会按新选的人**重新快照并覆盖**当初那张；
 - 两份 PDF 的水印 source 必须**是两个值**（evpa / evpc）：它们的 file_id 是同一个
   申请 id，光看 id 分不出学生下到的是申请表还是承诺书；
-- 两份都**不写 file_access_logs** —— 学生和班委下的是同一份文件，记下来只是噪音。
+- 申请表与承诺书写 file_access_logs（预览记 view、下载记 download），水印和访问日志
+  都能核对取件人；行驶证复印件仍按设计不写日志。
 
 版式在 tests/test_ev_pass_pdf.py，这里只管接口与落库。
 EV_PASS_DIR 与照片目录都被 conftest 隔离到 tmp_path 了（见 conftest 里的注释），
@@ -555,19 +556,47 @@ def test_each_pdf_carries_its_own_watermark_source(ep):
         assert parsed["user_no"] == APPLICANT, "水印要认得出是谁下的"
 
 
-def test_downloading_writes_no_access_log(ep):
-    """下载**不写** file_access_logs：学生和班委下到的是同一份文件，记下来只是噪音
+def test_preview_and_download_are_logged_apart(ep):
+    """申请表/承诺书：预览记 view、带 download=1 记 download，水印和日志动作对得上"""
+    from app.services import extract_watermark, parse_watermark_token
 
-    这也是「凭水印就够了」的前提 —— 水印那两条断言得跟这条一起看
-    """
     rid = submit(ep.applicant)
     approve(ep.b, rid)
 
-    before = access_log_rows(ep.b)
-    for client in (ep.applicant, ep.b.client, ep.cm):
-        for kind in ("pass", "promise"):
-            assert client.get(f"/api/ev-passes/{rid}/{kind}-pdf").status_code == 200
-    assert access_log_rows(ep.b) == before, "访问日志里多出了电动车两份的记录"
+    preview = ep.applicant.get(f"/api/ev-passes/{rid}/pass-pdf")
+    assert preview.status_code == 200, preview.text
+    assert preview.headers["content-disposition"].startswith("inline")
+    saved = ep.applicant.get(f"/api/ev-passes/{rid}/promise-pdf", params={"download": True})
+    assert saved.status_code == 200, saved.text
+    assert saved.headers["content-disposition"].startswith("attachment")
+    cm_saved = ep.cm.get(f"/api/ev-passes/{rid}/pass-pdf", params={"download": True})
+    assert cm_saved.status_code == 200, cm_saved.text
+
+    rows = ep.b.rows(
+        "SELECT user_no, source, file_id, action, file_title FROM file_access_logs"
+        " WHERE source IN ('evpass_apply', 'evpass_promise') ORDER BY id"
+    )
+    assert [(r[0], r[1], r[2], r[3]) for r in rows] == [
+        (APPLICANT, "evpass_apply", rid, "view"),
+        (APPLICANT, "evpass_promise", rid, "download"),
+        (CM, "evpass_apply", rid, "download"),
+    ]
+    assert NAME[APPLICANT] in rows[0][4] and "申请表" in rows[0][4]
+    assert NAME[APPLICANT] in rows[1][4] and "承诺书" in rows[1][4]
+
+    # 预览那份也盖了水印，溯源能核到 view；下载那份核到 download
+    parsed = parse_watermark_token(extract_watermark(preview.content))
+    assert parsed and parsed["source"] == "evpa" and parsed["user_no"] == APPLICANT
+    data = ep.b.client.post(
+        "/api/admin/file-access-logs/extract",
+        files={"file": ("preview.pdf", preview.content, "application/pdf")},
+    ).json()
+    assert data["log_matched"] is True and data["action"] == "view"
+    data = ep.b.client.post(
+        "/api/admin/file-access-logs/extract",
+        files={"file": ("saved.pdf", saved.content, "application/pdf")},
+    ).json()
+    assert data["log_matched"] is True and data["action"] == "download"
 
 
 def test_the_watermark_points_at_this_application_not_a_same_numbered_notice(ep):
@@ -586,7 +615,9 @@ def test_the_watermark_points_at_this_application_not_a_same_numbered_notice(ep)
     assert rid == ep.b.rows("SELECT id FROM announcements")[0][0] == 1, "没撞号，这条在空转"
 
     for kind, what in (("pass", "电动车通行证申请表"), ("promise", "电动车使用承诺书")):
-        pdf = ep.applicant.get(f"/api/ev-passes/{rid}/{kind}-pdf").content
+        pdf = ep.applicant.get(
+            f"/api/ev-passes/{rid}/{kind}-pdf", params={"download": True},
+        ).content
         r = ep.b.client.post("/api/admin/file-access-logs/extract",
                              files={"file": ("x.pdf", pdf, "application/pdf")})
         assert r.status_code == 200, r.text
@@ -596,11 +627,12 @@ def test_the_watermark_points_at_this_application_not_a_same_numbered_notice(ep)
         assert data["source_type"] == "evpass"
         assert data["file_id"] == rid
         assert data["user_no"] == APPLICANT, "水印要认得出是谁下的"
-        # 两份共用一个 source_type，下的是哪一份全靠后端写好的标题
+        # 两份共用一个 source_type，取的是哪一份全靠后端写好的标题
         assert NAME[APPLICANT] in data["file_title"] and what in data["file_title"], \
             f"标题分不出是哪一份：{data['file_title']}"
-        assert data["log_matched"] is False
-        assert "访问日志" in data["message"], "得说清「不写日志是按设计的」，别让人当成日志丢了"
+        assert data["log_matched"] is True
+        assert data["action"] == "download"
+        assert "已核对到这次下发记录" in data["message"]
 
 
 # ---------- 操作日志 ----------
@@ -649,3 +681,67 @@ def test_the_status_filter_has_a_closed_bucket(ep):
     assert ids("correcting") == {made["correcting"]}
     assert ids("closed") == {made["approved"], made["rejected"]}, "已办结 = 已通过 + 已驳回"
     assert ids("") == set(made.values()), "不传 status 就是全部"
+
+
+# ---------- 校验码（补签字后旧码仍认可，但提示过时）----------
+
+def _pdf_flat(data: bytes) -> str:
+    return "".join("".join(page.get_text().split())
+                   for page in pymupdf.open(stream=data, filetype="pdf"))
+
+
+def _pdf_code(data: bytes) -> str:
+    import re
+    match = re.search(r"[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}", _pdf_flat(data))
+    assert match, "PDF 里没找到校验码"
+    return match.group(0)
+
+
+def test_pass_and_promise_check_codes_follow_versions(ep):
+    rid = submit(ep.applicant)
+    approve(ep.b, rid)          # 先「暂不签署」
+
+    pass_pdf1 = ep.applicant.get(f"/api/ev-passes/{rid}/pass-pdf").content
+    pass_flat1 = _pdf_flat(pass_pdf1)
+    assert "校验码" not in pass_flat1, "号码旁边不该带任何字样或说明"
+    pass_code1 = _pdf_code(pass_pdf1)
+    promise_pdf = ep.applicant.get(f"/api/ev-passes/{rid}/promise-pdf").content
+    promise_flat = _pdf_flat(promise_pdf)
+    assert "校验码" not in promise_flat
+    promise_code = _pdf_code(promise_pdf)
+    assert promise_code != pass_code1
+
+    body = ep.b.client.get("/api/admin/code-lookup", params={"code": pass_code1}).json()
+    assert body["kind"] == "ev_pass_form" and body["record_id"] == rid
+    assert body["label"] == "电动车通行证申请表" and body["pdf_label"] == "申请表"
+    assert body["outdated"] is False and body["current_code"] == pass_code1
+    assert body["changes"] == []
+
+    body = ep.b.client.get("/api/admin/code-lookup", params={"code": promise_code}).json()
+    assert body["kind"] == "ev_promise" and body["record_id"] == rid
+    assert body["label"] == "电动车使用承诺书" and body["pdf_label"] == "承诺书"
+    assert body["outdated"] is False and body["current_code"] == promise_code
+
+    # 补签经办班委签字：申请表出新版，旧码仍认可但提示过时；承诺书版本不变
+    assert ep.b.client.post(
+        f"/api/ev-passes/{rid}/sign", json={"sign_no": ADMIN},
+    ).status_code == 200
+    pass_pdf2 = ep.applicant.get(f"/api/ev-passes/{rid}/pass-pdf").content
+    pass_flat2 = _pdf_flat(pass_pdf2)
+    assert "经办班委：" in pass_flat2 and "校验码" not in pass_flat2
+    pass_code2 = _pdf_code(pass_pdf2)
+    assert pass_code2 != pass_code1
+
+    old = ep.b.client.get("/api/admin/code-lookup", params={"code": pass_code1}).json()
+    assert old["outdated"] is True and old["current_code"] == pass_code2
+    assert old["changes"] == ["补签经办班委签字：甲"]
+    new = ep.b.client.get("/api/admin/code-lookup", params={"code": pass_code2}).json()
+    assert new["outdated"] is False
+    same = ep.b.client.get("/api/admin/code-lookup", params={"code": promise_code}).json()
+    assert same["outdated"] is False and same["current_code"] == promise_code
+
+    # 旧码取「应有材料」给当前版本：有签字行、印的是新码
+    r = ep.b.client.get("/api/admin/code-lookup/pdf", params={"code": pass_code1})
+    assert r.status_code == 200 and r.content[:4] == b"%PDF"
+    copy_flat = _pdf_flat(r.content)
+    assert "经办班委：" in copy_flat and pass_code2 in copy_flat and pass_code1 not in copy_flat

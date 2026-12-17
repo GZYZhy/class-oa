@@ -8,7 +8,7 @@
         deadline="3 个工作日（仅供参考）"
         notice="本服务仅简化流程，是否准假由学校决定。"
         submitted="请假证明（病假条、诊断证明等），PDF 或图片，单个 ≤50MB，建议上传，可后补"
-        finished="请假审批表（PDF），审批后可下载"
+        finished="请假审批表（PDF），审批后可预览、下载"
       />
 
       <el-tabs v-model="activeTab">
@@ -231,16 +231,15 @@
                 >
                   撤销
                 </el-button>
+                <!-- 先预览、再下载：预览不带参数（日志记「查看」），弹窗里的下载带 download=1 -->
                 <el-button
                   v-if="row.status === 'approved'"
                   size="small"
                   link
                   type="success"
-                  :loading="isDownloading(`leave-${row.id}`)"
-                  @click="downloadPdf(row)"
+                  @click="viewLeaveTable(row)"
                 >
-                  {{ isDownloading(`leave-${row.id}`) && downloadPercent
-                    ? `${downloadPercent}%` : '下载请假表' }}
+                  查看请假表
                 </el-button>
               </template>
             </el-table-column>
@@ -282,6 +281,15 @@
       title="我的证明材料"
     />
 
+    <!-- 请假审批表预览：预览记「查看」，弹窗里的下载带 download=1 记「下载」 -->
+    <FileViewer
+      v-model="tableViewer.visible"
+      :file-url="tableViewer.url"
+      :download-url="tableViewer.downloadUrl"
+      :file-name="tableViewer.fileName"
+      title="请假审批表"
+    />
+
     <!-- 扫描件处理前后对比：看得见效果，才谈得上「要不要切回原图」 -->
 
     <!-- 没有签字图时先让人手写一张：请假审批表上要印本人签字 -->
@@ -297,12 +305,10 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Document } from '@element-plus/icons-vue'
 import { syncRecordTab } from '@/composables/recordTab'
-import { getMyLeaves, submitLeave, updateLeave, deleteLeave, downloadLeavePdf } from '@/api/leave'
+import { getMyLeaves, submitLeave, updateLeave, deleteLeave } from '@/api/leave'
 import { formatDate, formatDateTime } from '@/utils/format'
 import { compressImage } from '@/utils/imageCompress'
 import { useWhitenFile } from '@/composables/useWhitenFile'
-import { blobErrorDetail } from '@/utils/download'
-import { useDownloadProgress } from '@/composables/useDownloadProgress'
 import FileViewer from '@/components/FileViewer.vue'
 import ServiceIntro from '@/components/ServiceIntro.vue'
 import QuickSignDialog from '@/components/QuickSignDialog.vue'
@@ -313,8 +319,6 @@ syncRecordTab(activeTab, 'history')
 const submitting = ref(false)
 // 上传进度百分比（算不出总大小时为 0，就不显示数字）
 const uploadProgress = ref(0)
-// 下载请假表的进度（同一时间只跑一个）
-const { percent: downloadPercent, isDownloading, run: runDownload } = useDownloadProgress()
 const loading = ref(false)
 const leaves = ref([])
 const formRef = ref(null)
@@ -598,21 +602,21 @@ function viewProof(row) {
   proofViewerVisible.value = true
 }
 
-async function downloadPdf(row) {
-  try {
-    await runDownload(`leave-${row.id}`, async (onProgress) => {
-      const blob = await downloadLeavePdf(row.id, onProgress)
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      // 只取日期部分做文件名，和后端生成的保持一致
-      a.download = `${row.student_name}_请假审批表_${formatDate(row.start_at).replace(/-/g, '')}.pdf`
-      a.click()
-      URL.revokeObjectURL(url)
-    })
-  } catch (e) {
-    ElMessage.error(await blobErrorDetail(e, '下载失败，请稍后重试'))
-  }
+// 请假审批表预览：预览走 inline（记「查看」），弹窗里的下载带 download=1（记「下载」）
+const tableViewer = reactive({
+  visible: false,
+  url: '',
+  downloadUrl: '',
+  fileName: ''
+})
+
+function viewLeaveTable(row) {
+  const base = `/api/leaves/${row.id}/pdf`
+  tableViewer.url = base
+  tableViewer.downloadUrl = `${base}?download=1`
+  tableViewer.fileName =
+    `${row.student_name}_请假审批表_${formatDate(row.start_at).replace(/-/g, '')}.pdf`
+  tableViewer.visible = true
 }
 
 onMounted(() => {

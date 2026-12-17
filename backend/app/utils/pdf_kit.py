@@ -26,6 +26,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.textsplit import ALL_CANNOT_START
@@ -34,6 +35,7 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.cidfonts import UnicodeCIDFont
 from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.pdfgen import canvas as _canvas_mod
 from reportlab.platypus import Paragraph
 
 from ..config import BASE_DIR
@@ -465,6 +467,62 @@ def _sign_line(
     # 行距给大了只会白白把整张表撑到第二页
     return _p("<br/>" + body, size, leading=max(base_leading, img_h / 2 + 2),
               align=align, leftIndent=indent_pt)
+
+
+# ---------- 材料校验码 / 页码 ----------
+# 请假表 / 电动车申请表 / 承诺书把校验码印在每页右下角，多页时左下角印「第x页，共x页」：
+# 同一种小字灰色样式，不抢版面。用 canvas 直接画在页边距里（不参与流式排版），
+# 不改变原有正文位置。单页不印页码。总页数要等排完才知道，所以用延迟回填的 canvas。
+CHECK_CODE_SIZE = 8.0
+CHECK_CODE_COLOR = colors.HexColor("#9A9A9A")
+CHECK_CODE_MARGIN_LEFT = 24.0
+CHECK_CODE_MARGIN_RIGHT = 24.0
+CHECK_CODE_MARGIN_BOTTOM = 18.0
+
+
+class _MaterialFooterCanvas(_canvas_mod.Canvas):
+    def __init__(self, *args, check_code: str = "", **kwargs):
+        self._footer_pages: list[dict] = []
+        self._footer_code = check_code
+        super().__init__(*args, **kwargs)
+
+    def showPage(self):
+        self._footer_pages.append(dict(self.__dict__))
+        self._startPage()
+
+    def save(self):
+        total = len(self._footer_pages)
+        for page_no, state in enumerate(self._footer_pages, start=1):
+            self.__dict__.update(state)
+            self._draw_footer(page_no, total)
+            super().showPage()
+        super().save()
+
+    def _draw_footer(self, page_no: int, total: int) -> None:
+        code = self._footer_code
+        if not code and total <= 1:
+            return
+        self.saveState()
+        self.setFont(_font(), CHECK_CODE_SIZE)
+        self.setFillColor(CHECK_CODE_COLOR)
+        page_w = self._pagesize[0]
+        if code:
+            self.drawRightString(
+                page_w - CHECK_CODE_MARGIN_RIGHT, CHECK_CODE_MARGIN_BOTTOM, code
+            )
+        if total > 1:
+            self.drawString(
+                CHECK_CODE_MARGIN_LEFT, CHECK_CODE_MARGIN_BOTTOM,
+                f"第{page_no}页，共{total}页",
+            )
+        self.restoreState()
+
+
+def material_canvasmaker(check_code: str):
+    """给 SimpleDocTemplate.build(canvasmaker=...) 用：每页画码，多页补左下角页码"""
+    def make(*args, **kwargs):
+        return _MaterialFooterCanvas(*args, check_code=check_code, **kwargs)
+    return make
 
 
 def _date_cn(value) -> str:

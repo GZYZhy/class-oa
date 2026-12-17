@@ -32,7 +32,7 @@ from reportlab.platypus import SimpleDocTemplate, Spacer, Table, TableStyle
 from ..config import settings
 from .pdf_kit import (
     FRAME_PAD, _date_cn, _height, _Paragraph, _register_family, _sign_line, _sp,
-    _style, _title_font,
+    _style, _title_font, material_canvasmaker,
 )
 
 # 单倍行距下一个字号占多高。**两份模板的 docGrid（linePitch=312tw）都没起作用** ——
@@ -181,7 +181,9 @@ def _pass_date(req) -> datetime:
     return req.created_at or datetime.now()
 
 
-def generate_pass_pdf(student, req, *, committee_sign: Path | None = None) -> bytes:
+def generate_pass_pdf(
+    student, req, *, committee_sign: Path | None = None, check_code: str = "",
+) -> bytes:
     """生成「电动自行车通行证补办登记表」PDF（返回二进制内容）
 
     *committee_sign* 是经办班委的签字图路径（管理员批准时定下来的那张快照），**由调用方
@@ -189,6 +191,7 @@ def generate_pass_pdf(student, req, *, committee_sign: Path | None = None) -> by
     为空或文件不在盘上时，「经办班委」那一行**整行都不出现** —— 连标签都不印。
 
     水印不在这里加（接口层调 pdf_watermark_service.add_invisible_watermark）。
+    `check_code` 由接口层按材料版本算好传入，只在页面右下角画一行小字灰码，不参与排版。
     """
     # 登记字体族，段落里的 <b> 才会真加粗（否则静默退回 Regular，不报错也不加粗）
     _register_family()
@@ -217,7 +220,7 @@ def generate_pass_pdf(student, req, *, committee_sign: Path | None = None) -> by
         leftMargin=PASS_MARGIN_LR - FRAME_PAD, rightMargin=PASS_MARGIN_LR - FRAME_PAD,
         topMargin=PASS_MARGIN_TB - FRAME_PAD, bottomMargin=PASS_MARGIN_TB - FRAME_PAD,
         title=f"{student.name}电动车通行证补办登记表", author=settings.school,
-    ).build(story)
+    ).build(story, canvasmaker=material_canvasmaker(check_code))
     return buf.getvalue()
 
 
@@ -238,13 +241,15 @@ PROMISE_INDENT = 560 / 20          # 正文段落的 firstLine 560tw = 28pt
 PROMISE_SIGN_BLANKS = 15
 
 
-def generate_promise_pdf(student, req, *, applicant_sign: Path | None = None) -> bytes:
+def generate_promise_pdf(
+    student, req, *, applicant_sign: Path | None = None, check_code: str = "",
+) -> bytes:
     """生成「电动自行车使用承诺书」PDF（返回二进制内容）
 
     *applicant_sign* 是**学生本人**的签字图路径（`sign_photo_path(student)`，由调用方解析），
     落在「本人签字：」后面那条线上。没给图时留着一条空白下划线让人手签，不是什么都不印。
 
-    落款日期同样取申请当天（见 _pass_date）。水印不在这里加。
+    落款日期同样取申请当天（见 _pass_date）。水印不在这里加；校验码由接口层算好传入。
     """
     _register_family()
     major = settings.major or getattr(student, "major", "") or ""
@@ -282,7 +287,7 @@ def generate_promise_pdf(student, req, *, applicant_sign: Path | None = None) ->
         leftMargin=PROMISE_MARGIN_LR - FRAME_PAD, rightMargin=PROMISE_MARGIN_LR - FRAME_PAD,
         topMargin=PROMISE_MARGIN_TB - FRAME_PAD, bottomMargin=PROMISE_MARGIN_TB - FRAME_PAD,
         title=f"{student.name}电动自行车使用承诺书", author=settings.school,
-    ).build(story)
+    ).build(story, canvasmaker=material_canvasmaker(check_code))
     return buf.getvalue()
 
 # ---------- 行驶证复印件（A4 竖版）----------

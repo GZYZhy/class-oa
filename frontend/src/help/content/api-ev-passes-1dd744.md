@@ -269,7 +269,7 @@ DELETE /api/ev-passes/{req_id}
 
 ---
 
-## 下载电动车通行证申请表 PDF
+## 获取电动车通行证申请表 PDF
 
 ```http
 GET /api/ev-passes/{req_id}/pass-pdf
@@ -277,16 +277,19 @@ GET /api/ev-passes/{req_id}/pass-pdf
 
 **访问条件：** 需登录
 
-下载申请表：本人或班委及以上，且仅已通过的可下载
+获取申请表 PDF：本人或班委及以上，且仅已通过的可获取
 
-经办班委那一行的签字取**批准当时**存下的那张副本（见 _save_committee_signature）——
-原图后来换了或删了，都不该让这张表掉签字。没签字就不加那一行。
+默认 inline 供在线预览，带 download=1 才作为附件下载；两种都记一条文件访问
+日志，动作分开写（view / download）。经办班委那一行的签字取**批准当时**存下的
+那张副本（见 _save_committee_signature）—— 原图后来换了或删了，都不该让这张表
+掉签字。没签字就不加那一行。
 
 ### 路径与查询参数
 
 | 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
 | --- | --- | --- | --- | --- |
 | `req_id` | path | 是 | integer | — |
+| `download` | query | 否 | boolean | true=作为附件下载，false=浏览器内预览；默认：`false` |
 
 ### 响应
 
@@ -300,7 +303,7 @@ GET /api/ev-passes/{req_id}/pass-pdf
 
 ---
 
-## 下载电动车使用承诺书 PDF
+## 获取电动车使用承诺书 PDF
 
 ```http
 GET /api/ev-passes/{req_id}/promise-pdf
@@ -308,8 +311,9 @@ GET /api/ev-passes/{req_id}/promise-pdf
 
 **访问条件：** 需登录
 
-下载承诺书：本人或班委及以上，且仅已通过的可下载
+获取承诺书 PDF：本人或班委及以上，且仅已通过的可获取
 
+默认 inline 供在线预览，带 download=1 才作为附件下载；访问日志和申请表同口径。
 「本人签字：」那行印**学生本人**的签字图（申请里传过才有，没传就留一条空下划线手签）
 
 ### 路径与查询参数
@@ -317,6 +321,7 @@ GET /api/ev-passes/{req_id}/promise-pdf
 | 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
 | --- | --- | --- | --- | --- |
 | `req_id` | path | 是 | integer | — |
+| `download` | query | 否 | boolean | true=作为附件下载，false=浏览器内预览；默认：`false` |
 
 ### 响应
 
