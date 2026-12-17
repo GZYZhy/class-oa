@@ -794,3 +794,15 @@ def test_revoked_leave_still_renders_marked_copy(sp):
     flat = _pdf_flat(r.content)
     assert "已撤销" in flat, "撤销后的应有材料必须标注已撤销"
     assert code in flat and "同意" in flat
+    # 标记必须用嵌入字体，浏览器 PDF.js 才能显示「已撤销」
+    marked = open_pdf(stream=r.content, filetype="pdf")
+    mark_spans = [
+        span for block in marked[0].get_text("dict")["blocks"]
+        for line in block.get("lines", []) for span in line["spans"]
+        if "已撤销" in span["text"]
+    ]
+    assert mark_spans and "Zhuque" in mark_spans[0]["font"]
+    assert not any(
+        font[1] == "n/a" and font[2] == "Type0"
+        for font in marked[0].get_fonts(full=True)
+    ), "撤销标记不能引用未嵌入的中文字体"

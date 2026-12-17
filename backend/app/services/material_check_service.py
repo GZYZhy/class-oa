@@ -350,14 +350,18 @@ def mark_pdf_revoked(pdf_bytes: bytes) -> bytes:
     """
     import pymupdf
 
+    from ..utils.pdf_kit import FONT_PATH
+
     doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     for page in doc:
         rect = page.rect
         size = min(rect.width, rect.height) * 0.22
+        # 必须用嵌入字体：内置 china-s 不嵌入字库，浏览器 PDF.js 显示不出来
         page.insert_text(
             (rect.width * 0.38, rect.height * 0.53), "已撤销",
-            fontsize=size, fontname="china-s",
+            fontsize=size, fontname="ZhuqueFangsong", fontfile=str(FONT_PATH),
             color=(0.86, 0.15, 0.15), fill_opacity=0.22,
             morph=(pymupdf.Point(rect.width / 2, rect.height / 2), pymupdf.Matrix(35)),
         )
-    return doc.tobytes()
+    doc.subset_fonts()
+    return doc.tobytes(garbage=4, deflate=True)
