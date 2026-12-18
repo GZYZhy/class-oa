@@ -64,7 +64,7 @@ async function next() {
     scanRequest.value = job
   } catch (error) {
     if (job.settled) return
-    if (error.code === 'UNAVAILABLE') available = false
+    // 下载或引擎初始化失败只影响本张；下一次选图仍应重试，不能整页永久跳过扫描。
     stopScanWorker()
     finish(job, job.file) // 下载、初始化或定位失败，与普通上传完全相同，不要求用户再确认。
   }
