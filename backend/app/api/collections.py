@@ -937,11 +937,12 @@ def submit_response(
 ):
     """一次提交 = 一份答卷；每人最多 submit_quota 份，全局最多 max_responses 份
 
-    管理员可以带 on_behalf_of 代某位范围内同学提交；其余账号传这个字段直接 403。
+    管理员可以带 on_behalf_of 为某位范围内同学补录（已结束的收集也可补录）；
+    其余账号传这个字段直接 403。
     """
     on_behalf_of = (data.on_behalf_of or "").strip()
     if on_behalf_of and not is_admin(user):
-        raise HTTPException(status_code=403, detail="只有管理员可以代填答卷")
+        raise HTTPException(status_code=403, detail="只有管理员可以补录答卷")
     target_no = on_behalf_of or user.student_no
     target_name = target_no
     if on_behalf_of:
@@ -955,12 +956,13 @@ def submit_response(
         )
         if target and target.student_name:
             target_name = target.student_name
-        # 冻结只拦学生本人登录，不拦管理员代填：被冻结的人往往正是需要班长
+        # 冻结只拦学生本人登录，不拦管理员补录：被冻结的人往往正是需要班长
         # 代为提交材料的那一类。
 
     collection = _load_visible(db, collection_id, user, is_admin(user))
     status = collection_status(collection)
-    if status == STATUS_CLOSED:
+    # 已结束的收集只允许管理员补录；本人填写和未结束的校验照旧
+    if status == STATUS_CLOSED and not on_behalf_of:
         raise HTTPException(status_code=400, detail="这次收集已经结束")
     if status == STATUS_PENDING:
         raise HTTPException(status_code=400, detail="收集还没开始")
@@ -1172,7 +1174,7 @@ def submit_response(
             )
         if on_behalf_of:
             log_operation(
-                db, user, "代填答卷",
+                db, user, "补录答卷",
                 target=f"{collection.title} / {target_name}",
                 detail=f"{target_no} 的第 {submission.seq_no} 份",
                 ip=ip,
@@ -1204,7 +1206,7 @@ def submit_response(
         raise
 
     # 交完这一份，这场收集的「开始 / 提醒填写」对 target_no 就不再是待办。
-    # 代填时清的是被代填同学的（target_no），当前管理员自己的消息不动
+    # 补录时清的是被补录同学的（target_no），当前管理员自己的消息不动
     settle_topic(db, f"collection:{collection.id}", student_no=target_no)
 
     # 收集满只通知发起人，不自动结束；full_notified_at 防止重复推送
@@ -1259,11 +1261,13 @@ def upload_file(
 ):
     on_behalf_of = (student_no or "").strip()
     if on_behalf_of and not is_admin(user):
-        raise HTTPException(status_code=403, detail="只有管理员可以代填答卷")
+        raise HTTPException(status_code=403, detail="只有管理员可以补录答卷")
     target_no = on_behalf_of or user.student_no
 
     collection = _load_visible(db, collection_id, user, is_admin(user))
-    if collection_status(collection) != STATUS_OPEN:
+    status = collection_status(collection)
+    # 已结束的收集仍允许管理员为范围内同学补录图片/附件
+    if status != STATUS_OPEN and not (on_behalf_of and status == STATUS_CLOSED):
         raise HTTPException(status_code=400, detail="现在不能上传图片")
     if not is_target(db, collection.id, target_no):
         raise HTTPException(

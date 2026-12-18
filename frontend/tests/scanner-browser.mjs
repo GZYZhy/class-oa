@@ -295,7 +295,7 @@ try {
   assert.equal(uploads, 5, '准备失败应直接走普通上传')
   assert.equal(await ui.locator('.scan-layout').count(), 0)
   assert.equal(await ui.locator('.el-message--error').count(), 0, '失败不额外打扰上传人')
-  // 临时失败不能导致本页面以后永久跳过；普通填写和代填都逐张确认。
+  // 临时失败不能导致本页面以后永久跳过；普通填写和补录都逐张确认。
   for (const studentNo of ['', '20260001']) {
     await ui.evaluate(no => window.showBallotTest(no), studentNo)
     for (let i = 0; i < 2; i++) {
@@ -307,7 +307,7 @@ try {
       await questions.nth(0).getByText('已上传', { exact: true }).nth(i).waitFor()
     }
   }
-  assert.equal(uploads, 9, '临时失败后普通填写与代填的第二张也应进入扫描并正常上传')
+  assert.equal(uploads, 9, '临时失败后普通填写与补录的第二张也应进入扫描并正常上传')
   console.log('准备阶段通过：自动定位后再展示、十秒跳过门槛、完成与原图竞态幂等、失败无感直传')
   // 本机材料不经 /api/blob 代理，图片与文本直接复用 FileViewer。
   await ui.evaluate(bytes => window.previewFileTest('material.jpg', bytes, 'image/jpeg'), jpeg)

@@ -125,7 +125,7 @@ export function uploadCollectionFile(id, file, onProgress, studentNo, kind = 'im
   const form = new FormData()
   form.append('file', file)
   form.append('kind', kind)
-  // 管理员代填时，凭证要绑到目标学生身上，而不是当前管理员
+  // 管理员补录时，凭证要绑到目标学生身上，而不是当前管理员
   if (studentNo) form.append('student_no', studentNo)
   return request({
     url: `/collections/${id}/files`,

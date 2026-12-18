@@ -193,7 +193,7 @@ def test_answer_duration_is_recorded_and_summarized(cb):
 
 
 def test_admin_can_submit_on_behalf_of_a_target(cb):
-    """管理员代填：答卷归目标同学，配额按目标同学算，并写操作日志"""
+    """管理员补录：答卷归目标同学，配额按目标同学算，并写操作日志"""
     collection = _create(cb)
     cid = collection["id"]
     qid = collection["questions"][0]["id"]
@@ -202,7 +202,7 @@ def test_admin_can_submit_on_behalf_of_a_target(cb):
     r = cb.client.post(
         f"/api/collections/{cid}/responses",
         json={
-            "answers": [{"question_id": qid, "text": "管理员代填"}],
+            "answers": [{"question_id": qid, "text": "管理员补录"}],
             "on_behalf_of": VOTER,
         },
     )
@@ -221,11 +221,11 @@ def test_admin_can_submit_on_behalf_of_a_target(cb):
     action, target, detail = cb.rows(
         "SELECT action, target, detail FROM operation_logs ORDER BY id DESC LIMIT 1"
     )[0]
-    assert action == "代填答卷"
+    assert action == "补录答卷"
     assert "委托" not in target  # 标题是「收集测试」
     assert VOTER in detail
 
-    # 目标同学的配额已满，不能再代填第二份
+    # 目标同学的配额已满，不能再补录第二份
     r = cb.client.post(
         f"/api/collections/{cid}/responses",
         json={
@@ -236,7 +236,7 @@ def test_admin_can_submit_on_behalf_of_a_target(cb):
     assert r.status_code == 400
     assert "填满" in r.json()["detail"]
 
-    # 不在范围内的同学不能代填
+    # 不在范围内的同学不能补录
     r = cb.client.post(
         f"/api/collections/{cid}/responses",
         json={
@@ -247,7 +247,7 @@ def test_admin_can_submit_on_behalf_of_a_target(cb):
     assert r.status_code == 400
     assert "不在本次收集" in r.json()["detail"]
 
-    # 普通学生不能使用代填字段
+    # 普通学生不能使用补录字段
     _login(cb, VOTER, VOTER_PW)
     r = cb.client.post(
         f"/api/collections/{cid}/responses",
@@ -260,7 +260,7 @@ def test_admin_can_submit_on_behalf_of_a_target(cb):
 
 
 def test_admin_can_proxy_for_frozen_student(cb):
-    """冻结只拦学生本人登录，不拦管理员代填"""
+    """冻结只拦学生本人登录，不拦管理员补录"""
     collection = _create(cb)
     cid = collection["id"]
     qid = collection["questions"][0]["id"]
@@ -270,7 +270,7 @@ def test_admin_can_proxy_for_frozen_student(cb):
     r = cb.client.post(
         f"/api/collections/{cid}/responses",
         json={
-            "answers": [{"question_id": qid, "text": "冻结同学由管理员代填"}],
+            "answers": [{"question_id": qid, "text": "冻结同学由管理员补录"}],
             "on_behalf_of": VOTER,
         },
     )
@@ -280,8 +280,51 @@ def test_admin_can_proxy_for_frozen_student(cb):
     ) == [(VOTER,)]
 
 
+def test_admin_can_backfill_after_collection_closed(cb):
+    """收集结束后管理员仍可补录，普通学生不能填写或上传；补录同样写日志"""
+    collection = _create(cb, questions=[_q("image", "上传证明")])
+    cid = collection["id"]
+    qid = collection["questions"][0]["id"]
+    assert cb.client.post(f"/api/collections/{cid}/close").status_code == 200
+
+    _login(cb, VOTER, VOTER_PW)
+    r = _submit(cb, cid, [{"question_id": qid, "files": ["stub"]}])
+    assert r.status_code == 400
+    assert "结束" in r.json()["detail"]
+    upload = cb.client.post(
+        f"/api/collections/{cid}/files",
+        files={"file": ("普通.png", PNG, "image/png")},
+    )
+    assert upload.status_code == 400
+    assert "不能上传" in upload.json()["detail"]
+
+    _login(cb, ADMIN, ADMIN_PW)
+    upload = cb.client.post(
+        f"/api/collections/{cid}/files",
+        files={"file": ("补录.png", PNG, "image/png")},
+        data={"student_no": VOTER},
+    )
+    assert upload.status_code == 200, upload.text
+    token = upload.json()["token"]
+    r = cb.client.post(
+        f"/api/collections/{cid}/responses",
+        json={
+            "answers": [{"question_id": qid, "files": [token]}],
+            "on_behalf_of": VOTER,
+        },
+    )
+    assert r.status_code == 200, r.text
+    item = cb.client.get(f"/api/collections/{cid}/responses").json()["items"][0]
+    assert item["student_no"] == VOTER
+    assert item["answers"][0]["files"][0]["original"] == "补录.png"
+    action = cb.rows(
+        "SELECT action FROM operation_logs ORDER BY id DESC LIMIT 1"
+    )[0][0]
+    assert action == "补录答卷"
+
+
 def test_admin_uploading_image_for_target_uses_target_token(cb):
-    """代填含图片的收集：图片凭证必须绑目标学生，提交时才认"""
+    """补录含图片的收集：图片凭证必须绑目标学生，提交时才认"""
     collection = _create(
         cb,
         questions=[_q("image", "上传证明")],
@@ -292,7 +335,7 @@ def test_admin_uploading_image_for_target_uses_target_token(cb):
 
     upload = cb.client.post(
         f"/api/collections/{cid}/files",
-        files={"file": ("代填.png", PNG, "image/png")},
+        files={"file": ("补录.png", PNG, "image/png")},
         data={"student_no": VOTER},
     )
     assert upload.status_code == 200, upload.text
@@ -308,7 +351,7 @@ def test_admin_uploading_image_for_target_uses_target_token(cb):
     assert r.status_code == 200, r.text
     item = cb.client.get(f"/api/collections/{cid}/responses").json()["items"][0]
     assert item["student_no"] == VOTER
-    assert item["answers"][0]["files"][0]["original"] == "代填.png"
+    assert item["answers"][0]["files"][0]["original"] == "补录.png"
 
 
 # ---------- 七种题型 ----------

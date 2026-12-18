@@ -27,7 +27,7 @@ createApp({ render: () => h('main', [
   h(HeaderAvatar, { info }),
   h(CollectionCreateDialog, { ref: creator }),
   showBallot.value ? (ballotStudentNo.value
-    ? h(ElDialog, { modelValue: true, title: '代填验证', appendToBody: true }, { default: ballot })
+    ? h(ElDialog, { modelValue: true, title: '补录验证', appendToBody: true }, { default: ballot })
     : ballot()) : null,
   scanPreparation.value ? h(ScanPreparationNotice, { key: scanPreparation.value.id, preparation: scanPreparation.value }) : null,
   uploadPreview.value ? h(FileViewer, { key: uploadPreview.value.url, modelValue: true, fileUrl: uploadPreview.value.url,

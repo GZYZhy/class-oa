@@ -219,7 +219,7 @@
                   :disabled="!canProxyRow(row)"
                   @click="openProxy(row)"
                 >
-                  代填
+                  补录
                 </el-button>
               </template>
             </el-table-column>
@@ -316,11 +316,11 @@
     </template>
   </el-dialog>
 
-  <!-- 管理员代填：以指定同学身份填写一份，答卷计入该同学 -->
+  <!-- 管理员补录：以指定同学身份填写一份，答卷计入该同学 -->
   <el-dialog
     v-model="proxyVisible"
     append-to-body
-    :title="`代 ${proxyTarget?.name || '同学'} 填写`"
+    :title="`补录 ${proxyTarget?.name || '同学'} 的答卷`"
     width="720px"
     top="5vh"
     :close-on-click-modal="false"
@@ -330,8 +330,8 @@
       :closable="false"
       show-icon
       class="cr-proxy-tip"
-      :title="`正在以 ${proxyTarget?.name || ''}（${proxyTarget?.student_no || ''}）的身份填写`"
-      description="提交后答卷计入该同学；代填动作会写入操作日志。"
+      :title="`正在为 ${proxyTarget?.name || ''}（${proxyTarget?.student_no || ''}）补录答卷`"
+      description="提交后答卷计入该同学；补录动作会写入操作日志。"
     />
     <CollectBallot
       v-if="proxyVisible"
@@ -401,7 +401,7 @@ const dialogTitle = computed(
   () => `${detail.value.title || props.collection?.title || '收集'} · 答卷详情`
 )
 
-// 管理员代填：待填名单里选一个人，以他的身份提交一份
+// 管理员补录：待填名单里选一个人，以他的身份提交一份（收集结束后也可用）
 const proxyVisible = ref(false)
 const proxySubmitting = ref(false)
 const proxyTarget = ref(null)
@@ -416,7 +416,7 @@ const proxyCollection = computed(() => ({
 function canProxyRow(row) {
   return (
     canDelete.value &&
-    detail.value.status === 'open' &&
+    ['open', 'closed'].includes(detail.value.status) &&
     !detail.value.cap_reached
   )
 }
@@ -437,11 +437,11 @@ async function handleProxySubmit(answers) {
       null,
       proxyTarget.value.student_no
     )
-    ElMessage.success(`已代 ${proxyTarget.value.name || '该同学'} 提交`)
+    ElMessage.success(`已为 ${proxyTarget.value.name || '该同学'} 补录`)
     proxyVisible.value = false
     await refreshAll()
   } catch (e) {
-    ElMessage.error(errText(e, '代填失败'))
+    ElMessage.error(errText(e, '补录失败'))
   } finally {
     proxySubmitting.value = false
   }
@@ -601,7 +601,7 @@ function startPolling() {
     pollLeft.value -= 1
     if (pollLeft.value > 0) return
     pollLeft.value = POLL_SECONDS
-    // 导出、提醒、代填都要人盯着数据慢慢操作，中途换掉名单/表格会打断手上的事，
+    // 导出、提醒、补录都要人盯着数据慢慢操作，中途换掉名单/表格会打断手上的事，
     // 这一轮先跳过
     if (pollBusy()) return
     // 刷完再决定要不要继续：这一轮里收集可能刚好结束，结束了就不该再刷
