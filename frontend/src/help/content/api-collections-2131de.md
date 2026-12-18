@@ -862,7 +862,8 @@ POST /api/collections/{collection_id}/responses
 
 一次提交 = 一份答卷；每人最多 submit_quota 份，全局最多 max_responses 份
 
-管理员可以带 on_behalf_of 代某位范围内同学提交；其余账号传这个字段直接 403。
+管理员可以带 on_behalf_of 为某位范围内同学补录（已结束的收集也可补录）；
+其余账号传这个字段直接 403。
 
 ### 路径与查询参数
 
@@ -885,7 +886,7 @@ POST /api/collections/{collection_id}/responses
 | `answers[].rating` | integer / null | 否 | 评分 1–5 |
 | `answers[].files` | string[] | 否 | 图片上传凭证列表 |
 | `duration_seconds` | integer / null | 否 | — |
-| `on_behalf_of` | string / null | 否 | 管理员代填的目标学号；空=本人提交 |
+| `on_behalf_of` | string / null | 否 | 管理员补录的目标学号；空=本人提交 |
 
 ### 响应
 

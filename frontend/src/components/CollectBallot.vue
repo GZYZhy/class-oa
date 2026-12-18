@@ -138,7 +138,7 @@
 
     <div class="cb-actions">
       <el-button type="primary" size="large" :loading="submitting" @click="handleSubmit">
-        提交这份答卷
+        {{ proxyName ? '提交补录' : '提交这份答卷' }}
       </el-button>
     </div>
 
@@ -173,9 +173,9 @@ import { errText } from '@/utils/request'
 const props = defineProps({
   collection: { type: Object, required: true },
   submitting: { type: Boolean, default: false },
-  /** 管理员代填时的目标学号；图片凭证要绑到这个人 */
+  /** 管理员补录时的目标学号；图片凭证要绑到这个人 */
   studentNo: { type: String, default: '' },
-  /** 管理员代填时的目标姓名，用于确认文案 */
+  /** 管理员补录时的目标姓名，用于确认文案 */
   proxyName: { type: String, default: '' }
 })
 const emit = defineEmits(['submit'])

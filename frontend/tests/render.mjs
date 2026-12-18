@@ -6308,7 +6308,7 @@ console.log('\n▶ 投票收集：双 Tab、七种题型、本人答卷与撤回
     respSrc.includes('秒后自动刷新，点击立即刷新'),
   '标题右边有倒计时圆圈，点一下立刻刷一轮')
   check(/function pollBusy\(\)[\s\S]{0,160}?exporting\.value \|\| !!reminding\.value \|\| proxyVisible\.value/.test(respSrc),
-    '导出、提醒、代填进行中跳过这一轮，别打断手上的事')
+    '导出、提醒、补录进行中跳过这一轮，别打断手上的事')
   check(/if \(detail\.value\.status === 'closed'\) return/.test(respSrc) &&
     /if \(detail\.value\.status === 'closed'\) stopPolling\(\)/.test(respSrc),
   '收集结束后不再刷新，圆圈也跟着消失')
@@ -6330,12 +6330,14 @@ console.log('\n▶ 投票收集：双 Tab、七种题型、本人答卷与撤回
   check(respSrc.includes('canProxyRow(row)') && respSrc.includes('openProxy(row)') &&
     respSrc.includes('submitCollectionResponse(') &&
     respSrc.includes('proxyTarget.value.student_no'),
-  '管理员可以在未填名单里以某位同学身份代填')
-  check(respSrc.includes('代填动作会写入操作日志'), '代填前说明答卷归属和日志留痕')
+  '管理员可以在未填名单里以某位同学身份补录')
+  check(respSrc.includes("['open', 'closed'].includes(detail.value.status)"),
+    '收集结束后仍允许管理员补录')
+  check(respSrc.includes('补录动作会写入操作日志'), '补录前说明答卷归属和日志留痕')
   const collectBallotSrc = readFileSync(`${ROOT}src/components/CollectBallot.vue`, 'utf8')
   check(collectBallotSrc.includes('props.studentNo') && collectBallotSrc.includes('props.proxyName') &&
-    collectBallotSrc.includes('uploadCollectionFile('),
-  '代填时图片凭证绑目标同学，确认文案区分本人/他人')
+    collectBallotSrc.includes('uploadCollectionFile(') && collectBallotSrc.includes('提交补录'),
+  '补录时图片凭证绑目标同学，确认文案区分本人/他人')
 
   check(/row\.is_self/.test(respSrc) &&
     /pending\.unfilled_count/.test(respSrc) && /pending\.partial_count/.test(respSrc),
