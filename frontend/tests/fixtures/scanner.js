@@ -1,5 +1,5 @@
 import { createApp, h, reactive, ref } from 'vue'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElDialog } from 'element-plus'
 import 'element-plus/dist/index.css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
 import '../../src/styles/main.css'
@@ -20,10 +20,15 @@ const collection = reactive({ id: 1, title: '上传验证', questions: [
   { id: 2, title: '正常上传', qtype: 'image', max_files: 3, whiten_mode: 'off', required: false }
 ] })
 const showBallot = ref(false)
+const ballotStudentNo = ref('')
+const ballotKey = ref(0)
+const ballot = () => h(CollectBallot, { key: ballotKey.value, collection, studentNo: ballotStudentNo.value })
 createApp({ render: () => h('main', [
   h(HeaderAvatar, { info }),
   h(CollectionCreateDialog, { ref: creator }),
-  showBallot.value ? h(CollectBallot, { collection }) : null,
+  showBallot.value ? (ballotStudentNo.value
+    ? h(ElDialog, { modelValue: true, title: '代填验证', appendToBody: true }, { default: ballot })
+    : ballot()) : null,
   scanPreparation.value ? h(ScanPreparationNotice, { key: scanPreparation.value.id, preparation: scanPreparation.value }) : null,
   uploadPreview.value ? h(FileViewer, { key: uploadPreview.value.url, modelValue: true, fileUrl: uploadPreview.value.url,
     fileName: uploadPreview.value.name, showDownload: false, 'onUpdate:modelValue': value => { if (!value) closeUploadPreview() } }) : null,
@@ -49,7 +54,11 @@ window.startScanTest = async () => {
   })
 }
 window.openCreatorTest = () => creator.value.open()
-window.showBallotTest = () => { showBallot.value = true }
+window.showBallotTest = (studentNo = '') => {
+  ballotStudentNo.value = studentNo
+  ballotKey.value++
+  showBallot.value = true
+}
 window.cancelScanTest = cancelDocumentScans
 window.scanStateTest = () => ({ preparing: !!scanPreparation.value, editing: !!scanRequest.value })
 window.previewFileTest = (name, bytes, type = 'text/plain') => previewUploadFile(new File([new Uint8Array(bytes)], name, { type }))

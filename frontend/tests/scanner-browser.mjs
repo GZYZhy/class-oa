@@ -53,7 +53,7 @@ try {
     for (let i = 0; i < 10; i++) ctx.fillText(`Document ${i}`, 100, 150 + i * 40)
     const file = new File([await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg'))], 'material.jpg', { type: 'image/jpeg' })
     const worker = new Worker('/assets/' + workerFile, { type: 'module' })
-    const run = (options, action = 'scan') => new Promise((resolve, reject) => {
+    const run = (options, action = 'scan', source = file) => new Promise((resolve, reject) => {
       const timeout = setTimeout(() => { worker.terminate(); reject(new Error('扫描超时')) }, 60000)
       worker.onerror = event => { clearTimeout(timeout); reject(new Error(event.message)) }
       worker.onmessage = async ({ data }) => {
@@ -65,7 +65,7 @@ try {
         resolve({ size: blob.size, width: bitmap.width, height: bitmap.height, corners: data.corners })
         bitmap.close()
       }
-      worker.postMessage({ action, file, options })
+      worker.postMessage({ action, file: source, options })
     })
     try {
       const corners = [{ x: .1, y: .1 }, { x: .9, y: .1 }, { x: .9, y: .9 }, { x: .1, y: .9 }]
@@ -79,8 +79,14 @@ try {
       const gray = await run({ mode: 'gray', corners, trim: false })
       const bw = await run({ mode: 'bw', corners, trim: false })
       const rectify = await run({ mode: 'rectify', corners, trim: false })
+      const fullColor = await run({ mode: 'color', corners, fullPage: true, trim: true })
+      const fullRectify = await run({ mode: 'rectify', corners, fullPage: true, trim: true })
+      const blank = document.createElement('canvas'); blank.width = 600; blank.height = 800
+      const blankFile = new File([await new Promise(resolve => blank.toBlob(resolve, 'image/jpeg'))], 'blank.jpg', { type: 'image/jpeg' })
+      // 保持同一个 Worker，验证无法定位的照片也能完成准备。
+      const blankPrepared = await run({ crop: true, jobId: 100 }, 'prepare', blankFile)
       const bad = await run({ mode: 'color', corners: [corners[0], corners[2], corners[1], corners[3]] })
-      return { manualFirst, auto, gray, bw, rectify, bad }
+      return { manualFirst, auto, gray, bw, rectify, fullColor, fullRectify, blankPrepared, bad }
     } finally { worker.terminate() }
   }, workerFile)
   for (const item of [result.manualFirst, result.auto, result.gray, result.bw, result.rectify]) {
@@ -90,6 +96,11 @@ try {
     '仅矫正只按四角裁边，尺寸应与手动坐标一致')
   assert.ok(Math.abs(result.gray.width - 480) < 5 && Math.abs(result.gray.height - 640) < 5, '手动坐标应保留选定区域')
   assert.match(result.bad.error, /四角/)
+  assert.equal(result.blankPrepared.width, 600, '未定位到纸张仍应能打开完整照片供手动调整')
+  for (const full of [result.fullColor, result.fullRectify]) {
+    assert.equal(full.width, 600, '全页不按自动选区裁切')
+    assert.equal(full.height, 800, '全页不透视矫正或自动裁边')
+  }
   assert.equal(downloads.length, 3, '复用处理引擎，禁止隐式下载额外 CDN 模块')
   assert.deepEqual(errors, [], '实际处理不能依赖放宽 script-src')
   console.log('真实引擎通过：自动裁边、手动坐标、彩色/灰度/黑白/仅矫正、错误边角、复用与 CSP')
@@ -163,6 +174,10 @@ try {
   await ui.getByRole('button', { name: '右转90°', exact: true }).click()
   await ui.getByRole('button', { name: '使用旋转图', exact: true }).waitFor()
   await ui.getByRole('button', { name: '左转90°', exact: true }).click()
+  await ui.getByRole('button', { name: '预览效果', exact: true }).click()
+  await ui.getByRole('button', { name: '全页', exact: true }).click()
+  assert.equal(await ui.getByRole('button', { name: '调整左上角，可用方向键', exact: true }).evaluate(el => el.style.left), '0%')
+  assert.equal(await ui.getByRole('button', { name: '调整右下角，可用方向键', exact: true }).evaluate(el => el.style.top), '100%')
   await ui.getByRole('button', { name: '预览效果', exact: true }).click()
   await ui.getByRole('button', { name: '使用扫描件', exact: true }).click()
   await ui.waitForFunction(() => window.scanTestResult?.type === 'image/jpeg')
@@ -280,6 +295,19 @@ try {
   assert.equal(uploads, 5, '准备失败应直接走普通上传')
   assert.equal(await ui.locator('.scan-layout').count(), 0)
   assert.equal(await ui.locator('.el-message--error').count(), 0, '失败不额外打扰上传人')
+  // 临时失败不能导致本页面以后永久跳过；普通填写和代填都逐张确认。
+  for (const studentNo of ['', '20260001']) {
+    await ui.evaluate(no => window.showBallotTest(no), studentNo)
+    for (let i = 0; i < 2; i++) {
+      const picker = await select(0)
+      await picker.setFiles({ name: `retry-${studentNo}-${i}.jpg`, mimeType: 'image/jpeg', buffer: Buffer.from(jpeg) })
+      await ui.locator('.scan-layout').waitFor()
+      await ui.getByRole('button', { name: '使用原图', exact: true }).click()
+      await ui.waitForFunction(count => document.querySelectorAll('.cb-q:first-child .cb-image').length === count, i + 1)
+      await questions.nth(0).getByText('已上传', { exact: true }).nth(i).waitFor()
+    }
+  }
+  assert.equal(uploads, 9, '临时失败后普通填写与代填的第二张也应进入扫描并正常上传')
   console.log('准备阶段通过：自动定位后再展示、十秒跳过门槛、完成与原图竞态幂等、失败无感直传')
   // 本机材料不经 /api/blob 代理，图片与文本直接复用 FileViewer。
   await ui.evaluate(bytes => window.previewFileTest('material.jpg', bytes, 'image/jpeg'), jpeg)

@@ -1,4 +1,4 @@
-import { createScanner, toImageData, imageDataToBlob, warpAndTrim } from '@aiif/docscan'
+import { createScanner, toImageData, imageDataToBlob, warpAndTrim, enhance } from '@aiif/docscan'
 import * as ort from 'onnxruntime-web/wasm'
 import { fetchCdnAsset } from '../utils/cdn'
 import { SCAN_ASSETS } from '../generated/scanAssets'
@@ -71,7 +71,8 @@ self.onmessage = async ({ data: { action = 'scan', requestId, file, options } })
         options.corners.map(p => ({ x: p.x * image.width, y: p.y * image.height })), image
       )
       phase = 'processing'
-      const { image: flat } = warpAndTrim(image, corners, { maxSide: 2000, trim: options.trim !== false })
+      const flat = options.fullPage ? await toImageData(image, { maxSide: 2000 })
+        : warpAndTrim(image, corners, { maxSide: 2000, trim: options.trim !== false }).image
       const blob = await imageDataToBlob(flat, 'image/jpeg', 0.9)
       send({ type: 'result', blob, corners: corners.map(p => ({ x: p.x / image.width, y: p.y / image.height })) })
       return
@@ -114,8 +115,8 @@ self.onmessage = async ({ data: { action = 'scan', requestId, file, options } })
         phase = 'runtime'
         const detection = await scanner.detect(image)
         phase = 'image'
-        if (!detection.found) throw new Error('无法定位纸张')
-        corners = validateCorners(detection.corners, image)
+        // 未识别出纸张仍打开编辑器，保留全照片供手动选区，不悄悄跳过扫描。
+        if (detection.found) corners = validateCorners(detection.corners, image)
       }
       // 只定位，不裁边、不增强；弹窗打开时展示的仍是完整原始画面。
       const preview = await imageDataToBlob(image, 'image/jpeg', 0.92)
@@ -128,6 +129,13 @@ self.onmessage = async ({ data: { action = 'scan', requestId, file, options } })
     phase = 'corners'
     const corners = options.corners ? validateCorners(options.corners.map(p => ({ x: p.x * image.width, y: p.y * image.height })), image) : undefined
     phase = 'processing'
+    if (options.fullPage) {
+      // 全页直接增强原画面，绕过透视变换与自动裁边。
+      const full = await toImageData(image, { maxSide: 2000 })
+      const blob = await imageDataToBlob(enhance(cv, full, options), 'image/jpeg', 0.9)
+      send({ type: 'result', blob, corners: options.corners })
+      return
+    }
     const result = await scanner.scan(image, { ...options, corners, maxSide: 2000 })
     const blob = await result.toBlob('image/jpeg', 0.9)
     send({ type: 'result', blob, corners: result.corners.map(p => ({ x: p.x / image.width, y: p.y / image.height })) })

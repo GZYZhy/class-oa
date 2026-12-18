@@ -35,7 +35,8 @@
           <el-button :disabled="busy" @click="rotate(false)">左转90°</el-button>
           <el-button :disabled="busy" @click="rotate(true)">右转90°</el-button>
         </div>
-        <p v-if="job.options.crop" class="scan-note">已自动定位，可拖动四角调整。</p>
+        <p v-if="job.options.crop" class="scan-note">可拖动四角调整；选择全页可保留整张照片，不裁边、不矫正。</p>
+        <el-button v-if="job.options.crop" :disabled="busy" @click="selectFullPage">全页</el-button>
         <el-button v-if="resultUrl && job.options.crop" :disabled="busy" @click="clearResult">调整选区</el-button>
         <div v-if="busy" class="scan-progress" role="status" aria-live="polite">
           <span>{{ progressText }}</span>
@@ -66,6 +67,7 @@ const error = ref('')
 const originalUrl = ref(props.job.previewUrl)
 const resultUrl = ref('')
 const result = ref(null)
+const fullPage = ref(false)
 const rotation = ref(0)
 const paper = ref(null)
 const width = ref(props.job.width)
@@ -84,6 +86,12 @@ function clearResult() {
   resultUrl.value = ''
   result.value = null
 }
+function selectFullPage() {
+  clearResult()
+  error.value = ''
+  fullPage.value = true
+  points.value = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }]
+}
 function startDrag(event, index) {
   if (busy.value) return
   dragging = index
@@ -91,6 +99,7 @@ function startDrag(event, index) {
 }
 function moveDrag(event) {
   if (dragging < 0 || busy.value) return
+  fullPage.value = false
   const rect = paper.value.getBoundingClientRect()
   points.value[dragging] = {
     x: Math.max(0, Math.min(100, (event.clientX - rect.left) / rect.width * 100)),
@@ -101,6 +110,7 @@ function moveKey(event, index) {
   const direction = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key]
   if (!direction) return
   event.preventDefault()
+  fullPage.value = false
   const p = points.value[index]
   p.x = Math.max(0, Math.min(100, p.x + direction[0]))
   p.y = Math.max(0, Math.min(100, p.y + direction[1]))
@@ -148,7 +158,7 @@ async function process() {
   error.value = ''
   try {
     const corners = points.value.map(p => ({ x: p.x / 100, y: p.y / 100 }))
-    const out = await processDocument(props.job.file, { jobId: props.job.id, mode: mode.value, corners, trim: props.job.options.crop }, (event) => {
+    const out = await processDocument(props.job.file, { jobId: props.job.id, mode: mode.value, corners, fullPage: fullPage.value, trim: props.job.options.crop }, (event) => {
       if (disposed || current !== generation) return
       stage.value = event.stage
       percent.value = event.total ? Math.min(100, Math.round(event.loaded / event.total * 100)) : 0
