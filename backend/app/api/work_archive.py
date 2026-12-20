@@ -48,6 +48,8 @@ def _groups(user: User) -> list[str]:
     groups = ['oa-member']
     if not user.is_external:
         groups.append('oa-class')
+        if (user.role or 'student') == 'student':
+            groups.append('students-only')
     if is_committee(user):
         groups.append('oa-committee')
     if _is_archive_admin(user):
@@ -152,6 +154,12 @@ def reconcile_archive_accounts() -> bool:
         remote = _sync_call('/api/users')
         if not isinstance(remote, list):
             return False
+        # 这个组即使暂时没有成员也应出现在 Quantum 的用户组选择器中。
+        _sync_call(
+            '/api/access/group', method='PUT',
+            body={'group': 'students-only', 'members': [], 'create': True},
+            allow_conflict=True,
+        )
         remote_by_name = {
             account.get('username'): account
             for account in remote if account.get('username')
