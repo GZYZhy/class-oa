@@ -130,6 +130,7 @@ def test_saving_takes_effect_without_restart(b):
 
 
 def test_bad_values_are_rejected_and_nothing_is_saved(b):
+    before = b.rows("SELECT key, value FROM runtime_settings ORDER BY key")
     assert _save(b, {"smtp_port": "abc"}).status_code == 400
     assert _save(b, {"smtp_security": "plain"}).status_code == 400
     assert _save(b, {"login_ban_threshold": "-1"}).status_code == 400
@@ -137,7 +138,7 @@ def test_bad_values_are_rejected_and_nothing_is_saved(b):
     assert _save(b, {"not_a_setting": "x"}).status_code == 400
 
     assert _field(b, "smtp_port")["source"] == "environment", "校验失败时一项都不该落库"
-    assert b.rows("SELECT COUNT(*) FROM runtime_settings")[0][0] == 0
+    assert b.rows("SELECT key, value FROM runtime_settings ORDER BY key") == before
 
 
 def test_secret_mask_means_no_change(b):
