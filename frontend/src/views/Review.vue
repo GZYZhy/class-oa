@@ -230,33 +230,9 @@
           </el-table-column>
           <el-table-column label="操作" :width="opWidth(300, 220)" class-name="op-cell" fixed="right" align="center">
             <template #default="{ row }">
+              <el-button size="small" link type="primary" @click="openLeaveDetail(row)">详情</el-button>
               <!-- 代理批：一批一行，审批也只能整批做（后端禁止单条动手） -->
               <template v-if="row.is_batch">
-                <el-button
-                  v-if="row.has_proof"
-                  size="small"
-                  link
-                  type="primary"
-                  @click="viewLeaveProof(row)"
-                >
-                  证明材料
-                </el-button>
-                <el-button
-                  v-else-if="userStore.isAdmin && row.status !== 'rejected'"
-                  size="small"
-                  link
-                  type="warning"
-                  :loading="leaveProofUploading === row.id"
-                  @click="pickLeaveProof(row)"
-                >
-                  补证明
-                </el-button>
-                <span v-else style="color: var(--el-text-color-disabled); font-size: 12px;">
-                  {{ row.status === 'rejected' ? '已驳回' : '未上传证明' }}
-                </span>
-                <el-button size="small" link type="info" @click="showBatchMembers(row)">
-                  成员 {{ row.count }}
-                </el-button>
                 <el-button
                   v-if="userStore.isAdmin && row.status === 'pending'"
                   size="small"
@@ -324,30 +300,6 @@
                 </el-tooltip>
               </template>
               <template v-else>
-              <el-button
-                v-if="row.proof_original_name"
-                size="small"
-                link
-                type="primary"
-                @click="viewLeaveProof(row)"
-              >
-                证明材料
-              </el-button>
-              <!-- 证明是选填的，学生可以先交申请；管理员看到缺证明时补录。
-                   已批准的单子也允许补，后端不限制状态 -->
-              <el-button
-                v-else-if="userStore.isAdmin && row.status !== 'rejected'"
-                size="small"
-                link
-                type="warning"
-                :loading="leaveProofUploading === row.id"
-                @click="pickLeaveProof(row)"
-              >
-                补证明
-              </el-button>
-              <span v-else style="color: var(--el-text-color-disabled); font-size: 12px;">
-                未上传证明
-              </span>
               <!-- 申请人本人走学生端那个入口，这里只给管理员（班委点了必然 403）。
                    先预览，下载按钮在 FileViewer 里：预览记查看、下载记下载 -->
               <el-button
@@ -489,29 +441,7 @@
           </el-table-column>
           <el-table-column label="操作" :width="opWidth(320, 240)" class-name="op-cell" fixed="right" align="center">
             <template #default="{ row }">
-              <el-button size="small" link type="primary" @click="viewEvLicense(row)">行驶证</el-button>
-              <!-- 管理员打印用的行驶证复印件：有扫描处理图时先选拿哪张生成，
-                   学生只交了原图（没有单独留存原图）就直接拿那张生成 -->
-              <el-dropdown
-                v-if="userStore.isAdmin && canCopyLicense(row) && row.license_raw_name"
-                trigger="click"
-                @command="source => openEvCopy(row, source)"
-              >
-                <el-button size="small" link type="primary">复印件</el-button>
-                <template #dropdown>
-                  <el-dropdown-menu>
-                    <el-dropdown-item command="processed">扫描处理图</el-dropdown-item>
-                    <el-dropdown-item command="original">原图</el-dropdown-item>
-                  </el-dropdown-menu>
-                </template>
-              </el-dropdown>
-              <el-button
-                v-else-if="userStore.isAdmin && canCopyLicense(row)"
-                size="small"
-                link
-                type="primary"
-                @click="openEvCopy(row, 'original')"
-              >复印件</el-button>
+              <el-button size="small" link type="primary" @click="openEvDetail(row)">详情</el-button>
               <!-- 生成的文档：班委和管理员都能看（留档、报学院盖章用）。
                    后端 _pdf_target 只在「本人或班委及以上」放行，且要已通过；
                    点击先预览，下载按钮在 FileViewer 里 -->
@@ -1293,6 +1223,90 @@
       </template>
     </el-dialog>
 
+    <!-- 请假与通行证材料统一从详情进入，预览仍复用原有 FileViewer。 -->
+    <el-dialog append-to-body v-model="leaveDetailVisible" title="请假申请详情" width="min(640px, 94vw)">
+      <div v-if="leaveDetail" class="detail-content dialog-wm">
+        <Watermark :text="watermarkText" />
+        <div class="detail-header">
+          <h4>{{ leaveDetail.is_batch ? `${leaveDetail.count} 人批量代请` : `${leaveDetail.student_name}（${leaveDetail.student_no}）` }}</h4>
+          <div v-if="leaveDetail.batch_no" class="detail-meta">
+            {{ leaveDetail.proxy_by_name || '班委' }}代请 · {{ leaveDetail.batch_no }}
+          </div>
+        </div>
+        <div v-for="field in leaveDetailFields" :key="field.label" class="detail-field">
+          <div class="detail-label">{{ field.label }}</div>
+          <div class="detail-value">{{ field.value || '未填写' }}</div>
+        </div>
+        <section class="attachment-block">
+          <div class="attachment-title">证明材料</div>
+          <div class="detail-material-actions">
+            <el-button v-if="leaveDetail.has_proof || leaveDetail.proof_original_name"
+              type="primary" link @click="viewLeaveProof(leaveDetail)">
+              {{ leaveDetail.proof_original_name || '查看证明材料' }}
+            </el-button>
+            <template v-else>
+              <span class="attachment-empty">未上传证明</span>
+              <el-button v-if="userStore.isAdmin && leaveDetail.status !== 'rejected'"
+                type="warning" link :loading="leaveProofUploading === leaveDetail.id" @click="pickLeaveProof(leaveDetail)">
+                补证明
+              </el-button>
+            </template>
+          </div>
+        </section>
+        <section v-if="leaveDetail.is_batch" class="attachment-block">
+          <div class="attachment-title">成员详情（{{ leaveDetail.count }} 人）</div>
+          <div class="batch-member-grid">
+            <div v-for="(member, i) in leaveDetail.members" :key="member.student_no" class="batch-member">
+              <span class="batch-member-index">{{ i + 1 }}</span>
+              <span class="batch-member-name">{{ member.student_name }}</span>
+              <span class="batch-member-no">{{ member.student_no }}</span>
+            </div>
+          </div>
+        </section>
+      </div>
+      <template #footer><el-button @click="leaveDetailVisible = false">关闭</el-button></template>
+    </el-dialog>
+
+    <el-dialog append-to-body v-model="evDetailVisible" title="电动车通行证申请详情" width="min(640px, 94vw)">
+      <div v-if="evDetail" class="detail-content dialog-wm">
+        <Watermark :text="watermarkText" />
+        <div class="detail-header"><h4>{{ evDetail.student_name }}（{{ evDetail.student_no }}）</h4></div>
+        <div v-for="field in evDetailFields" :key="field.label" class="detail-field">
+          <div class="detail-label">{{ field.label }}</div>
+          <div class="detail-value">{{ field.value || '未填写' }}</div>
+        </div>
+        <section class="attachment-block">
+          <div class="attachment-title">行驶证与复印件</div>
+          <div class="detail-material-actions">
+              <el-button size="small" link type="primary" @click="viewEvLicense(evDetail)">行驶证</el-button>
+              <!-- 管理员打印用的行驶证复印件：有扫描处理图时先选拿哪张生成，
+                   学生只交了原图（没有单独留存原图）就直接拿那张生成 -->
+              <el-dropdown
+                v-if="userStore.isAdmin && canCopyLicense(evDetail) && evDetail.license_raw_name"
+                trigger="click"
+                @command="source => openEvCopy(evDetail, source)"
+              >
+                <el-button size="small" link type="primary">复印件</el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="processed">扫描处理图</el-dropdown-item>
+                    <el-dropdown-item command="original">原图</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+              <el-button
+                v-else-if="userStore.isAdmin && canCopyLicense(evDetail)"
+                size="small"
+                link
+                type="primary"
+                @click="openEvCopy(evDetail, 'original')"
+              >复印件</el-button>
+          </div>
+        </section>
+      </div>
+      <template #footer><el-button @click="evDetailVisible = false">关闭</el-button></template>
+    </el-dialog>
+
     <!-- 证明申请详情：学生在办件中心填的标题、收文单位、正文、其他要求全在这里，
          依据/范本的查看与下载也收进来了。班委看不到这个按钮，列表接口也不给他正文 -->
     <el-dialog append-to-body v-model="certDetailVisible" :title="certDetailType.detailTitle" width="640px">
@@ -1489,27 +1503,6 @@
         <el-button type="primary" :loading="leaveDialogSubmitting" @click="doLeaveDialog">
           {{ leaveDialogSubmitText }}
         </el-button>
-      </template>
-    </el-dialog>
-
-    <!-- 代理批的成员名单：原来是把名字用 <br> 拼成一段纯文本塞进 MessageBox，
-         二十多个人就是一堵字墙，眼睛没法横着对。改成带序号的两列卡片，
-         姓名突出、学号退成灰的等宽数字，人多时在弹窗里自己滚 -->
-    <el-dialog
-      append-to-body
-      v-model="batchMembersVisible"
-      :title="`这一批 ${batchMembers.length} 人`"
-      width="min(540px, 92vw)"
-    >
-      <div class="batch-member-grid">
-        <div v-for="(member, i) in batchMembers" :key="member.student_no" class="batch-member">
-          <span class="batch-member-index">{{ i + 1 }}</span>
-          <span class="batch-member-name">{{ member.student_name }}</span>
-          <span class="batch-member-no">{{ member.student_no }}</span>
-        </div>
-      </div>
-      <template #footer>
-        <el-button type="primary" @click="batchMembersVisible = false">知道了</el-button>
       </template>
     </el-dialog>
 
@@ -2041,6 +2034,21 @@ function makeReviewActions({ accept, unaccept, correct, reload, keyPrefix }) {
 
 // —— 请假申请 ——
 const leaveList = ref([])
+const leaveDetailVisible = ref(false)
+const leaveDetail = ref(null)
+const leaveDetailFields = computed(() => {
+  const row = leaveDetail.value
+  return row ? [
+    { label: '请假类型', value: row.leave_type },
+    { label: '请假时间', value: `${formatDateTime(row.start_at)} 至 ${formatDateTime(row.end_at)}` },
+    { label: '请假事由', value: row.reason },
+    { label: '申请时间', value: formatDateTime(row.created_at) }
+  ] : []
+})
+function openLeaveDetail(row) {
+  leaveDetail.value = row
+  leaveDetailVisible.value = true
+}
 // 默认「全部」（空串）：进来先看见所有的。上面那排按钮的四档见模板里的注释
 const leaveStatus = ref('')
 const leaveKeyword = ref('')
@@ -2226,14 +2234,6 @@ async function handleRejectBatch(row) {
   }
 }
 
-const batchMembersVisible = ref(false)
-const batchMembers = ref([])
-
-function showBatchMembers(row) {
-  batchMembers.value = row.members || []
-  batchMembersVisible.value = true
-}
-
 async function downloadBatchZip(row) {
   try {
     await runDownload(`leave-zip-${row.batch_no}`, async (onProgress) => {
@@ -2257,6 +2257,8 @@ async function fetchLeaveList() {
     if (!reviewRequest.isCurrent(requestId)) return
     // 一批一行：单人申请也各占一行（count=1），字段摊平成表格认的形状
     leaveList.value = (data.items || []).map(toLeaveRow)
+    const current = leaveList.value.find(row => row.id === leaveDetail.value?.id)
+    if (current) leaveDetail.value = current
   } catch (e) {
     if (reviewRequest.isCurrent(requestId)) loadError.value = '请假列表加载失败'
   } finally {
@@ -2550,6 +2552,20 @@ function openLeaveTableViewer(row) {
 // 但通过/驳回只有管理员能点 —— 和后端 ev_passes.py 里
 // committee_required / admin_required / _pdf_target 的划分一致
 const evPassList = ref([])
+const evDetailVisible = ref(false)
+const evDetail = ref(null)
+const evDetailFields = computed(() => {
+  const row = evDetail.value
+  return row ? [
+    { label: '车辆品牌', value: row.brand },
+    { label: '牌照号', value: row.plate_number },
+    { label: '申请时间', value: formatDateTime(row.created_at) }
+  ] : []
+})
+function openEvDetail(row) {
+  evDetail.value = row
+  evDetailVisible.value = true
+}
 const evPassStatus = ref('')
 const evPassKeyword = ref('')
 const evPassRange = ref(null)
@@ -2565,6 +2581,8 @@ async function fetchEvPassList() {
     )
     if (!reviewRequest.isCurrent(requestId)) return
     evPassList.value = data
+    const current = evPassList.value.find(row => row.id === evDetail.value?.id)
+    if (current) evDetail.value = current
   } catch (e) {
     if (reviewRequest.isCurrent(requestId)) loadError.value = '通行证申请列表加载失败'
   } finally {
@@ -3849,6 +3867,10 @@ onMounted(handleTabChange)
 .dialog-wm {
   position: relative;
 }
+
+/* 详情内材料入口在窄屏换行，成员与正文仍受同一层水印保护。 */
+.detail-material-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
+.detail-material-actions .el-button + .el-button { margin-left: 0; }
 
 /* 证明详情里「证明正文 / 其他要求」的小标题 */
 .detail-label {
