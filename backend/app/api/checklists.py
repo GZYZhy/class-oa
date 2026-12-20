@@ -311,7 +311,7 @@ def export_checklist(sheet_id: int, user: User = Depends(committee_required), db
     ws.title = '电子名单'
     ws.append([sheet.title])
     ws.append(['说明', sheet.description])
-    ws.append(['状态', '已归档' if sheet.archived else '进行中', '导出时间', datetime.now().strftime('%Y-%m-%d %H:%M:%S')])
+    ws.append(['状态', '已归档' if sheet.archived else '使用中', '导出时间', datetime.now().strftime('%Y-%m-%d %H:%M:%S')])
     ws.append(['学号', '姓名'] + [c['title'] for c in data['columns']] + ['完成情况'])
     details = wb.create_sheet('登记明细')
     details.append(['学号', '姓名', '事项', '状态', '文字内容', '备注', '最后修改人', '最后修改时间'])

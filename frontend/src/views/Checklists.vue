@@ -19,7 +19,7 @@
         />
         <el-select v-model="listState" @change="loadList(1)"
           ><el-option label="全部名单" value="all" /><el-option
-            label="进行中"
+            label="使用中"
             value="active" /><el-option label="已归档" value="archived"
         /></el-select>
         <el-button @click="loadList(1)">查询</el-button>
@@ -67,7 +67,7 @@
           ><template #default="{ row } = {}"
             ><template v-if="row"
               ><el-tag :type="row.archived ? 'info' : 'success'">{{
-                row.archived ? '已归档' : '进行中'
+                row.archived ? '已归档' : '使用中'
               }}</el-tag></template
             ></template
           ></el-table-column
@@ -79,6 +79,11 @@
             }}</template></template
           ></el-table-column
         >
+        <el-table-column label="操作" width="82" align="center" fixed="right">
+          <template #default="{ row } = {}">
+            <el-button v-if="row" link type="primary" @click.stop="openSheet(row.id)">详情</el-button>
+          </template>
+        </el-table-column>
       </el-table>
       <el-pagination
         v-if="listTotal > 20"
@@ -98,7 +103,7 @@
         <div class="cl-title-line">
           <h3 class="page-title">{{ sheet.title }}</h3>
           <el-tag :type="sheet.archived ? 'info' : 'success'">{{
-            sheet.archived ? '已归档' : '进行中'
+            sheet.archived ? '已归档' : '使用中'
           }}</el-tag
           ><RefreshTicker
             :busy="refreshing"
