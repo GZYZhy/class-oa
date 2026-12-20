@@ -85,6 +85,36 @@ server {
         include /etc/nginx/security-headers.conf;
     }
 
+    # ==================== 班级云盘 ====================
+    # Quantum 只通过本站同源路径提供。内部账号同步入口绝不对外开放。
+    location ^~ /work-files/_sync/ { return 404; }
+    location ^~ /work-files/_bootstrap/ { return 404; }
+    location ^~ /work-files/_user/ { return 404; }
+
+    location = /work-files { return 302 /work-files/; }
+
+    location ^~ /work-files/ {
+        proxy_pass http://cloud-drive-gateway:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_http_version 1.1;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_connect_timeout 60s;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+
+        # 只允许同源界面嵌入。这里不能直接 include 全站安全头：
+        # 其中的 frame-ancestors 'none' / X-Frame-Options DENY 会把 iframe 自己挡掉。
+        # location 内出现 add_header 后会覆盖 server 级继承，因此显式保留必要响应头。
+        add_header Content-Security-Policy "frame-ancestors 'self'" always;
+        add_header X-Frame-Options "SAMEORIGIN" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    }
+
     # ==================== 外链分享页 ====================
     # /share/{kind}/{token} 是真实路径，服务器能看到是哪一场。这里返回 SPA 的
     # index.html，但开启 SSI：index.html 里的 include 会把这一场的 title/description/og

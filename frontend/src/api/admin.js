@@ -1,6 +1,6 @@
 import request, { progressHandler } from '@/utils/request'
 
-/** 工作存档各空间限额（仅管理员） */
+/** 班级云盘开关与空间限额（仅管理员） */
 export function getWorkArchiveLimits() {
   return request({ url: '/work-archive/limits', method: 'get' })
 }

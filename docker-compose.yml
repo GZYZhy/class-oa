@@ -30,8 +30,15 @@ services:
       # 更新镜像时数据目录不动，docker compose up -d 即可。
       # 注意 .dockerignore 已把 data/ 排除在构建之外，隐私数据只从这里进容器。
       - ./data/backend:/app/data
+    depends_on:
+      # 首次启动时后端会立即同步 Quantum 账号；等网关和云盘就绪再启动，
+      # 避免班级云盘列表要等管理员第一次打开页面才补齐。
+      cloud-drive-gateway:
+        condition: service_healthy
     environment:
       - TZ=Asia/Shanghai
+      - OA_WORK_ARCHIVE_GATEWAY=http://cloud-drive-gateway:8080
+      - OA_WORK_ARCHIVE_SYNC_SECRET=${CLOUD_DRIVE_SYNC_SECRET:-class-oa-cloud-drive-internal}
       # 会话签名密钥：留空会自动生成并保存到 data/.session_secret（推荐留空）
       # 如需手动指定，取消下面一行的注释并改成长随机字符串
       # - SESSION_SECRET_KEY=请改成随机字符串
@@ -58,6 +65,8 @@ services:
       # 等后端健康检查通过再起 nginx，否则首屏请求可能 502
       backend:
         condition: service_healthy
+      cloud-drive-gateway:
+        condition: service_started
     volumes:
       # 自定义 nginx 配置：把 nginx.conf（或 nginx.conf.template）放进 data/frontend/
       # 后重启即可生效（entrypoint 会检测到并用它替换默认模板，envsubst 的变量替换照常用）。
@@ -114,3 +123,58 @@ services:
       timeout: 10s
       retries: 3
       start_period: 60s
+
+  cloud-drive-init:
+    image: nginx:1.28-alpine
+    container_name: class-oa-cloud-drive-init
+    restart: "no"
+    user: "0:0"
+    volumes:
+      - ./data/backend/cloud-drive:/state
+    command:
+      - sh
+      - -c
+      - >-
+        mkdir -p /state/projects/personal /state/projects/public /state/projects/work
+        /state/projects/management /state/projects/announcement &&
+        chown -R ${CLOUD_DRIVE_UID:-1000}:${CLOUD_DRIVE_GID:-1000} /state
+
+  cloud-drive:
+    image: ghcr.io/gtsteffaniak/filebrowser:2.1.0-stable-slim
+    container_name: class-oa-cloud-drive
+    restart: unless-stopped
+    user: "${CLOUD_DRIVE_UID:-1000}:${CLOUD_DRIVE_GID:-1000}"
+    depends_on:
+      cloud-drive-init:
+        condition: service_completed_successfully
+    environment:
+      FILEBROWSER_CONFIG: /config/quantum.yml
+      FILEBROWSER_DATABASE_PATH: /state/quantum.sqlite
+    volumes:
+      - ./integrations/work-archive/quantum.yml:/config/quantum.yml:ro
+      - ./data/backend/cloud-drive:/state
+      - ./data/backend/cloud-drive/projects:/projects
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/work-files/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  cloud-drive-gateway:
+    image: nginx:1.28-alpine
+    container_name: class-oa-cloud-drive-gateway
+    restart: unless-stopped
+    depends_on:
+      cloud-drive:
+        condition: service_healthy
+    environment:
+      ARCHIVE_OA_HOST: backend
+      ARCHIVE_OA_PORT: "8000"
+      ARCHIVE_SYNC_SECRET: ${CLOUD_DRIVE_SYNC_SECRET:-class-oa-cloud-drive-internal}
+    volumes:
+      - ./integrations/work-archive/gateway.conf.template:/etc/nginx/templates/default.conf.template:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5

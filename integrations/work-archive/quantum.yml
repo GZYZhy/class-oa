@@ -3,7 +3,7 @@ http:
   disableWebDAV: true
   baseURL: /work-files
 frontend:
-  name: 工作存档
+  name: 班级云盘
   disableDefaultLinks: true
 auth:
   methods:

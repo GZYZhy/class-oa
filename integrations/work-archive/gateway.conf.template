@@ -19,25 +19,31 @@ server {
     server_name _;
     absolute_redirect off;
     client_max_body_size 50m;
+    # 网关会先于后端启动。变量形式配合 Docker 内置 DNS，避免启动时强制解析
+    # backend 主机名；真正的身份校验仍由后端逐请求完成。
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    set $archive_oa http://${ARCHIVE_OA_HOST}:${ARCHIVE_OA_PORT};
 
     location = /_archive_identity {
         internal;
-        proxy_pass http://host.docker.internal:${ARCHIVE_OA_PORT}/api/work-archive/identity;
+        proxy_pass $archive_oa/api/work-archive/identity;
         proxy_pass_request_body off;
         proxy_set_header Content-Length "";
         proxy_set_header Authorization "";
     }
 
+    location = /healthz { access_log off; return 204; }
     location = /work-files { return 302 /work-files/; }
     location ~ ^/work-files/(dav|share)(/|$) { return 404; }
     location ~ ^/work-files/public(?:$|/(?!(?:static/|api/settings/(?:user-defaults|sidebar-link-defaults|tool-access-defaults|share-defaults)$))) { return 404; }
     location ~ ^/work-files/api/(public|shares?|auth/(?:token|signup|webauthn))(/|$) { return 404; }
     location /work-files/_sync/ {
         if ($http_x_oa_archive_sync != "${ARCHIVE_SYNC_SECRET}") { return 403; }
+        if ($http_x_oa_archive_user = "") { return 400; }
         rewrite ^/work-files/_sync/(.*)$ /work-files/$1 break;
         proxy_http_version 1.1;
         proxy_set_header Host $http_host;
-        proxy_set_header X-Archive-User "${ARCHIVE_SYNC_USER}";
+        proxy_set_header X-Archive-User $http_x_oa_archive_user;
         proxy_set_header X-Archive-Groups "oa-member,oa-class,oa-committee,archive-admin";
         proxy_set_header Authorization "";
         proxy_set_header Cookie "";
@@ -46,10 +52,11 @@ server {
     }
     location /work-files/_bootstrap/ {
         if ($http_x_oa_archive_sync != "${ARCHIVE_SYNC_SECRET}") { return 403; }
+        if ($http_x_oa_archive_user = "") { return 400; }
         rewrite ^/work-files/_bootstrap/(.*)$ /work-files/$1 break;
         proxy_http_version 1.1;
         proxy_set_header Host $http_host;
-        proxy_set_header X-Archive-User "${ARCHIVE_SYNC_USER}";
+        proxy_set_header X-Archive-User $http_x_oa_archive_user;
         proxy_set_header X-Archive-Groups "oa-member";
         proxy_set_header Authorization "";
         proxy_set_header Cookie "";

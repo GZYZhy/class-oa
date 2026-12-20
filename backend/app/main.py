@@ -193,11 +193,11 @@ init_about_settings()
 
 
 def init_archive_accounts() -> None:
-    """可选的 Quantum 账号对齐失败不阻塞 OA 启动。"""
+    """班级云盘账号对齐失败不阻塞 OA 启动。"""
     from .api.work_archive import reconcile_archive_accounts
 
     if reconcile_archive_accounts():
-        print("[初始化] 工作存档账号列表已与 OA 对齐", flush=True)
+        print("[初始化] 班级云盘账号列表已与 OA 对齐", flush=True)
 
 
 init_archive_accounts()

@@ -87,6 +87,30 @@ if [ -n "$NGINX_SSL_CERT" ] && [ -n "$NGINX_SSL_KEY" ]; then
         # 那句已经搬进后端 middleware.DefaultCacheControlMiddleware。
     }
 
+    # ==================== 班级云盘 ====================
+    # 完整说明见 nginx.conf.template 里的同名注释。
+    location ^~ /work-files/_sync/ { return 404; }
+    location ^~ /work-files/_bootstrap/ { return 404; }
+    location ^~ /work-files/_user/ { return 404; }
+    location = /work-files { return 302 /work-files/; }
+    location ^~ /work-files/ {
+        proxy_pass http://cloud-drive-gateway:8080;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_http_version 1.1;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_connect_timeout 60s;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+        add_header Content-Security-Policy \"frame-ancestors 'self'\" always;
+        add_header X-Frame-Options \"SAMEORIGIN\" always;
+        add_header X-Content-Type-Options \"nosniff\" always;
+        add_header Referrer-Policy \"strict-origin-when-cross-origin\" always;
+    }
+
     # ==================== 外链分享页 ====================
     # 完整说明见 nginx.conf.template 里的同名注释。这里在 shell 字符串里，
     # nginx 变量（\$host 等）和双引号都要转义；没有 nginx 变量和引号的行保持原样。

@@ -210,3 +210,5 @@ class UserInfoResponse(BaseModel):
     # 与其让用户对着一个存得下、按钮也点得动、就是不来信的开关，不如直接说清楚。
     # 新加的字段有默认值，旧前端不认识它也不会坏
     smtp_enabled: bool = False
+    # 班级云盘是否在运行维护中启用；默认随完整部署开启
+    archive_enabled: bool = True
