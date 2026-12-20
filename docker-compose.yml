@@ -38,7 +38,7 @@ services:
     environment:
       - TZ=Asia/Shanghai
       - OA_WORK_ARCHIVE_GATEWAY=http://cloud-drive-gateway:8080
-      - OA_WORK_ARCHIVE_SYNC_SECRET=${CLOUD_DRIVE_SYNC_SECRET:-class-oa-cloud-drive-internal}
+      - OA_WORK_ARCHIVE_SYNC_SECRET_FILE=/app/data/cloud-drive-secrets/.sync_secret
       # 会话签名密钥：留空会自动生成并保存到 data/.session_secret（推荐留空）
       # 如需手动指定，取消下面一行的注释并改成长随机字符串
       # - SESSION_SECRET_KEY=请改成随机字符串
@@ -131,13 +131,16 @@ services:
     user: "0:0"
     volumes:
       - ./data/backend/cloud-drive:/state
+      - ./data/backend/cloud-drive-secrets:/secrets
+      - ./integrations/work-archive/init-secret.sh:/init-secret.sh:ro
     command:
       - sh
       - -c
       - >-
         mkdir -p /state/projects/personal /state/projects/public /state/projects/work
         /state/projects/management /state/projects/announcement &&
-        chown -R ${CLOUD_DRIVE_UID:-1000}:${CLOUD_DRIVE_GID:-1000} /state
+        chown -R ${CLOUD_DRIVE_UID:-1000}:${CLOUD_DRIVE_GID:-1000} /state &&
+        sh /init-secret.sh /secrets/.sync_secret
 
   cloud-drive:
     image: ghcr.io/gtsteffaniak/filebrowser:2.1.0-stable-slim
@@ -170,9 +173,10 @@ services:
     environment:
       ARCHIVE_OA_HOST: backend
       ARCHIVE_OA_PORT: "8000"
-      ARCHIVE_SYNC_SECRET: ${CLOUD_DRIVE_SYNC_SECRET:-class-oa-cloud-drive-internal}
     volumes:
       - ./integrations/work-archive/gateway.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./integrations/work-archive/load-sync-secret.envsh:/docker-entrypoint.d/05-load-sync-secret.envsh:ro
+      - ./data/backend/cloud-drive-secrets:/secrets:ro
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/healthz"]
       interval: 10s
