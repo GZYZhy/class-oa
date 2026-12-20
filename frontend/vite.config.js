@@ -148,9 +148,12 @@ export default defineConfig(({ mode }) => ({
   server: {
     port: 5173,
     proxy: {
+      ...(process.env.VITE_WORK_ARCHIVE === '1' ? {
+        '/work-files': { target: 'http://127.0.0.1:5188' }
+      } : {}),
       // 所有后端接口（含照片、资料、公告文件）统一走 /api
       '/api': {
-        target: 'http://localhost:8000',
+        target: process.env.OA_DEV_API_TARGET || 'http://localhost:8000',
         changeOrigin: true
       }
     }

@@ -75,4 +75,6 @@ api_router.include_router(admin_router)          # 系统管理：仅管理员
 api_router.include_router(docket_exports_router)  # 管理员办件记录归档
 
 from .checklists import router as checklists_router
+from .work_archive import router as work_archive_router
 api_router.include_router(checklists_router)
+api_router.include_router(work_archive_router)

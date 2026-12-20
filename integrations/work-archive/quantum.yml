@@ -1,0 +1,42 @@
+http:
+  port: 8080
+  disableWebDAV: true
+  baseURL: /work-files
+frontend:
+  name: 工作存档
+  disableDefaultLinks: true
+  externalLinks:
+    - {text: 返回班级系统, url: /#/work-archive, title: 返回班级系统}
+auth:
+  methods:
+    password:
+      enabled: false
+    proxy:
+      enabled: true
+      header: X-Archive-User
+      groupsClaim: X-Archive-Groups
+      adminGroup: archive-admin
+      userGroups: [oa-member]
+      logoutRedirectUrl: /#/work-archive
+server:
+  cacheDir: /state/cache
+  sources:
+    - path: /projects/awards
+      name: 评奖材料
+      config:
+        private: true
+        defaultEnabled: true
+        denyByDefault: true
+        defaultPermissions: {view: true, download: true, create: false, modify: false, delete: false}
+    - path: /projects/handover
+      name: 班委交接
+      config:
+        private: true
+        defaultEnabled: true
+        denyByDefault: true
+        defaultPermissions: {view: true, download: true, create: false, modify: false, delete: false}
+userDefaults:
+  ui:
+    locale: zhCN
+  account:
+    permissions: {api: false, share: false, realtime: false}
