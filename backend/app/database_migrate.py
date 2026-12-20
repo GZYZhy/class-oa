@@ -600,6 +600,13 @@ def _migrate_document_kind() -> None:
 
 def run_migrations() -> None:
     """补齐老库缺失的列；新库上什么都不做"""
+    # 电子名单试用版升级：补齐文字事项字段，兼容 SQLite / MySQL。
+    for table, column, ddl in [('checklist_columns', 'kind', "VARCHAR(10) NOT NULL DEFAULT 'check'"),
+                               ('checklist_cells', 'text', "VARCHAR(500) NOT NULL DEFAULT ''")]:
+        inspector = inspect(engine)
+        if inspector.has_table(table) and column not in {c['name'] for c in inspector.get_columns(table)}:
+            with engine.begin() as conn:
+                conn.execute(text(f'ALTER TABLE {table} ADD COLUMN {column} {ddl}'))
     _migrate_document_kind()
     _migrate_checkin_periods()
     if engine.dialect.name != "sqlite":

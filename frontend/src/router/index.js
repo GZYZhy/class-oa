@@ -42,6 +42,7 @@ const routes = [
     component: () => import('@/views/Statistics.vue'),
     meta: { title: '分类统计', role: 'committee' }
   },
+  { path: '/checklists', name: 'Checklists', component: () => import('@/views/Checklists.vue'), meta: { title: '电子名单', role: 'committee' } },
   {
     path: '/attendance',
     name: 'Attendance',

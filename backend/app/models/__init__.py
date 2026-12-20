@@ -51,3 +51,7 @@ from .two_factor import TwoFactorChallenge, TwoFactorRecoveryCode
 from .material_version import MaterialVersion
 
 __all__ = ["Student", "Announcement", "Notice", "NoticeRead", "User", "ChangeRequest", "OperationLog", "AccountEvent", "IpBan", "LeaveRequest", "Feedback", "PushSubscription", "Resource", "ResourceCategory", "ResourceShareLink", "RuntimeSetting", "FileAccessLog", "EvPassRequest", "ExportRequest", "CertificateRequest", "SubmissionRequest", "DocumentRequest", "AccessToken", "BirthdaySettings", "AboutSettings", "WeatherNotifySettings", "WeatherBannerSettings", "AttendanceRecord", "AttendanceItem", "Checkin", "CheckinTarget", "CheckinReceipt", "InboxMessage", "Poll", "PollQuestion", "PollTarget", "PollAnswer", "Collection", "CollectionQuestion", "CollectionTarget", "CollectionSubmission", "CollectionAnswer", "GradeTest", "GradeSubject", "GradeItem", "Schedule", "ScheduleBatch", "ICalToken", "SignPhotoRequest", "ArchiveViewRequest", "PasskeyCredential", "TwoFactorChallenge", "TwoFactorRecoveryCode", "MaterialVersion"]
+
+from .checklist import Checklist, ChecklistMember, ChecklistColumn, ChecklistCell, ChecklistEvent
+
+__all__ += ["Checklist", "ChecklistMember", "ChecklistColumn", "ChecklistCell", "ChecklistEvent"]

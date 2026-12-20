@@ -73,3 +73,6 @@ api_router.include_router(scan_router)           # 扫描件增强：登录即�
 api_router.include_router(admin_router)          # 系统管理：仅管理员
 
 api_router.include_router(docket_exports_router)  # 管理员办件记录归档
+
+from .checklists import router as checklists_router
+api_router.include_router(checklists_router)
