@@ -6,11 +6,8 @@ from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
 from fastapi import APIRouter, Depends, HTTPException, Request as HTTPRequest, Response
-from sqlalchemy.orm import Session
 
-from ..database import get_db
 from ..models import User
-from ..services.user_service import account_name
 from .deps import get_current_user, is_admin, is_committee
 
 router = APIRouter(prefix='/api/work-archive', tags=['工作存档'])
@@ -80,13 +77,12 @@ def _gateway_call(cookie: str, path: str, *, method='GET', body=None, allow_conf
 def prepare_archive(
     request: HTTPRequest,
     user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
 ):
-    """管理员首次进入时授予管理员组只读入口，并返回账号姓名对照。"""
+    """管理员进入时授予管理员组目录入口。"""
     if not _enabled():
         raise HTTPException(403, '工作存档未启用')
     if not _is_archive_admin(user):
-        return {'archive_admin': False, 'accounts': []}
+        return {'archive_admin': False}
 
     cookie = request.headers.get('cookie', '')
     # 这次请求会通过代理创建 Quantum 账号并同步 archive-admin 组。
@@ -100,14 +96,4 @@ def prepare_archive(
             allow_conflict=True,
         )
 
-    users = db.query(User).filter(User.is_bootstrap.is_(False)).order_by(User.student_no).all()
-    return {
-        'archive_admin': True,
-        'accounts': [{
-            'username': _archive_username(account),
-            'login_name': account.student_no,
-            'name': account_name(db, account),
-            'is_external': account.is_external,
-            'role': account.role,
-        } for account in users],
-    }
+    return {'archive_admin': True}
