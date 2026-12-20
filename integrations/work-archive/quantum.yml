@@ -19,19 +19,32 @@ auth:
 server:
   cacheDir: /state/cache
   sources:
-    - path: /projects/awards
-      name: 评奖材料
+    - path: /projects/personal
+      name: 个人空间
       config:
-        private: true
+        createUserDir: true
+        defaultUserScope: /
         defaultEnabled: true
-        denyByDefault: true
         defaultPermissions: {view: true, download: true, create: false, modify: false, delete: false}
-    - path: /projects/handover
-      name: 班委交接
+    - path: /projects/public
+      name: 公共空间
       config:
-        private: true
-        defaultEnabled: true
-        denyByDefault: true
+        defaultEnabled: false
+        defaultPermissions: {view: true, download: true, create: false, modify: false, delete: false}
+    - path: /projects/work
+      name: 工作空间
+      config:
+        defaultEnabled: false
+        defaultPermissions: {view: true, download: true, create: false, modify: false, delete: false}
+    - path: /projects/management
+      name: 管理空间
+      config:
+        defaultEnabled: false
+        defaultPermissions: {view: true, download: true, create: false, modify: false, delete: false}
+    - path: /projects/announcement
+      name: 公告空间
+      config:
+        defaultEnabled: false
         defaultPermissions: {view: true, download: true, create: false, modify: false, delete: false}
 userDefaults:
   ui:
