@@ -5,8 +5,6 @@ http:
 frontend:
   name: 工作存档
   disableDefaultLinks: true
-  externalLinks:
-    - {text: 返回班级系统, url: /#/work-archive, title: 返回班级系统}
 auth:
   methods:
     password:
