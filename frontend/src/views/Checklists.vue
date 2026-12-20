@@ -4,11 +4,6 @@
       <div class="cl-heading">
         <div class="cl-sheet-title">
           <h3 class="page-title">电子名单</h3>
-          <RefreshTicker
-            :busy="listLoading"
-            :paused="configVisible"
-            @refresh="loadList()"
-          />
         </div>
         <el-button type="primary" @click="openConfig('create')"
           ><el-icon><Plus /></el-icon>新建名单</el-button
@@ -263,22 +258,42 @@
               <th class="cl-person">
                 学生<span class="cl-muted">按学号排列</span>
               </th>
-              <th
-                v-for="col in sheet.columns"
-                :key="col.id"
-                :title="col.description"
-              >
-                <span>{{ col.title }}</span
-                ><small v-if="col.description">{{ col.description }}</small
-                ><span class="cl-col-count"
-                  >{{ columnProgress(col.id).label }} 已完成</span
-                ><el-button
-                  class="cl-copy-pending"
-                  text
-                  size="small"
-                  @click="copyPending(col)"
-                  >复制未完成名单</el-button
-                >
+              <th v-for="col in sheet.columns" :key="col.id">
+                <div class="cl-column-title">
+                  <span :title="col.title">{{ col.title }}</span>
+                  <el-popover
+                    v-if="col.description"
+                    trigger="click"
+                    placement="bottom"
+                    :width="220"
+                  >
+                    <p class="cl-column-description">{{ col.description }}</p>
+                    <template #reference>
+                      <button
+                        type="button"
+                        class="cl-column-icon"
+                        aria-label="查看事项说明"
+                        title="查看事项说明"
+                      >
+                        <el-icon><InfoFilled /></el-icon>
+                      </button>
+                    </template>
+                  </el-popover>
+                </div>
+                <div class="cl-column-meta">
+                  <span class="cl-col-count"
+                    >{{ columnProgress(col.id).label }} 已完成</span
+                  >
+                  <button
+                    type="button"
+                    class="cl-column-icon"
+                    aria-label="复制未完成名单"
+                    title="复制未完成名单"
+                    @click="copyPending(col)"
+                  >
+                    <el-icon><CopyDocument /></el-icon>
+                  </button>
+                </div>
               </th>
               <th class="cl-progress">完成情况</th>
             </tr>
@@ -551,14 +566,16 @@
 
     <el-dialog
       append-to-body
-      class="checklist-cell-dialog"
       v-model="cellVisible"
+      class="checklist-cell-dialog"
       :title="cellHeading"
       width="min(440px, 94vw)"
       :close-on-click-modal="false"
     >
-      <div class="cl-cell-content">
-        <p v-if="cellDescription" class="cl-muted">{{ cellDescription }}</p>
+      <div>
+        <p v-if="cellDescription" class="cl-muted cl-dialog-description">
+          {{ cellDescription }}
+        </p>
         <el-form label-position="top">
           <el-form-item
             v-if="cellKind === 'text'"
@@ -682,7 +699,13 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, ArrowLeft, ArrowDown, Refresh } from '@element-plus/icons-vue'
+import {
+  Plus,
+  ArrowLeft,
+  ArrowDown,
+  InfoFilled,
+  CopyDocument,
+} from '@element-plus/icons-vue'
 import ListFeedback from '@/components/ListFeedback.vue'
 import { getRoster } from '@/api/vote'
 import {
@@ -1364,7 +1387,6 @@ onBeforeUnmount(() => {
   font-weight: 400;
   font-size: 12px;
   color: var(--el-text-color-secondary);
-  margin-top: 8px;
 }
 .cl-grid .cl-person {
   position: sticky;
@@ -1610,13 +1632,42 @@ onBeforeUnmount(() => {
   margin: 6px auto;
   text-align: center;
 }
-.cl-grid .cl-col-count {
-  margin: 8px auto 0;
-  text-align: center;
+.cl-column-title,
+.cl-column-meta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  white-space: nowrap;
 }
-.cl-copy-pending {
-  font-size: 11px;
-  margin-top: 4px;
+.cl-column-title > span {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cl-column-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--el-text-color-secondary);
+  cursor: pointer;
+}
+.cl-column-icon:hover,
+.cl-column-icon:focus-visible {
+  color: var(--el-color-primary);
+  background: var(--el-fill-color);
+}
+.cl-column-description {
+  margin: 0;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .cl-filter-summary {
   display: block;
@@ -1644,31 +1695,18 @@ onBeforeUnmount(() => {
   flex: 0 0 82px;
   width: 82px;
 }
-.cl-cell-content {
-  text-align: center;
-}
-.cl-cell-content :deep(.el-form-item__label) {
-  justify-content: center;
-  text-align: center;
-  width: 100%;
-}
-.cl-cell-content :deep(.el-form-item__content) {
-  justify-content: center;
-}
-.cl-cell-content :deep(.el-textarea__inner) {
+.cl-dialog-description,
+:global(.checklist-cell-dialog .el-dialog__header) {
   text-align: center;
 }
 .cl-dialog-actions {
   display: flex;
-  justify-content: center;
+  justify-content: flex-end;
   gap: 12px;
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 .cl-dialog-actions .el-button + .el-button {
   margin-left: 0;
-}
-:global(.checklist-cell-dialog .el-dialog__header) {
-  text-align: center;
 }
 @media (max-width: 900px) {
   .cl-detail-head {
