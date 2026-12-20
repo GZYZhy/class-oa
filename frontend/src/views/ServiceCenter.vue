@@ -51,7 +51,7 @@
 
         <!-- 报送盖章 -->
         <router-link to="/submission" class="service-card">
-          <div class="service-icon certificate-icon">
+          <div class="service-icon submission-icon">
             <el-icon><Stamp /></el-icon>
           </div>
           <div class="service-info">
@@ -149,6 +149,10 @@ import { Document, Stamp, ArrowRight, ChatDotRound, Van } from '@element-plus/ic
 
 .certificate-icon {
   background: linear-gradient(135deg, #9b59b6, #3498db);
+}
+
+.submission-icon {
+  background: linear-gradient(135deg, #0f8b8d, #52b69a);
 }
 
 .feedback-icon {
