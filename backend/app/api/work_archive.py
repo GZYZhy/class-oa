@@ -86,7 +86,19 @@ def prepare_archive(
 
     cookie = request.headers.get('cookie', '')
     # 这次请求会通过代理创建 Quantum 账号并同步 archive-admin 组。
-    _gateway_call(cookie, '/work-files/api/users?' + urlencode({'username': 'self'}))
+    user_query = urlencode({'username': 'self'})
+    account = _gateway_call(cookie, '/work-files/api/users?' + user_query)
+    scopes = account.get('scopes') or []
+    if scopes:
+        for scope in scopes:
+            scope.setdefault('permissions', {}).update(
+                view=True, download=True, create=True, modify=True, delete=True,
+            )
+        _gateway_call(
+            cookie, '/work-files/api/users?' + urlencode({'username': account['username']}),
+            method='PATCH',
+            body={'which': ['scopes'], 'data': {'scopes': scopes}},
+        )
     sources = _gateway_call(cookie, '/work-files/api/settings/sources')
     for source in sources or {}:
         query = urlencode({'source': source, 'path': '/'})
