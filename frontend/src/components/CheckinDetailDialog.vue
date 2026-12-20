@@ -161,10 +161,14 @@
     <template #footer>
       <!-- 只导这一次签到：谁签了、几点签的、离多远、最终出勤状态。
            有照片时后端会连照片一起打包，按钮文案跟着说明 -->
+      <el-button v-if="userStore.isAdmin" :disabled="loading || savingStatus || !detail.id" @click="previewRecordPdf">导出</el-button>
       <el-button :loading="exportingDetail" @click="exportDetail">{{ exportLabel }}</el-button>
       <el-button @click="visible = false">关闭</el-button>
     </template>
   </el-dialog>
+
+  <FileViewer v-model="recordPdf.visible" :file-url="recordPdf.url" :download-url="recordPdf.url + '?download=1'"
+    :file-name="recordPdf.name" :download-name="recordPdf.name" title="考勤签到记录" />
 
   <!-- 看照片和看证明材料用同一个预览框：能缩放、旋转、下载 -->
   <FileViewer
@@ -178,7 +182,7 @@
 <script setup>
 function openScreen() { window.open('/#/checkin-screen/' + detail.value.id, '_blank', 'noopener,noreferrer') }
 
-import { computed, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import MapPicker from '@/components/MapPicker.vue'
 import FileViewer from '@/components/FileViewer.vue'
@@ -199,6 +203,13 @@ import { useUserStore } from '@/store/user'
 
 const emit = defineEmits(['updated'])
 const userStore = useUserStore()
+const recordPdf = reactive({ visible: false, url: '', name: '' })
+function previewRecordPdf() {
+  if (!userStore.isAdmin || !detail.value.id) return
+  recordPdf.url = `/api/checkins/${detail.value.id}/pdf`
+  recordPdf.name = `${detail.value.title || '签到'}_签到记录.pdf`
+  recordPdf.visible = true
+}
 const visible = ref(false)
 const loading = ref(false)
 const savingStatus = ref(false)

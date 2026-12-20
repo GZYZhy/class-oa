@@ -245,6 +245,8 @@ _CODE_KINDS = {
     "P": "ev_promise",
     "C": "certificate_result",
     "S": "submission_result",
+    "R": "attendance_sheet",
+    "H": "checkin_sheet",
 }
 _CODE_KIND_CHARS = {kind: char for char, kind in _CODE_KINDS.items()}
 _CODE_POLL_LEN = 4

@@ -80,6 +80,8 @@ from ..services import (
     default_password,
     delete_resource,
     reorder_categories,
+    TOKEN_SOURCE_ATTENDANCE_SHEET,
+    TOKEN_SOURCE_CHECKIN_SHEET,
     TOKEN_SOURCE_ANNOUNCEMENT,
     TOKEN_SOURCE_CERTIFICATE,
     TOKEN_SOURCE_COLLECTION,
@@ -126,6 +128,8 @@ from ..services.material_check_service import (
     KIND_CERTIFICATE_RESULT,
     KIND_SUBMISSION_RESULT,
     UPLOADED_RESULT_KINDS,
+    ATTENDANCE_CHECK_KINDS,
+    ADMIN_MATERIAL_CHECK_KINDS,
     MATERIAL_CHECK_KINDS,
     build_ev_pass_form_pdf,
     build_ev_promise_pdf,
@@ -1604,6 +1608,8 @@ async def extract_watermark_from_pdf(
     # 所以按「先公告、查不到再导出」兜底。几张表都不能互相兜底
     from ..models import (
         Announcement,
+        AttendanceRecord,
+        Checkin,
         DocumentRequest,
         Collection,
         EvPassRequest,
@@ -1612,6 +1618,11 @@ async def extract_watermark_from_pdf(
     )
 
     source_code = parsed["source"]
+    sheet_record = None
+    if source_code == TOKEN_SOURCE_ATTENDANCE_SHEET:
+        sheet_record = db.get(AttendanceRecord, parsed["file_id"])
+    elif source_code == TOKEN_SOURCE_CHECKIN_SHEET:
+        sheet_record = db.get(Checkin, parsed["file_id"])
     file_row = None
     export_row = None
     leave_row = None
@@ -1628,7 +1639,7 @@ async def extract_watermark_from_pdf(
         TOKEN_SOURCE_EV_APPLY, TOKEN_SOURCE_EV_PROMISE, TOKEN_SOURCE_EV_LICENSE,
         TOKEN_SOURCE_EV_COPY, TOKEN_SOURCE_POLL_BALLOT, TOKEN_SOURCE_POLL_TALLY,
         TOKEN_SOURCE_CERTIFICATE, TOKEN_SOURCE_COLLECTION,
-        TOKEN_SOURCE_STUDENT_REMARK,
+        TOKEN_SOURCE_STUDENT_REMARK, TOKEN_SOURCE_ATTENDANCE_SHEET, TOKEN_SOURCE_CHECKIN_SHEET,
     ):
         file_row = db.query(Announcement).filter(Announcement.id == parsed["file_id"]).first()
     if file_row is None and source_code not in (
@@ -1636,7 +1647,7 @@ async def extract_watermark_from_pdf(
         TOKEN_SOURCE_EV_APPLY, TOKEN_SOURCE_EV_PROMISE, TOKEN_SOURCE_EV_LICENSE,
         TOKEN_SOURCE_EV_COPY, TOKEN_SOURCE_POLL_BALLOT, TOKEN_SOURCE_POLL_TALLY,
         TOKEN_SOURCE_CERTIFICATE, TOKEN_SOURCE_COLLECTION,
-        TOKEN_SOURCE_STUDENT_REMARK,
+        TOKEN_SOURCE_STUDENT_REMARK, TOKEN_SOURCE_ATTENDANCE_SHEET, TOKEN_SOURCE_CHECKIN_SHEET,
     ):
         export_row = db.query(ExportRequest).filter(ExportRequest.id == parsed["file_id"]).first()
     # 请假与电动车这两支是**正面列表**（不是「排除其他来源」）：来源段是 None 的
@@ -1687,7 +1698,13 @@ async def extract_watermark_from_pdf(
     ):
         poll_row = db.query(Poll).filter(Poll.id == parsed["file_id"]).first()
 
-    if file_row:
+    if source_code in (TOKEN_SOURCE_ATTENDANCE_SHEET, TOKEN_SOURCE_CHECKIN_SHEET):
+        source_type = "attendance_sheet" if source_code == TOKEN_SOURCE_ATTENDANCE_SHEET else "checkin_sheet"
+        title = getattr(sheet_record, "remark" if source_type == "attendance_sheet" else "title", "")
+        file_title = (title or f"考勤 #{parsed['file_id']}") + "签到记录"
+        export_type = export_scope = export_status = export_reviewer = None
+        action, ip, log_matched = _match_file_access_log(db, parsed, source_type)
+    elif file_row:
         source_type = "announcement"
         file_title = file_row.title
 
@@ -1868,7 +1885,7 @@ async def extract_watermark_from_pdf(
     # 还是空的）。认来源段就够了：写着 ann 时上面那三支查询都不会去查别的表，
     # 落到 else 只可能是公告查不到。老令牌没有来源段，公告和导出都查不到时分不清
     # 是哪一种，那种情形不算「已删除」，照旧报「动作未知」
-    file_deleted = file_row is None and source_code == TOKEN_SOURCE_ANNOUNCEMENT
+    file_deleted = (file_row is None and source_code == TOKEN_SOURCE_ANNOUNCEMENT) or (source_code in (TOKEN_SOURCE_ATTENDANCE_SHEET, TOKEN_SOURCE_CHECKIN_SHEET) and sheet_record is None)
 
     # 材料的日志核对结果要分两种情况说清楚：
     # 核上了 = 这份水印确实是本实例下发的（日志是服务端写的，伪造不出来）；
@@ -1877,7 +1894,7 @@ async def extract_watermark_from_pdf(
     # 电动车申请表与承诺书同样写下发行（evpass_apply / evpass_promise），复印件仍按设计
     # 不写日志，照旧要说明白，否则管理员会以为「核不到=有问题」。
     MATERIAL_LOG_SOURCES = {
-        "certificate", "submission", "leave_proof", "leave", "evpass_license", "student_remark",
+        "certificate", "submission", "leave_proof", "leave", "evpass_license", "student_remark", "attendance_sheet", "checkin_sheet",
     }
     if source_type in MATERIAL_LOG_SOURCES:
         message = (
@@ -1955,6 +1972,9 @@ def _resolve_material_check_code(db: Session, parsed: tuple[str, int, int, str])
     from .leaves import LEAVE_DIR
 
     kind, doc_id, version, _given = parsed
+    if kind in ATTENDANCE_CHECK_KINDS:
+        from ..services.attendance_pdf_service import resolve_sheet_code
+        return resolve_sheet_code(db, parsed)
     if kind in UPLOADED_RESULT_KINDS:
         from ..services.document_result_check_service import resolve_result_check_code
         return resolve_result_check_code(db, parsed)
@@ -2014,6 +2034,9 @@ def _resolve_material_check_code(db: Session, parsed: tuple[str, int, int, str])
 def _material_lookup_payload(info: dict, code: str, db: Session) -> dict:
     """办件成品校验码的查询结果（元信息、是否过时、修改摘要）"""
     kind = info["kind"]
+    if kind in ATTENDANCE_CHECK_KINDS:
+        from ..services.attendance_pdf_service import sheet_lookup_payload
+        return sheet_lookup_payload(info, code)
     record = info["record"]
     student = info["student"]
     label, pdf_label = MATERIAL_LABELS[kind]
@@ -2135,6 +2158,7 @@ def lookup_by_check_code(
     返回里 outdated 标出它是否已不是当前版本，changes 是相对当前版本的改动摘要。
     证明开具、报送盖章的上传 PDF 成品按文件分别核对，仅管理员可查询；已移除的文件
     仍可查询原记录并提示缺失，不会转而显示同一申请中的另一份成品。
+    点名与签到的签字记录同样仅管理员可核对，状态、签字图、成员或纸面日期变化后生成新版本。
 
     只给元信息，「应有的样子」另外走 `/code-lookup/pdf`。
 
@@ -2152,8 +2176,8 @@ def lookup_by_check_code(
     if parsed is None:
         raise HTTPException(status_code=400, detail="校验码无效")
     if parsed[0] in MATERIAL_CHECK_KINDS:
-        if parsed[0] in UPLOADED_RESULT_KINDS and not is_admin(user):
-            raise HTTPException(status_code=403, detail="仅管理员可核对办件上传成品")
+        if parsed[0] in ADMIN_MATERIAL_CHECK_KINDS and not is_admin(user):
+            raise HTTPException(status_code=403, detail="仅管理员可核对该材料")
         return _material_lookup_payload(_resolve_material_check_code(db, parsed), code, db)
 
     kind, poll, submission, index, total = _resolve_check_code(db, code)
@@ -2236,9 +2260,12 @@ def lookup_by_check_code_pdf(
     if parsed is None:
         raise HTTPException(status_code=400, detail="校验码无效")
     if parsed[0] in MATERIAL_CHECK_KINDS:
-        if parsed[0] in UPLOADED_RESULT_KINDS and not is_admin(user):
-            raise HTTPException(status_code=403, detail="仅管理员可核对办件上传成品")
+        if parsed[0] in ADMIN_MATERIAL_CHECK_KINDS and not is_admin(user):
+            raise HTTPException(status_code=403, detail="仅管理员可核对该材料")
         info = _resolve_material_check_code(db, parsed)
+        if parsed[0] in ATTENDANCE_CHECK_KINDS:
+            from ..services.attendance_pdf_service import sheet_response
+            return sheet_response(db, parsed[0], info["record"].id, user, ip=get_client_ip(request))
         record = info["record"]
         if record.status not in ("approved", "revoked"):
             raise HTTPException(status_code=400, detail="该申请当前不在已通过状态，无法生成应有材料")

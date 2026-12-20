@@ -11,7 +11,8 @@
     "prebuild": "node scripts/scan-assets.mjs && node scripts/help.mjs",
     "predev": "node scripts/scan-assets.mjs && node scripts/help.mjs",
     "test:scanner": "node tests/scanner-browser.mjs",
-    "test:documents": "node tests/documents-browser.mjs"
+    "test:documents": "node tests/documents-browser.mjs",
+    "test:attendance-pdf": "node tests/attendance-pdf-browser.mjs"
   },
   "dependencies": {
     "@aiif/docscan": "0.1.1",

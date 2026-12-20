@@ -697,7 +697,7 @@ const watermarkResult = ref(null)
 // 这几类材料会写「下发行」日志（保留 180 天），水印的「谁、何时」能拿去核对：
 // 核上了说明这份水印是本实例签发的，核不上要么过保、要么是伪造/别的实例
 const MATERIAL_LOG_SOURCES = [
-  'certificate', 'submission', 'leave_proof', 'leave', 'evpass_license', 'student_remark'
+  'attendance_sheet', 'checkin_sheet', 'certificate', 'submission', 'leave_proof', 'leave', 'evpass_license', 'student_remark'
 ]
 // 明确**不**记下发日志的一类：一场收集几十份附件，记下来日志里全是它。
 // 核不上属于「按设计没有」，不是「日志丢了」，所以同样用后端那句说明

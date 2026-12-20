@@ -248,7 +248,10 @@ def remove_checkin(db: Session, checkin: Checkin) -> list[str]:
         .filter(CheckinTarget.checkin_id == checkin.id)
         .all()
     )
+    from .material_check_service import delete_material_versions
+    delete_material_versions(db, "checkin_sheet", checkin.id)
     if checkin.attendance_record_id:
+        delete_material_versions(db, "attendance_sheet", checkin.attendance_record_id)
         db.query(AttendanceItem).filter(
             AttendanceItem.record_id == checkin.attendance_record_id
         ).delete(synchronize_session=False)

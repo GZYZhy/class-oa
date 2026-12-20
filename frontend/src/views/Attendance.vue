@@ -257,6 +257,7 @@
       </el-table>
       <template #footer>
         <!-- 只导这一次点名：抬头有日期/范围/应到实到，下面逐人状态 -->
+        <el-button v-if="userStore.isAdmin" :disabled="detailLoading || detailSaving || !detail.id" @click="previewRecordPdf">导出</el-button>
         <el-button :loading="detailExporting" @click="exportDetail">导出明细</el-button>
         <el-button @click="detailVisible = false">关闭</el-button>
       </template>
@@ -264,6 +265,8 @@
 
     <!-- 签到详情：标题、说明、地点、要求和逐人签到情况，结束后同样能打开 -->
     <CheckinDetailDialog ref="checkinDetailRef" @updated="() => fetchList()" />
+    <FileViewer v-model="recordPdf.visible" :file-url="recordPdf.url" :download-url="recordPdf.url + '?download=1'"
+      :file-name="recordPdf.name" :download-name="recordPdf.name" title="考勤签到记录" />
 
     <CheckinCreateDialog ref="createRef" @saved="() => fetchList()" />
 
@@ -298,7 +301,8 @@ import ListFeedback from '@/components/ListFeedback.vue'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import { usePageState } from '@/composables/usePageState'
 import { useRoute } from 'vue-router'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import FileViewer from '@/components/FileViewer.vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import CheckinCreateDialog from '@/components/CheckinCreateDialog.vue'
 import CheckinDetailDialog from '@/components/CheckinDetailDialog.vue'
@@ -366,6 +370,13 @@ const exportMode = ref('filtered')
 const fullAttendanceVisible = ref(false)
 const importVisible = ref(false)
 
+const recordPdf = reactive({ visible: false, url: '', name: '' })
+function previewRecordPdf() {
+  if (!userStore.isAdmin || !detail.value.id) return
+  recordPdf.url = `/api/attendance/${detail.value.id}/pdf`
+  recordPdf.name = `${detail.value.remark || '点名'}_签到记录.pdf`
+  recordPdf.visible = true
+}
 const detailVisible = ref(false)
 const detailLoading = ref(false)
 const detailSaving = ref(false)
