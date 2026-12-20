@@ -172,6 +172,13 @@
     "tabs": []
   },
   {
+    "id": "work-archive",
+    "group": "班级事务",
+    "title": "班级云盘",
+    "route": "/work-archive",
+    "tabs": []
+  },
+  {
     "id": "service",
     "group": "办事中心",
     "title": "办事中心导览",
@@ -805,6 +812,14 @@
     "id": "api-checklists-9acb2f",
     "group": "API 参考",
     "title": "电子名单",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-work-archive-22c267",
+    "group": "API 参考",
+    "title": "班级云盘",
     "route": "/dashboard",
     "tabs": [],
     "generated": "api"

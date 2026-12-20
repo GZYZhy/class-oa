@@ -14,6 +14,22 @@ map "$uri:$upstream_http_content_type" $archive_preview_csp {
     default "";
     ~*^/work-files/api/.*:(?:text/html|application/xhtml\+xml|image/svg\+xml|text/xml|application/xml) "sandbox; default-src 'none'";
 }
+# 云盘只允许由 OA 页面内的同源 iframe 打开；复制地址到新标签页时拒绝顶层文档。
+map "$uri:$http_sec_fetch_dest" $archive_top_level_document {
+    default 0;
+    ~^/work-files/.*:document$ 1;
+}
+# 文件界面自身需要的“当前用户”读取和偏好保存放行；用户列表、访问规则、
+# 配额和其它设置接口统一拒绝。
+map "$request_method:$request_uri" $archive_blocked_api {
+    default 0;
+    ~^GET:/work-files/api/users\?username=self$ 0;
+    ~^PATCH:/work-files/api/users(?:\?.*)?$ 0;
+    ~^PATCH:/work-files/api/users/pinned-items(?:\?.*)?$ 0;
+    ~^(?:GET|POST|PATCH|DELETE):/work-files/api/users(?:[/?]|$) 1;
+    ~^[^:]+:/work-files/api/(?:access|quotas)(?:[/?]|$) 1;
+    ~^[^:]+:/work-files/api/settings(?:[/?]|$)(?!sources(?:[/?]|$)) 1;
+}
 server {
     listen 8080;
     server_name _;
@@ -35,8 +51,9 @@ server {
     location = /healthz { access_log off; return 204; }
     location = /work-files { return 302 /work-files/; }
     location ~ ^/work-files/(dav|share)(/|$) { return 404; }
+    location ~ ^/work-files/settings(/|$) { return 404; }
     location ~ ^/work-files/public(?:$|/(?!(?:static/|api/settings/(?:user-defaults|sidebar-link-defaults|tool-access-defaults|share-defaults)$))) { return 404; }
-    location ~ ^/work-files/api/(public|shares?|auth/(?:token|signup|webauthn))(/|$) { return 404; }
+    location ~ ^/work-files/api/(public|shares?|auth/(?:token|signup|webauthn|logout))(/|$) { return 404; }
     location /work-files/_sync/ {
         if ($http_x_oa_archive_sync != "${ARCHIVE_SYNC_SECRET}") { return 403; }
         if ($http_x_oa_archive_user = "") { return 400; }
@@ -79,6 +96,8 @@ server {
     location /work-files/ {
         if ($archive_unsafe_args) { return 400; }
         if ($archive_cross_origin_write) { return 403; }
+        if ($archive_top_level_document) { return 403; }
+        if ($archive_blocked_api) { return 404; }
         auth_request /_archive_identity;
         auth_request_set $archive_user $upstream_http_x_archive_user;
         auth_request_set $archive_groups $upstream_http_x_archive_groups;

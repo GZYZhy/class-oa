@@ -36,6 +36,11 @@ server:
       config:
         defaultEnabled: false
         defaultPermissions: {view: true, download: true, create: false, modify: false, delete: false}
+    - path: /projects/league
+      name: 支部空间
+      config:
+        defaultEnabled: false
+        defaultPermissions: {view: true, download: true, create: false, modify: false, delete: false}
     - path: /projects/management
       name: 管理空间
       config:
@@ -49,5 +54,8 @@ server:
 userDefaults:
   ui:
     locale: zhCN
+  fileLoading:
+    # 默认把已完成、失败、暂停和冲突的上传一并清除；用户仍可在上传设置里关闭。
+    clearAll: true
   account:
     permissions: {api: false, share: false, realtime: false}

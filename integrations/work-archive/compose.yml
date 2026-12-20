@@ -1,11 +1,18 @@
 services:
   secret-init:
     image: ${ARCHIVE_NGINX_IMAGE:-nginx:1.28-alpine}
-    user: "${ARCHIVE_UID:-1000}:${ARCHIVE_GID:-1000}"
+    user: "0:0"
     volumes:
-      - ${ARCHIVE_STATE:?请指定独立的存档目录}/../cloud-drive-secrets:/secrets
+      - ${ARCHIVE_SECRET_DIR:?请指定独立的同步密钥目录}:/secrets
+      - ${ARCHIVE_STATE:?请指定独立的存档目录}/projects:/projects
       - ./init-secret.sh:/init-secret.sh:ro
-    command: ["sh", "/init-secret.sh", "/secrets/.sync_secret"]
+    command:
+      - sh
+      - -c
+      - >-
+        mkdir -p /projects/personal /projects/public /projects/work /projects/league
+        /projects/management /projects/announcement &&
+        sh /init-secret.sh /secrets/.sync_secret "${ARCHIVE_UID:-1000}:${ARCHIVE_GID:-1000}"
   quantum:
     image: ghcr.io/gtsteffaniak/filebrowser:2.1.0-stable-slim
     user: "${ARCHIVE_UID:-1000}:${ARCHIVE_GID:-1000}"
@@ -36,7 +43,7 @@ services:
     volumes:
       - ./gateway.conf.template:/etc/nginx/templates/default.conf.template:ro
       - ./load-sync-secret.envsh:/docker-entrypoint.d/05-load-sync-secret.envsh:ro
-      - ${ARCHIVE_STATE:?请指定独立的存档目录}/../cloud-drive-secrets:/secrets:ro
+      - ${ARCHIVE_SECRET_DIR:?请指定独立的同步密钥目录}:/secrets:ro
     networks: [archive]
 networks:
   archive:

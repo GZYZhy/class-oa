@@ -91,7 +91,7 @@
         :total="listTotal"
         :page-size="20"
         v-model:current-page="listPage"
-        @current-change="loadList"
+        @current-change="loadList($event)"
       />
     </div>
 

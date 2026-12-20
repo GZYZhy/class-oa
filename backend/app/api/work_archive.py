@@ -1,15 +1,15 @@
 """班级云盘的 OA 身份桥接。"""
 import json
 import os
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
-from fastapi import APIRouter, Depends, HTTPException, Request as HTTPRequest, Response
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from ..database import SessionLocal, get_db
-from ..models import RuntimeSetting, User
+from ..models import RuntimeSetting, Student, User
 from ..services.log_service import log_operation
 from .deps import admin_required, get_current_user, is_admin, is_committee
 
@@ -18,12 +18,14 @@ ENABLED_KEY = 'work_archive_enabled'
 SYNC_OK_KEY = 'work_archive_sync_ok'
 MB = 1024 * 1024
 GB = 1024 * MB
-SHARED_SPACES = ('公共空间', '工作空间', '管理空间', '公告空间')
+LEAGUE_STATUS = '共青团员'
+SHARED_SPACES = ('公共空间', '工作空间', '支部空间', '管理空间', '公告空间')
 DEFAULT_LIMITS = {
     'personal_student': 200 * MB,
     'personal_committee': GB,
     'public': 10 * GB,
     'work': 10 * GB,
+    'league': 10 * GB,
     'management': 10 * GB,
     'announcement': 10 * GB,
 }
@@ -33,12 +35,14 @@ LIMIT_KEYS = {
 SHARED_LIMIT_KEYS = {
     '公共空间': 'public',
     '工作空间': 'work',
+    '支部空间': 'league',
     '管理空间': 'management',
     '公告空间': 'announcement',
 }
 SHARED_DESCRIPTIONS = {
     '公共空间': '权限：全体账号可读写。',
     '工作空间': '权限：班委及以上（含域外）可读写；普通学生不可访问。',
+    '支部空间': '权限：全体共青团员可读写；其他账号不可访问。',
     '管理空间': '权限：仅管理员（含域外）可读写；其他账号不可访问。',
     '公告空间': '权限：普通账号只读；班委及以上可读写。',
 }
@@ -79,6 +83,15 @@ def _is_archive_admin(user: User) -> bool:
     return is_admin(user) and (not allowed or str(user.id) in allowed)
 
 
+def _is_league_member(db, user: User) -> bool:
+    """团员身份取学生档案；域外账号没有学生档案，不属于团员空间。"""
+    if user.is_external:
+        return False
+    return db.query(Student.political_status).filter(
+        Student.student_no == user.student_no,
+    ).scalar() == LEAGUE_STATUS
+
+
 def _archive_username(user: User) -> str:
     """把 OA 登录名无歧义地映射为 Quantum 用户名。"""
     username = quote(user.student_no, safe='').replace('..', '%2E%2E')
@@ -105,7 +118,7 @@ def _sync_secret() -> str:
     return os.getenv('OA_WORK_ARCHIVE_SYNC_SECRET', '').strip()
 
 
-def _groups(user: User) -> list[str]:
+def _groups(user: User, league_member: bool = False) -> list[str]:
     groups = ['oa-member']
     if not user.is_external:
         groups.append('oa-class')
@@ -113,6 +126,8 @@ def _groups(user: User) -> list[str]:
             groups.append('students-only')
     if is_committee(user):
         groups.append('oa-committee')
+    if league_member:
+        groups.append('oa-league')
     if _is_archive_admin(user):
         groups.append('archive-admin')
     return groups
@@ -142,6 +157,7 @@ def _quota_for(existing: dict | None, limit: int) -> dict:
 
 def _desired_scopes(
     user: User, limits: dict[str, int], existing: list[dict] | None = None,
+    *, league_member: bool = False,
 ) -> list[dict]:
     username = _archive_username(user)
     existing_by_key = {
@@ -167,11 +183,13 @@ def _desired_scopes(
         }
 
     scopes.append(shared('公共空间'))
-    if is_committee(user):
+    if is_committee(user) or is_admin(user):
         scopes.append(shared('工作空间'))
+    if league_member or is_admin(user):
+        scopes.append(shared('支部空间'))
     if is_admin(user):
         scopes.append(shared('管理空间'))
-    scopes.append(shared('公告空间', writable=is_committee(user)))
+    scopes.append(shared('公告空间', writable=is_committee(user) or is_admin(user)))
     return scopes
 
 
@@ -271,15 +289,26 @@ def _ensure_space_descriptions(desired: dict[str, User], sync_user: str) -> None
             }),
             sync_user=sync_user, method='POST', content=content, allow_conflict=True,
         )
-    for username, user in desired.items():
+    for username, (user, league_member) in desired.items():
         content = f'个人空间\n权限：仅账号 {user.student_no} 本人可读写。\n'.encode()
         _user_call(
-            username, _groups(user),
+            username, _groups(user, league_member),
             '/api/resources?' + urlencode({
                 'source': '个人空间', 'path': '/权限说明.txt',
             }),
             method='POST', content=content, allow_conflict=True,
         )
+
+
+def _destroy_personal_space(username: str, sync_user: str) -> None:
+    """销毁待删除账号在个人空间里的整个目录，失败时保留账号等待下次重试。"""
+    _user_call(
+        sync_user, ['oa-member', 'archive-admin'],
+        '/api/resources?' + urlencode({
+            'source': '个人空间', 'path': '/' + username,
+        }),
+        method='DELETE', allow_conflict=True,
+    )
 
 
 def reconcile_archive_accounts() -> bool:
@@ -301,17 +330,24 @@ def reconcile_archive_accounts() -> bool:
             return False
         sync_user = _archive_username(sync_admin)
         # 先以普通成员身份自动建立同步账号，让个人目录按 createUserDir 真正落盘；
-        # 随后的管理员路由会把它提升为 archive-admin 组。
+        # 后续内部同步请求临时携带 archive-admin 组，普通网页请求不会获得该组。
         _sync_call(
             '/api/users?' + urlencode({'username': 'self'}),
             sync_user=sync_user, bootstrap=True,
+        )
+        political_status = dict(
+            db.query(Student.student_no, Student.political_status).all()
         )
         desired = {}
         for user in db.query(User).filter(User.is_bootstrap.is_(False)).all():
             username = _archive_username(user)
             if username in desired:
                 raise RuntimeError(f'班级云盘账号标识冲突：{username}')
-            desired[username] = user
+            league_member = (
+                not user.is_external
+                and political_status.get(user.student_no) == LEAGUE_STATUS
+            )
+            desired[username] = (user, league_member)
         limits = _limits(db)
         remote = _sync_call('/api/users', sync_user=sync_user)
         if not isinstance(remote, list):
@@ -335,13 +371,18 @@ def reconcile_archive_accounts() -> bool:
                 continue
             remote_names.add(username)
             if username not in desired:
+                # 先确认文件目录已经销毁，再删 Quantum 账号。反过来的话账号先没，
+                # 后续重试就无法再用 Quantum 正常清掉这份个人目录。
+                _destroy_personal_space(username, sync_user)
                 _sync_call(
                     '/api/users?' + urlencode({'username': username}),
                     sync_user=sync_user, method='DELETE', allow_conflict=True,
                 )
-        for username, user in desired.items():
+        for username, (user, league_member) in desired.items():
             existing_scopes = (remote_by_name.get(username) or {}).get('scopes')
-            scopes = _desired_scopes(user, limits, existing_scopes)
+            scopes = _desired_scopes(
+                user, limits, existing_scopes, league_member=league_member,
+            )
             if username not in remote_names:
                 _sync_call(
                     '/api/users', method='POST',
@@ -359,7 +400,7 @@ def reconcile_archive_accounts() -> bool:
                 )
             _sync_call(
                 '/api/access/user-groups', sync_user=sync_user, method='PUT',
-                body={'user': username, 'groups': _groups(user)},
+                body={'user': username, 'groups': _groups(user, league_member)},
             )
         _ensure_shared_quotas(limits, sync_user)
         _ensure_space_descriptions(desired, sync_user)
@@ -388,7 +429,7 @@ def archive_identity(
         raise HTTPException(403, '请登录班级系统并完成初始密码修改')
     return Response(status_code=204, headers={
         'X-Archive-User': _archive_username(user),
-        'X-Archive-Groups': ','.join(_groups(user)),
+        'X-Archive-Groups': ','.join(_groups(user, _is_league_member(db, user))),
         'Cache-Control': 'no-store',
     })
 
@@ -399,6 +440,7 @@ class ArchiveLimitsUpdate(BaseModel):
     personal_committee_mb: int = Field(gt=0, le=1024 * 1024)
     public_gb: float = Field(gt=0, le=1024 * 1024)
     work_gb: float = Field(gt=0, le=1024 * 1024)
+    league_gb: float = Field(gt=0, le=1024 * 1024)
     management_gb: float = Field(gt=0, le=1024 * 1024)
     announcement_gb: float = Field(gt=0, le=1024 * 1024)
 
@@ -411,6 +453,7 @@ def _limits_payload(db) -> dict:
         'personal_committee_mb': limits['personal_committee'] // MB,
         'public_gb': limits['public'] / GB,
         'work_gb': limits['work'] / GB,
+        'league_gb': limits['league'] / GB,
         'management_gb': limits['management'] / GB,
         'announcement_gb': limits['announcement'] / GB,
     }
@@ -432,6 +475,7 @@ def save_archive_limits(
         'personal_committee': data.personal_committee_mb * MB,
         'public': round(data.public_gb * GB),
         'work': round(data.work_gb * GB),
+        'league': round(data.league_gb * GB),
         'management': round(data.management_gb * GB),
         'announcement': round(data.announcement_gb * GB),
     }
@@ -445,7 +489,8 @@ def save_archive_limits(
             f'普通账号个人空间 {data.personal_student_mb} MB，'
             f'班委及以上个人空间 {data.personal_committee_mb} MB，'
             f'公共空间 {data.public_gb:g} GB，工作空间 {data.work_gb:g} GB，'
-            f'管理空间 {data.management_gb:g} GB，公告空间 {data.announcement_gb:g} GB'
+            f'支部空间 {data.league_gb:g} GB，管理空间 {data.management_gb:g} GB，'
+            f'公告空间 {data.announcement_gb:g} GB'
         ),
     )
     db.commit()
@@ -454,28 +499,8 @@ def save_archive_limits(
     return _limits_payload(db)
 
 
-def _gateway_call(cookie: str, path: str, *, method='GET', body=None, allow_conflict=False):
-    base = os.getenv('OA_WORK_ARCHIVE_GATEWAY', 'http://127.0.0.1:5188').rstrip('/')
-    data = None if body is None else json.dumps(body).encode()
-    request = Request(
-        base + path, data=data, method=method,
-        headers={'Cookie': cookie, 'Content-Type': 'application/json'},
-    )
-    try:
-        with urlopen(request, timeout=5) as response:
-            raw = response.read()
-            return json.loads(raw) if raw else None
-    except HTTPError as exc:
-        if allow_conflict and exc.code == 409:
-            return None
-        raise HTTPException(503, '班级云盘暂时不可用，请稍后重试') from exc
-    except (URLError, TimeoutError, ValueError) as exc:
-        raise HTTPException(503, '无法连接班级云盘，请检查服务是否启动') from exc
-
-
 @router.post('/prepare')
 def prepare_archive(
-    request: HTTPRequest,
     user: User = Depends(get_current_user),
     db=Depends(get_db),
 ):
@@ -489,18 +514,22 @@ def prepare_archive(
 
     if not reconcile_archive_accounts():
         raise HTTPException(503, '班级云盘账号权限同步失败，请稍后重试')
-    cookie = request.headers.get('cookie', '')
-    # 这次请求会通过代理创建 Quantum 账号并同步 archive-admin 组。
+    username = _archive_username(user)
+    groups = _groups(user, _is_league_member(db, user))
+    # 通过内部受信路径维护管理员作用域；普通请求不开放 Quantum 用户设置接口。
     user_query = urlencode({'username': 'self'})
-    account = _gateway_call(cookie, '/work-files/api/users?' + user_query)
+    account = _user_call(
+        username, groups, '/api/users?' + user_query, method='GET',
+    )
     scopes = account.get('scopes') or []
     if scopes:
         for scope in scopes:
             scope.setdefault('permissions', {}).update(
                 view=True, download=True, create=True, modify=True, delete=True,
             )
-        _gateway_call(
-            cookie, '/work-files/api/users?' + urlencode({'username': account['username']}),
+        _user_call(
+            username, groups,
+            '/api/users?' + urlencode({'username': account['username']}),
             method='PATCH',
             body={'which': ['scopes'], 'data': {'scopes': scopes}},
         )

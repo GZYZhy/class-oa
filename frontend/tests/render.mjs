@@ -3182,6 +3182,45 @@ console.log('\n▶ 首页：品牌标签、快捷入口、最新通知')
     '游客的侧边菜单里有「关于班级」')
 }
 
+console.log('\n▶ 班级云盘')
+{
+  const { canSee } = await server.ssrLoadModule('/src/utils/roles.js')
+  const disabled = { isLogin: true, info: { role: 'student', archive_enabled: false } }
+  const enabled = { isLogin: true, info: { role: 'student', archive_enabled: true } }
+  check(!canSee({ path: '/work-archive', archive: true }, disabled),
+    '运行维护关闭云盘后，侧栏不再显示入口')
+  check(canSee({ path: '/work-archive', archive: true }, enabled),
+    '云盘开启时普通学生也能看到入口')
+
+  const routerSrc = readFileSync(`${ROOT}/src/router/index.js`, 'utf8')
+  check(routerSrc.includes("meta: { title: '班级云盘', archive: true }") &&
+    /to\.meta\.archive && !userStore\.info\?\.archive_enabled/.test(routerSrc),
+  '直链同样受云盘开关保护')
+  const layout = readFileSync(`${ROOT}/src/components/AppLayout.vue`, 'utf8')
+  check(layout.includes("{ path: '/work-archive', title: '班级云盘'") &&
+    layout.includes('archive: true'), '班级事务菜单使用新名称和开关标记')
+
+  const ready = await renderPatched('/src/views/WorkArchive.vue', 'onMounted(prepare)', 'ready.value = true')
+  check(ready.html.includes('src="/work-files/"') && ready.html.includes('title="班级云盘"'),
+    '准备完成后用同源 iframe 嵌入班级云盘')
+  const failed = await renderPatched(
+    '/src/views/WorkArchive.vue',
+    'onMounted(prepare)',
+    "error.value = '班级云盘账号权限尚未完成同步'",
+  )
+  check(failed.html.includes('班级云盘账号权限尚未完成同步') &&
+    !failed.html.includes('<iframe'), '同步失败时显示说明，不进入文件界面')
+  const archiveSrc = readFileSync(`${ROOT}/src/views/WorkArchive.vue`, 'utf8')
+  check(archiveSrc.includes('#users-sidebar') &&
+    archiveSrc.includes('#systemAdmin-sidebar') &&
+    archiveSrc.includes('#shares-sidebar') &&
+    archiveSrc.includes('a.person-button[href*="/settings"]') &&
+    archiveSrc.includes("icon === 'share'") &&
+    archiveSrc.includes('button.logout-button') &&
+    archiveSrc.includes('stopImmediatePropagation'),
+  '嵌入界面隐藏并拦截 Quantum 设置、用户、系统、API、分享和注销入口')
+}
+
 console.log('\n▶ 首页事务空状态与统一快捷入口')
 {
   const { html } = await renderPatched('/src/components/DashboardWork.vue', 'onMounted(load)', `

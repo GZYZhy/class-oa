@@ -138,7 +138,7 @@ services:
       - -c
       - >-
         mkdir -p /state/projects/personal /state/projects/public /state/projects/work
-        /state/projects/management /state/projects/announcement &&
+        /state/projects/league /state/projects/management /state/projects/announcement &&
         chown -R ${CLOUD_DRIVE_UID:-1000}:${CLOUD_DRIVE_GID:-1000} /state &&
         sh /init-secret.sh /secrets/.sync_secret
 
