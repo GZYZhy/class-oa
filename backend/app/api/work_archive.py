@@ -6,17 +6,40 @@ from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
 from fastapi import APIRouter, Depends, HTTPException, Request as HTTPRequest, Response
+from pydantic import BaseModel, Field
 
-from ..database import SessionLocal
-from ..models import User
-from .deps import get_current_user, is_admin, is_committee
+from ..database import SessionLocal, get_db
+from ..models import RuntimeSetting, User
+from ..services.log_service import log_operation
+from .deps import admin_required, get_current_user, is_admin, is_committee
 
 router = APIRouter(prefix='/api/work-archive', tags=['工作存档'])
 MB = 1024 * 1024
 GB = 1024 * MB
-PERSONAL_LIMITS = {False: 200 * MB, True: GB}
-SHARED_LIMIT = 10 * GB
 SHARED_SPACES = ('公共空间', '工作空间', '管理空间', '公告空间')
+DEFAULT_LIMITS = {
+    'personal_student': 200 * MB,
+    'personal_committee': GB,
+    'public': 10 * GB,
+    'work': 10 * GB,
+    'management': 10 * GB,
+    'announcement': 10 * GB,
+}
+LIMIT_KEYS = {
+    key: f'work_archive_quota_{key}_bytes' for key in DEFAULT_LIMITS
+}
+SHARED_LIMIT_KEYS = {
+    '公共空间': 'public',
+    '工作空间': 'work',
+    '管理空间': 'management',
+    '公告空间': 'announcement',
+}
+SHARED_DESCRIPTIONS = {
+    '公共空间': '权限：全体账号可读写。',
+    '工作空间': '权限：班委及以上（含域外）可读写；普通学生不可访问。',
+    '管理空间': '权限：仅管理员（含域外）可读写；其他账号不可访问。',
+    '公告空间': '权限：普通账号只读；班委及以上可读写。',
+}
 READ_PERMISSIONS = {
     'view': True, 'download': True, 'create': False, 'modify': False,
     'delete': False, 'configured': True,
@@ -57,52 +80,80 @@ def _groups(user: User) -> list[str]:
     return groups
 
 
-def _desired_scopes(user: User, existing: list[dict] | None = None) -> list[dict]:
+def _limits(db) -> dict[str, int]:
+    rows = {
+        row.key: row.value
+        for row in db.query(RuntimeSetting).filter(RuntimeSetting.key.in_(LIMIT_KEYS.values())).all()
+    }
+    result = dict(DEFAULT_LIMITS)
+    for key, setting_key in LIMIT_KEYS.items():
+        try:
+            if rows.get(setting_key) is not None:
+                result[key] = int(rows[setting_key])
+        except (TypeError, ValueError):
+            pass
+    return result
+
+
+def _quota_for(existing: dict | None, limit: int) -> dict:
+    quota = {'limitBytes': limit, 'meter': 'index_scope'}
+    if existing and existing.get('id'):
+        quota['id'] = existing['id']
+    return quota
+
+
+def _desired_scopes(
+    user: User, limits: dict[str, int], existing: list[dict] | None = None,
+) -> list[dict]:
     username = _archive_username(user)
     existing_by_key = {
         (scope.get('name'), scope.get('scope')): scope for scope in existing or []
     }
-    personal_quota = {
-        'limitBytes': PERSONAL_LIMITS[is_committee(user)],
-        'meter': 'index_scope',
-    }
-    existing_quota = existing_by_key.get(('个人空间', '/' + username), {}).get('quota')
-    if existing_quota and existing_quota.get('id'):
-        personal_quota['id'] = existing_quota['id']
+    personal_limit = limits['personal_committee' if is_committee(user) else 'personal_student']
     scopes = [{
         'name': '个人空间', 'scope': '/' + username,
-        'permissions': dict(WRITE_PERMISSIONS), 'quota': personal_quota,
+        'permissions': dict(WRITE_PERMISSIONS),
+        'quota': _quota_for(
+            existing_by_key.get(('个人空间', '/' + username), {}).get('quota'),
+            personal_limit,
+        ),
     }]
-    scopes.append({
-        'name': '公共空间', 'scope': '/', 'permissions': dict(WRITE_PERMISSIONS),
-    })
+    def shared(name: str, writable: bool = True):
+        return {
+            'name': name, 'scope': '/',
+            'permissions': dict(WRITE_PERMISSIONS if writable else READ_PERMISSIONS),
+            'quota': _quota_for(
+                existing_by_key.get((name, '/'), {}).get('quota'),
+                limits[SHARED_LIMIT_KEYS[name]],
+            ),
+        }
+
+    scopes.append(shared('公共空间'))
     if is_committee(user):
-        scopes.append({
-            'name': '工作空间', 'scope': '/', 'permissions': dict(WRITE_PERMISSIONS),
-        })
+        scopes.append(shared('工作空间'))
     if is_admin(user):
-        scopes.append({
-            'name': '管理空间', 'scope': '/', 'permissions': dict(WRITE_PERMISSIONS),
-        })
-    scopes.append({
-        'name': '公告空间', 'scope': '/',
-        'permissions': dict(WRITE_PERMISSIONS if is_committee(user) else READ_PERMISSIONS),
-    })
+        scopes.append(shared('管理空间'))
+    scopes.append(shared('公告空间', writable=is_committee(user)))
     return scopes
 
 
-def _sync_call(path: str, *, method='GET', body=None, allow_conflict=False, bootstrap=False):
+def _sync_call(
+    path: str, *, method='GET', body=None, content: bytes | None = None,
+    allow_conflict=False, bootstrap=False,
+):
     secret = os.getenv('OA_WORK_ARCHIVE_SYNC_SECRET', '')
     if not secret:
         raise RuntimeError('未配置存档账号同步密钥')
     base = os.getenv('OA_WORK_ARCHIVE_GATEWAY', 'http://127.0.0.1:5188').rstrip('/')
-    data = None if body is None else json.dumps(body).encode()
+    data = content if content is not None else (
+        None if body is None else json.dumps(body).encode()
+    )
     request = Request(
         base + ('/work-files/_bootstrap' if bootstrap else '/work-files/_sync') + path,
         data=data, method=method,
         headers={
             'X-OA-Archive-Sync': secret,
-            'Content-Type': 'application/json',
+            'Content-Type': 'text/plain; charset=utf-8' if content is not None else 'application/json',
         },
     )
     try:
@@ -115,27 +166,78 @@ def _sync_call(path: str, *, method='GET', body=None, allow_conflict=False, boot
         raise RuntimeError(f'存档账号同步请求失败：{exc.code}') from exc
 
 
-def _ensure_shared_quotas() -> None:
+def _ensure_shared_quotas(limits: dict[str, int]) -> None:
     for source in SHARED_SPACES:
+        limit = limits[SHARED_LIMIT_KEYS[source]]
         rows = _sync_call(
             '/api/quotas?' + urlencode({'source': source}),
             allow_conflict=True,
         ) or []
         existing = next((row for row in rows if row.get('path') in ('/', '')), None)
         payload = {
-            'source': source, 'path': '/', 'limitBytes': SHARED_LIMIT,
+            'source': source, 'path': '/', 'limitBytes': limit,
             'meter': 'index_scope',
         }
         if existing is None:
             _sync_call('/api/quotas', method='POST', body=payload)
         elif (
-            existing.get('limitBytes') != SHARED_LIMIT
+            existing.get('limitBytes') != limit
             or existing.get('meter') != 'index_scope'
         ):
             _sync_call(
                 '/api/quotas?' + urlencode({'source': source, 'path': '/'}),
                 method='PATCH', body=payload,
             )
+
+
+def _user_call(
+    username: str, groups: list[str], path: str, *,
+    method='GET', body=None, content: bytes | None = None, allow_conflict=False,
+):
+    secret = os.getenv('OA_WORK_ARCHIVE_SYNC_SECRET', '')
+    if not secret:
+        raise RuntimeError('未配置存档账号同步密钥')
+    base = os.getenv('OA_WORK_ARCHIVE_GATEWAY', 'http://127.0.0.1:5188').rstrip('/')
+    raw = content if content is not None else (
+        None if body is None else json.dumps(body).encode()
+    )
+    request = Request(
+        base + '/work-files/_user' + path, data=raw, method=method,
+        headers={
+            'X-OA-Archive-Sync': secret,
+            'X-OA-Archive-User': username,
+            'X-OA-Archive-Groups': ','.join(groups),
+            'Content-Type': 'text/plain; charset=utf-8' if content is not None else 'application/json',
+        },
+    )
+    try:
+        with urlopen(request, timeout=3) as response:
+            content = response.read()
+            return json.loads(content) if content else None
+    except HTTPError as exc:
+        if allow_conflict and exc.code in (404, 409):
+            return None
+        raise RuntimeError(f'存档文件初始化失败：{exc.code}') from exc
+
+
+def _ensure_space_descriptions(desired: dict[str, User]) -> None:
+    for source, permission_text in SHARED_DESCRIPTIONS.items():
+        content = f'{source}\n{permission_text}\n'.encode()
+        _sync_call(
+            '/api/resources?' + urlencode({
+                'source': source, 'path': '/权限说明.txt',
+            }),
+            method='POST', content=content, allow_conflict=True,
+        )
+    for username, user in desired.items():
+        content = f'个人空间\n权限：仅账号 {user.student_no} 本人可读写。\n'.encode()
+        _user_call(
+            username, _groups(user),
+            '/api/resources?' + urlencode({
+                'source': '个人空间', 'path': '/权限说明.txt',
+            }),
+            method='POST', content=content, allow_conflict=True,
+        )
 
 
 def reconcile_archive_accounts() -> bool:
@@ -151,6 +253,7 @@ def reconcile_archive_accounts() -> bool:
             _archive_username(user): user
             for user in db.query(User).filter(User.is_bootstrap.is_(False)).all()
         }
+        limits = _limits(db)
         remote = _sync_call('/api/users')
         if not isinstance(remote, list):
             return False
@@ -177,7 +280,7 @@ def reconcile_archive_accounts() -> bool:
                 )
         for username, user in desired.items():
             existing_scopes = (remote_by_name.get(username) or {}).get('scopes')
-            scopes = _desired_scopes(user, existing_scopes)
+            scopes = _desired_scopes(user, limits, existing_scopes)
             if username not in remote_names:
                 _sync_call(
                     '/api/users', method='POST',
@@ -196,7 +299,8 @@ def reconcile_archive_accounts() -> bool:
                 '/api/access/user-groups', method='PUT',
                 body={'user': username, 'groups': _groups(user)},
             )
-        _ensure_shared_quotas()
+        _ensure_shared_quotas(limits)
+        _ensure_space_descriptions(desired)
         return True
     except Exception as exc:
         print(f'[工作存档] 账号暂未同步：{exc}', flush=True)
@@ -216,6 +320,62 @@ def archive_identity(user: User = Depends(get_current_user)):
         'X-Archive-Groups': ','.join(_groups(user)),
         'Cache-Control': 'no-store',
     })
+
+
+class ArchiveLimitsUpdate(BaseModel):
+    personal_student_mb: int = Field(gt=0, le=1024 * 1024)
+    personal_committee_mb: int = Field(gt=0, le=1024 * 1024)
+    public_gb: float = Field(gt=0, le=1024 * 1024)
+    work_gb: float = Field(gt=0, le=1024 * 1024)
+    management_gb: float = Field(gt=0, le=1024 * 1024)
+    announcement_gb: float = Field(gt=0, le=1024 * 1024)
+
+
+def _limits_payload(db) -> dict:
+    limits = _limits(db)
+    return {
+        'personal_student_mb': limits['personal_student'] // MB,
+        'personal_committee_mb': limits['personal_committee'] // MB,
+        'public_gb': limits['public'] / GB,
+        'work_gb': limits['work'] / GB,
+        'management_gb': limits['management'] / GB,
+        'announcement_gb': limits['announcement'] / GB,
+    }
+
+
+@router.get('/limits', summary='读取工作存档各空间限额（仅管理员）')
+def get_archive_limits(_: User = Depends(admin_required), db=Depends(get_db)):
+    return _limits_payload(db)
+
+
+@router.put('/limits', summary='修改工作存档各空间限额（仅管理员）')
+def save_archive_limits(
+    data: ArchiveLimitsUpdate,
+    user: User = Depends(admin_required),
+    db=Depends(get_db),
+):
+    values = {
+        'personal_student': data.personal_student_mb * MB,
+        'personal_committee': data.personal_committee_mb * MB,
+        'public': round(data.public_gb * GB),
+        'work': round(data.work_gb * GB),
+        'management': round(data.management_gb * GB),
+        'announcement': round(data.announcement_gb * GB),
+    }
+    for key, value in values.items():
+        db.merge(RuntimeSetting(key=LIMIT_KEYS[key], value=str(value)))
+    log_operation(
+        db, user, '修改工作存档限额', target='工作存档',
+        detail=(
+            f'普通账号个人空间 {data.personal_student_mb} MB，'
+            f'班委及以上个人空间 {data.personal_committee_mb} MB，'
+            f'公共空间 {data.public_gb:g} GB，工作空间 {data.work_gb:g} GB，'
+            f'管理空间 {data.management_gb:g} GB，公告空间 {data.announcement_gb:g} GB'
+        ),
+    )
+    db.commit()
+    reconcile_archive_accounts()
+    return _limits_payload(db)
 
 
 def _gateway_call(cookie: str, path: str, *, method='GET', body=None, allow_conflict=False):
