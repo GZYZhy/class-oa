@@ -14,7 +14,7 @@ GET /api/docket-exports/{kind}
 
 | 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
 | --- | --- | --- | --- | --- |
-| `kind` | path | 是 | string | 可选：`change`、`leave`、`evpass`、`certificate`、`signphoto`、`archive`、`export`、`feedback` |
+| `kind` | path | 是 | string | 可选：`change`、`leave`、`evpass`、`certificate`、`submission`、`signphoto`、`archive`、`export`、`feedback` |
 | `scope` | query | 否 | string | all 全部；current 当前列表筛选的所有分页；range 指定提交时间；可选：`all`、`current`、`range`；默认：`"current"` |
 | `attachments` | query | 否 | boolean | 是否连同申请材料和已上传成品打包；没有可用附件时返回 Excel；默认：`false` |
 | `status` | query | 否 | string / null | current 范围使用的页面状态筛选 |

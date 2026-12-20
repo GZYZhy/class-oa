@@ -16,7 +16,7 @@ from .runtime_setting import RuntimeSetting
 from .file_access_log import FileAccessLog
 from .ev_pass_request import EvPassRequest
 from .export_request import ExportRequest
-from .certificate_request import CertificateRequest
+from .certificate_request import CertificateRequest, SubmissionRequest, DocumentRequest
 from .access_token import AccessToken
 from .birthday import BirthdaySettings
 from .about_setting import AboutSettings
@@ -50,4 +50,4 @@ from .passkey import PasskeyCredential
 from .two_factor import TwoFactorChallenge, TwoFactorRecoveryCode
 from .material_version import MaterialVersion
 
-__all__ = ["Student", "Announcement", "Notice", "NoticeRead", "User", "ChangeRequest", "OperationLog", "AccountEvent", "IpBan", "LeaveRequest", "Feedback", "PushSubscription", "Resource", "ResourceCategory", "ResourceShareLink", "RuntimeSetting", "FileAccessLog", "EvPassRequest", "ExportRequest", "CertificateRequest", "AccessToken", "BirthdaySettings", "AboutSettings", "WeatherNotifySettings", "WeatherBannerSettings", "AttendanceRecord", "AttendanceItem", "Checkin", "CheckinTarget", "CheckinReceipt", "InboxMessage", "Poll", "PollQuestion", "PollTarget", "PollAnswer", "Collection", "CollectionQuestion", "CollectionTarget", "CollectionSubmission", "CollectionAnswer", "GradeTest", "GradeSubject", "GradeItem", "Schedule", "ScheduleBatch", "ICalToken", "SignPhotoRequest", "ArchiveViewRequest", "PasskeyCredential", "TwoFactorChallenge", "TwoFactorRecoveryCode", "MaterialVersion"]
+__all__ = ["Student", "Announcement", "Notice", "NoticeRead", "User", "ChangeRequest", "OperationLog", "AccountEvent", "IpBan", "LeaveRequest", "Feedback", "PushSubscription", "Resource", "ResourceCategory", "ResourceShareLink", "RuntimeSetting", "FileAccessLog", "EvPassRequest", "ExportRequest", "CertificateRequest", "SubmissionRequest", "DocumentRequest", "AccessToken", "BirthdaySettings", "AboutSettings", "WeatherNotifySettings", "WeatherBannerSettings", "AttendanceRecord", "AttendanceItem", "Checkin", "CheckinTarget", "CheckinReceipt", "InboxMessage", "Poll", "PollQuestion", "PollTarget", "PollAnswer", "Collection", "CollectionQuestion", "CollectionTarget", "CollectionSubmission", "CollectionAnswer", "GradeTest", "GradeSubject", "GradeItem", "Schedule", "ScheduleBatch", "ICalToken", "SignPhotoRequest", "ArchiveViewRequest", "PasskeyCredential", "TwoFactorChallenge", "TwoFactorRecoveryCode", "MaterialVersion"]

@@ -17,6 +17,7 @@ from ..models import (
     LeaveRequest,
     EvPassRequest,
     CertificateRequest,
+    SubmissionRequest,
     ExportRequest,
     Feedback,
 )
@@ -36,6 +37,7 @@ KINDS = {
     "leave": ("请假申请", LeaveRequest),
     "evpass": ("电动车通行证补办", EvPassRequest),
     "certificate": ("证明开具", CertificateRequest),
+    "submission": ("报送盖章", SubmissionRequest),
     "signphoto": ("签字图查看申请", SignPhotoRequest),
     "archive": ("完整档案查看申请", ArchiveViewRequest),
     "export": ("学生信息导出申请", ExportRequest),
@@ -70,6 +72,8 @@ FIELDS = {
         ("content", "申请正文"),
         ("extra_request", "其他要求"),
     ],
+    "submission": [("title", "报送事项"), ("recipient", "报送单位"),
+                   ("content", "描述与要求"), ("extra_request", "备注")],
     "change": [("changes", "申请修改内容")],
     "export": [
         ("export_type", "导出类型"),
@@ -114,7 +118,7 @@ def select_rows(db, kind, status=None, keyword=None, start=None, end=None):
         rows = _rows_of_matched_batches(db, query, keyword)
         rows.sort(key=lambda row: row.id)
         return rows
-    if kind in ("certificate", "evpass"):
+    if kind in ("certificate", "submission", "evpass"):
         match = keyword_like(keyword, Student.name, Student.student_no)
         if match is not None:
             query = query.filter(model.student_id.in_(select(Student.id).where(match)))
@@ -173,7 +177,7 @@ def _attachment_specs(kind, row):
             if row.license_file
             else []
         )
-    if kind == "certificate":
+    if kind in ("certificate", "submission"):
         from ..api.certificates import ATTACH_DIR, RESULT_DIR, _load_results
 
         return [

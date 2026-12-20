@@ -14,6 +14,7 @@ from ..database import get_db
 from ..models import (
     ArchiveViewRequest,
     CertificateRequest,
+    SubmissionRequest,
     ChangeRequest,
     EvPassRequest,
     LeaveRequest,
@@ -90,6 +91,7 @@ from ..schemas import (
     PhotoZipResultResponse,
 )
 from .certificates import student_files as certificate_files
+from .submissions import student_files as submission_files
 from .deps import (
     get_current_user,
     get_current_student,
@@ -223,6 +225,8 @@ def _pending_blockers(db: Session, student: Student) -> list[str]:
         # 证明、通行证、签字查看申请按**学生主键**挂
         (CertificateRequest, CertificateRequest.student_id == student.id,
          "待处理的证明开具", UNFINISHED),
+        (SubmissionRequest, SubmissionRequest.student_id == student.id,
+         "待处理的报送盖章", UNFINISHED),
         (EvPassRequest, EvPassRequest.student_id == student.id,
          "待处理的电动车通行证", UNFINISHED),
         (SignPhotoRequest, SignPhotoRequest.student_id == student.id,
@@ -783,7 +787,7 @@ def delete_student_api(
         student.gaokao_photo, student.on_site_photo, student.id_photo, student.sign_photo,
     ]
     # 办件文件也必须在删记录**之前**收集 —— 记录一没就查不出文件名了
-    request_files = certificate_files(db, student_id) + ev_pass_files(db, student_id)
+    request_files = certificate_files(db, student_id) + submission_files(db, student_id) + ev_pass_files(db, student_id)
     # 备注附件文件也一起收集
     remark_files = [
         REMARK_ATTACH_DIR / Path(item.get("file", "")).name
@@ -1117,7 +1121,7 @@ def delete_students_batch(
         if s.sign_photo:
             deleted_photos.append(s.sign_photo)
         # 办件文件也必须在删记录**之前**收集 —— 记录一没就查不出文件名了
-        deleted_files += certificate_files(db, s.id) + ev_pass_files(db, s.id)
+        deleted_files += certificate_files(db, s.id) + submission_files(db, s.id) + ev_pass_files(db, s.id)
         # 备注附件也一起收集
         for item in _parse_remark_attachments(s):
             if item.get("file"):

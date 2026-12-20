@@ -7,13 +7,16 @@ from sqlalchemy.orm import relationship
 from ..database import Base
 
 
-class CertificateRequest(Base):
+class DocumentRequest(Base):
     """证明/介绍信开具申请
 
     学生提交 → 管理员审批 → 通过后管理员上传成品 PDF。
     班委只读（可看申请和附件，不能下载成品 PDF）。
     """
     __tablename__ = "certificate_requests"
+
+    kind = Column(String(20), nullable=False, default="certificate", server_default="certificate", index=True)
+    __mapper_args__ = {"polymorphic_on": kind, "polymorphic_identity": "document"}
 
     id = Column(Integer, primary_key=True, index=True)
     student_id = Column(Integer, ForeignKey("students.id"), nullable=False, index=True)
@@ -54,3 +57,13 @@ class CertificateRequest(Base):
     result_original_name = Column(String(200), comment="成品原始文件名（旧版单份，兼容用）")
 
     student = relationship("Student", backref="certificate_requests")
+
+
+class CertificateRequest(DocumentRequest):
+    """证明开具；查询自动限定为证明记录，兼容既有记录。"""
+    __mapper_args__ = {"polymorphic_identity": "certificate"}
+
+
+class SubmissionRequest(DocumentRequest):
+    """报送盖章；共享字段与流程，列表、审批独立。"""
+    __mapper_args__ = {"polymorphic_identity": "submission"}

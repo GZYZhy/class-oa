@@ -19,6 +19,7 @@ from ..models import (
     AttendanceItem,
     AttendanceRecord,
     CertificateRequest,
+    SubmissionRequest,
     EvPassRequest,
     LeaveRequest,
     User,
@@ -119,6 +120,7 @@ def workload_statistics(
         _request_block(db, LeaveRequest, "leave", "请假", month_keys),
         _request_block(db, EvPassRequest, "evpass", "电动车通行证", month_keys),
         _request_block(db, CertificateRequest, "certificate", "证明开具", month_keys),
+        _request_block(db, SubmissionRequest, "submission", "报送盖章", month_keys),
     ]
 
     # 考勤：按场次的月份归堆，数四种状态

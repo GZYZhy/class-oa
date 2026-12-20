@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 from ..config import BASE_DIR
 from ..models import (
     Announcement,
-    CertificateRequest,
+    DocumentRequest,
     CheckinTarget,
     Collection,
     Checkin,
@@ -100,8 +100,8 @@ DOMAINS: tuple[Domain, ...] = (
     Domain("resources", "资料下载文件", RESOURCE_DIR),
     Domain("leaves", "请假证明材料", LEAVE_DIR),
     Domain("ev_passes", "电动车行驶证与签字图", EV_PASS_DIR),
-    Domain("cert_attachments", "证明申请附件", CERT_ATTACH_DIR),
-    Domain("cert_results", "证明成品 PDF", CERT_RESULT_DIR),
+    Domain("cert_attachments", "证明/报送申请附件", CERT_ATTACH_DIR),
+    Domain("cert_results", "证明/报送成品", CERT_RESULT_DIR),
     Domain("checkins", "签到照片", CHECKIN_DIR),
     Domain("notices", "通知公告附件", NOTICE_ATTACH_DIR),
     # 收集的图片按收集 ID 分子目录
@@ -310,12 +310,13 @@ def _collect(
         add_scan_original("ev_passes", EV_PASS_DIR, row.license_file, subject)
         add("ev_passes", row.sign_file, subject, "经办班委签字图")
 
-    for row in query(CertificateRequest).all():
-        subject = f"证明开具 #{row.id}"
+    for row in query(DocumentRequest).all():
+        subject = f"{'报送盖章' if row.kind == 'submission' else '证明开具'} #{row.id}"
         add_json("cert_attachments", row.attachments, subject, "申请附件")
         for name in _json_files(row.attachments, "file") or []:
             add_scan_original("cert_attachments", CERT_ATTACH_DIR, name, subject)
         add("cert_results", row.result_file, subject, "成品 PDF")
+        add_json("cert_results", row.results, subject, "成品文件")
 
     for row in query(CheckinTarget).all():
         add("checkins", row.photo_file, f"签到 #{row.checkin_id}", "签到照片")

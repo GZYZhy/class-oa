@@ -598,8 +598,8 @@
       </el-tab-pane>
 
       <!-- ============ 证明开具 ============ -->
-      <el-tab-pane name="certificate">
-        <template #label>证明开具<span v-if="tabBadge('certificate')" class="tab-badge">{{ tabBadge('certificate') }}</span></template>
+      <el-tab-pane v-for="documentTab in documentTabs" :key="documentTab.kind" :name="documentTab.kind" lazy>
+        <template #label>{{ documentTab.name }}<span v-if="tabBadge(documentTab.kind)" class="tab-badge">{{ tabBadge(documentTab.kind) }}</span></template>
         <div class="tab-toolbar">
           <ReviewSearch
             v-model:keyword="certificateKeyword"
@@ -623,10 +623,10 @@
           </el-table-column>
           <!-- 班委看别人的申请时，标题与收文单位由接口打码成「首＊＊尾」；
                自己交的单子回来的就是原文，这里不再按角色二次判断 -->
-          <el-table-column label="证明标题" min-width="160" show-overflow-tooltip align="left">
+          <el-table-column :label="documentTab.title" min-width="160" show-overflow-tooltip align="left">
             <template #default="{ row }">{{ row.title }}</template>
           </el-table-column>
-          <el-table-column label="收文单位" min-width="140" show-overflow-tooltip align="left">
+          <el-table-column :label="documentTab.recipient" min-width="140" show-overflow-tooltip align="left">
             <template #default="{ row }">{{ row.recipient }}</template>
           </el-table-column>
           <el-table-column label="申请时间" width="160" align="center">
@@ -673,7 +673,7 @@
                 :loading="certProofUploading === row.id"
                 @click="pickCertProof(row)"
               >
-                {{ row.attachments?.length ? '补依据' : '上传依据' }}
+                {{ row.attachments?.length ? documentTab.appendAttachment : documentTab.addAttachment }}
               </el-button>
               <!-- 成品：仅管理员可见，班委不能下。先预览，下载按钮在 FileViewer 里；
                    压缩包不能预览，点开直接下载；多份时也能整包带走 -->
@@ -1224,7 +1224,7 @@
       :download-url="certResultViewer.downloadUrl"
       :file-name="certResultViewer.fileName"
       :download-name="certResultViewer.fileName"
-      title="成品证明"
+      :title="certResultViewer.title"
     />
 
     <!-- 导出申请详情：审批前核对被导出人和字段，和操作日志里的口径一致 -->
@@ -1295,7 +1295,7 @@
 
     <!-- 证明申请详情：学生在办件中心填的标题、收文单位、正文、其他要求全在这里，
          依据/范本的查看与下载也收进来了。班委看不到这个按钮，列表接口也不给他正文 -->
-    <el-dialog append-to-body v-model="certDetailVisible" title="证明申请详情" width="640px">
+    <el-dialog append-to-body v-model="certDetailVisible" :title="certDetailType.detailTitle" width="640px">
       <div v-if="certDetail" class="detail-content dialog-wm">
         <!-- 正文与附件是学生写的私事，谁看的这份就盖谁的水印 -->
         <Watermark :text="watermarkText" />
@@ -1308,7 +1308,7 @@
 
         <div class="detail-field">
           <div class="detail-field-head">
-            <span class="detail-label">证明标题</span>
+            <span class="detail-label">{{ certDetailType.title }}</span>
             <el-button size="small" link type="primary" @click="copyText(certDetail.title)">
               复制
             </el-button>
@@ -1318,7 +1318,7 @@
 
         <div class="detail-field">
           <div class="detail-field-head">
-            <span class="detail-label">收文单位</span>
+            <span class="detail-label">{{ certDetailType.recipient }}</span>
             <el-button size="small" link type="primary" @click="copyText(certDetail.recipient)">
               复制
             </el-button>
@@ -1328,7 +1328,7 @@
 
         <div class="detail-field">
           <div class="detail-field-head">
-            <span class="detail-label">证明正文</span>
+            <span class="detail-label">{{ certDetailType.content }}</span>
             <el-button size="small" link type="primary" @click="copyText(certDetail.content)">
               复制
             </el-button>
@@ -1338,7 +1338,7 @@
 
         <div class="detail-field">
           <div class="detail-field-head">
-            <span class="detail-label">其他要求</span>
+            <span class="detail-label">{{ certDetailType.extra }}</span>
             <el-button
               v-if="certDetail.extra_request"
               size="small"
@@ -1548,13 +1548,13 @@
     </el-dialog>
 
     <!-- 上传成品 PDF 弹框 -->
-    <el-dialog append-to-body v-model="certResultUploadVisible" title="上传成品证明" width="520px">
+    <el-dialog append-to-body v-model="certResultUploadVisible" :title="certResultType.uploadTitle" width="520px">
       <div v-if="certResultUploadRow">
         <div style="margin-bottom: 8px;">
           <strong>{{ certResultUploadRow.student_name }}</strong>（{{ certResultUploadRow.student_no }}）
         </div>
         <div style="margin-bottom: 16px; color: var(--el-text-color-regular);">
-          证明标题：{{ certResultUploadRow.title }}
+          {{ certResultType.title }}：{{ certResultUploadRow.title }}
         </div>
         <!-- 已经传过的可以逐份撤掉：传错了不用整单重来 -->
         <div v-if="certResultUploadRow.results?.length" class="cert-result-list">
@@ -1585,7 +1585,7 @@
           <div class="el-upload__text">将成品拖到此处，或<em>点击选择</em></div>
           <template #tip>
             <div class="el-upload__tip">
-              PDF 或压缩包，单个不超过 50MB；一份证明最多 {{ MAX_CERT_RESULTS }} 份成品，
+              PDF 或压缩包，单个不超过 50MB；一份申请最多 {{ MAX_CERT_RESULTS }} 份成品，
               这里还能传 {{ certResultSlots }} 份
             </div>
           </template>
@@ -1799,22 +1799,8 @@ import {
   rejectExportRequest,
   downloadExportFile
 } from '@/api/export'
-import {
-  getCertificateList,
-  revokeCertificate,
-  acceptCertificate,
-  unacceptCertificate,
-  correctCertificate,
-  approveCertificate,
-  rejectCertificate,
-  deleteCertificateResult,
-  downloadCertificateResultsZip,
-  uploadCertificateResults,
-  uploadCertificateAttachment,
-  downloadCertificateAttachment,
-  downloadCertificateAttachmentsZip,
-  downloadCertificateResult
-} from '@/api/certificate'
+import { createDocumentApi } from '@/api/certificate'
+import { DOCUMENT_TYPES } from '@/utils/documentRequest'
 import {
   getSignRequests,
   getSignStatus,
@@ -1850,7 +1836,7 @@ function opWidth(desktop, tablet, mobile = 100) {
 
 // 从推送点进来时带着 ?tab=leave 之类的参数，直接落到对应分类；
 // 不带参数（正常从菜单进）就还是老样子，停在信息修改申请
-const TABS = ['change', 'leave', 'evpass', 'certificate', 'signphoto', 'archive', 'export', 'feedback']
+const TABS = ['change', 'leave', 'evpass', 'certificate', 'submission', 'signphoto', 'archive', 'export', 'feedback']
 const activeTab = ref(TABS.includes(route.query.tab) ? route.query.tab : 'change')
 
 /**
@@ -2028,7 +2014,7 @@ function makeReviewActions({ accept, unaccept, correct, reload, keyPrefix }) {
     accept: (row) => {
       const done = beginActing(`${keyPrefix}-accept-${row.id}`)
       if (!done) return
-      run(() => accept(row.id), '已受理').finally(done)
+      run(() => accept(row.id, row), '已受理').finally(done)
     },
     unaccept: (row) => {
       const done = beginActing(`${keyPrefix}-unaccept-${row.id}`)
@@ -2037,7 +2023,7 @@ function makeReviewActions({ accept, unaccept, correct, reload, keyPrefix }) {
         '撤回后回到「待受理」。已经发出的审批结果不受影响。',
         '撤回受理',
         { confirmButtonText: '撤回受理', cancelButtonText: '取消', type: 'warning' }
-      ).then(() => run(() => unaccept(row.id), '已撤回受理')).catch(() => {}).finally(done)
+      ).then(() => run(() => unaccept(row.id, row), '已撤回受理')).catch(() => {}).finally(done)
     },
     // 理由必填（会通知申请人），跟驳回同一个写法
     correct: (row) => {
@@ -2048,7 +2034,7 @@ function makeReviewActions({ accept, unaccept, correct, reload, keyPrefix }) {
         inputValidator: (v) => (v && v.trim() ? true : '请写清楚要补什么'),
         confirmButtonText: '退回补正',
         cancelButtonText: '取消'
-      }).then(({ value }) => run(() => correct(row.id, value.trim()), '已退回补正')).catch(() => {}).finally(done)
+      }).then(({ value }) => run(() => correct(row.id, value.trim(), row), '已退回补正')).catch(() => {}).finally(done)
     }
   }
 }
@@ -2398,7 +2384,7 @@ async function handleCertProofPicked(event) {
   if (files.length > room) return ElMessage.warning(`最多还能补 ${room} 个`)
   certProofUploading.value = row.id
   try {
-    await uploadCertificateAttachment(row.id, files)
+    await documentApiFor(row).uploadCertificateAttachment(row.id, files)
     ElMessage.success(files.length > 1 ? `已补 ${files.length} 个依据` : '依据已补录')
     fetchCertificateList()
   } catch (e) {
@@ -2740,23 +2726,38 @@ function handleRevokeEvPass(row) {
 // —— 证明开具 ——
 // 班委只能看到列表（标题与收文单位脱敏）；附件、成品、受理、审批全部归管理员
 const certificateList = ref([])
-const certificateStatus = ref('')
-const certificateKeyword = ref('')
-const certificateRange = ref(null)
+const documentTabs = Object.entries(DOCUMENT_TYPES).map(([kind, value]) => ({ kind, ...value }))
+const documentKind = computed(() => activeTab.value === 'submission' ? 'submission' : 'certificate')
+const documentFilters = reactive({
+  certificate: { status: '', keyword: '', range: null },
+  submission: { status: '', keyword: '', range: null }
+})
+const documentField = key => computed({
+  get: () => documentFilters[documentKind.value][key],
+  set: value => { documentFilters[documentKind.value][key] = value }
+})
+const certificateStatus = documentField('status')
+const certificateKeyword = documentField('keyword')
+const certificateRange = documentField('range')
+const documentApis = Object.fromEntries(documentTabs.map(type => [type.kind, createDocumentApi(type.api)]))
+const documentTypeFor = row => DOCUMENT_TYPES[row?.kind || documentKind.value]
+const documentApiFor = row => documentApis[row?.kind || documentKind.value]
+
 
 async function fetchCertificateList() {
+  const kind = documentKind.value
   const requestId = reviewRequest.start()
   loadError.value = ''
   loading.value = true
   exportLoading.value = false
   try {
-    const data = await getCertificateList(
+    const data = await documentApis[kind].getCertificateList(
       reviewParams(certificateStatus.value, certificateKeyword.value, certificateRange.value)
     )
     if (!reviewRequest.isCurrent(requestId)) return
     certificateList.value = data
   } catch (e) {
-    if (reviewRequest.isCurrent(requestId)) loadError.value = '证明申请列表加载失败'
+    if (reviewRequest.isCurrent(requestId)) loadError.value = `${DOCUMENT_TYPES[kind].name}申请列表加载失败`
   } finally {
     if (reviewRequest.isCurrent(requestId)) {
       loading.value = false
@@ -2769,6 +2770,7 @@ async function fetchCertificateList() {
 // 证明详情：列表对管理员本来就带着正文和其他要求，直接拿当前行渲染，不再多打一次接口
 const certDetailVisible = ref(false)
 const certDetail = ref(null)
+const certDetailType = computed(() => documentTypeFor(certDetail.value))
 
 function openCertDetail(row) {
   certDetail.value = row
@@ -2780,9 +2782,9 @@ const {
   unaccept: handleUnacceptCertificate,
   correct: handleCorrectCertificate
 } = makeReviewActions({
-  accept: acceptCertificate,
-  unaccept: unacceptCertificate,
-  correct: correctCertificate,
+  accept: (id, row) => documentApiFor(row).acceptCertificate(id),
+  unaccept: (id, row) => documentApiFor(row).unacceptCertificate(id),
+  correct: (id, reason, row) => documentApiFor(row).correctCertificate(id, reason),
   reload: fetchCertificateList,
   keyPrefix: 'certificate'
 })
@@ -2797,15 +2799,15 @@ const certAttachDownloadItems = ref([])
 function viewCertAttachment(row, index = 0) {
   if (!row.attachments?.length) return
   // 打开附件即受理（不 await、出错静默，理由同请假那边）
-  if (userStore.isAdmin) acceptCertificate(row.id).then(fetchCertificateList).catch(() => {})
+  if (userStore.isAdmin) documentApiFor(row).acceptCertificate(row.id).then(fetchCertificateList).catch(() => {})
   const item = row.attachments[index] || row.attachments[0]
   // 附件只有管理员看得到，走 admin 路径（班委在列表里连按钮都没有）
-  certAttachFileUrl.value = `/api/certificates/${row.id}/attachment/${index}/admin`
+  certAttachFileUrl.value = `/api${documentTypeFor(row).api}/${row.id}/attachment/${index}/admin`
   certAttachFileName.value = item.name
   const ext = (item.name || '').match(/\.[^.]+$/)?.[0] || ''
   const dateStr = formatDate(row.created_at).replace(/-/g, '')
   const certPart = row.attachments.length > 1 ? `_${index + 1}` : ''
-  certAttachDownloadName.value = `${row.student_name}_证明依据${certPart}_${dateStr}${ext}`
+  certAttachDownloadName.value = `${row.student_name}_${documentTypeFor(row).noun}依据${certPart}_${dateStr}${ext}`
   certAttachDownloadItems.value = userStore.isAdmin && item.raw_name
     ? [{name: certAttachDownloadName.value, url: certAttachFileUrl.value + '?download=1'},
        {name: item.raw_name, url: certAttachFileUrl.value + '?download=1&original=1'}] : []
@@ -2817,9 +2819,9 @@ async function downloadCertAttachmentsZip(row) {
   if ((row.attachments?.length || 0) < 2) return
   try {
     await runDownload(`cert-zip-${row.id}`, async (onProgress) => {
-      const blob = await downloadCertificateAttachmentsZip(row.id, onProgress)
+      const blob = await documentApiFor(row).downloadCertificateAttachmentsZip(row.id, onProgress)
       const dateStr = formatDate(row.created_at).replace(/-/g, '')
-      saveBlob(blob, `${row.student_name}_证明依据_${dateStr}.zip`)
+      saveBlob(blob, `${row.student_name}_${documentTypeFor(row).noun}依据_${dateStr}.zip`)
     })
   } catch (e) {
     ElMessage.error(await blobErrorDetail(e, '打包下载失败'))
@@ -2833,14 +2835,14 @@ async function downloadCertAttachmentFile(row, index, original = false) {
   try {
     await runDownload(`cert-att-${row.id}-${index}`, async () => {
       if (original) {
-        await downloadFile(`/api/certificates/${row.id}/attachment/${index}/admin?download=1&original=1`, item.raw_name)
+        await downloadFile(`/api${documentTypeFor(row).api}/${row.id}/attachment/${index}/admin?download=1&original=1`, item.raw_name)
         return
       }
-      const blob = await downloadCertificateAttachment(row.id, index, true)
+      const blob = await documentApiFor(row).downloadCertificateAttachment(row.id, index, true)
       const ext = (item.name || '').match(/\.[^.]+$/)?.[0] || ''
       const dateStr = formatDate(row.created_at).replace(/-/g, '')
       const certPart = row.attachments.length > 1 ? `_${index + 1}` : ''
-      saveBlob(blob, `${row.student_name}_证明依据${certPart}_${dateStr}${ext}`)
+      saveBlob(blob, `${row.student_name}_${documentTypeFor(row).noun}依据${certPart}_${dateStr}${ext}`)
     })
   } catch (e) {
     ElMessage.error(await blobErrorDetail(e, '下载失败'))
@@ -2852,20 +2854,22 @@ const certResultViewer = reactive({
   visible: false,
   url: '',
   downloadUrl: '',
-  fileName: ''
+  fileName: '',
+  title: '成品证明'
 })
 
 function openCertResultViewer(row, index = 0) {
   const item = row.results?.[index]
-  const name = item?.name || `${row.student_name}_证明.pdf`
+  const name = item?.name || `${row.student_name}_${documentTypeFor(row).noun}.pdf`
   if (!canPreviewFile(name)) {
     downloadCertResult(row, index)
     return
   }
-  const base = `/api/certificates/${row.id}/result/${index}`
+  const base = `/api${documentTypeFor(row).api}/${row.id}/result/${index}`
   certResultViewer.url = base
   certResultViewer.downloadUrl = `${base}?download=1`
   certResultViewer.fileName = name
+  certResultViewer.title = documentTypeFor(row).resultTitle
   certResultViewer.visible = true
 }
 
@@ -2874,8 +2878,8 @@ async function downloadCertResult(row, index = 0) {
   const item = row.results?.[index]
   try {
     await runDownload(`cert-${row.id}`, async (onProgress) => {
-      const blob = await downloadCertificateResult(row.id, index, onProgress)
-      saveBlob(blob, item?.name || `${row.student_name}_证明.pdf`)
+      const blob = await documentApiFor(row).downloadCertificateResult(row.id, index, onProgress)
+      saveBlob(blob, item?.name || `${row.student_name}_${documentTypeFor(row).noun}.pdf`)
     })
   } catch (e) {
     ElMessage.error(await blobErrorDetail(e, '下载失败'))
@@ -2885,8 +2889,8 @@ async function downloadCertResult(row, index = 0) {
 async function downloadCertResultsZip(row) {
   try {
     await runDownload(`cert-zip-${row.id}`, async (onProgress) => {
-      const blob = await downloadCertificateResultsZip(row.id, onProgress)
-      saveBlob(blob, `${row.student_name}_证明成品.zip`)
+      const blob = await documentApiFor(row).downloadCertificateResultsZip(row.id, onProgress)
+      saveBlob(blob, `${row.student_name}_${documentTypeFor(row).noun}成品.zip`)
     })
   } catch (e) {
     ElMessage.error(await blobErrorDetail(e, '下载失败'))
@@ -2897,13 +2901,13 @@ function handleApproveCertificate(row) {
   const done = beginActing(`certificate-approve-${row.id}`)
   if (!done) return
   ElMessageBox.confirm(
-    `确定通过「${row.student_name}」的证明开具申请吗？\n` +
-    `标题：${row.title}\n收文单位：${row.recipient}`,
+    `确定通过「${row.student_name}」的${documentTypeFor(row).name}申请吗？\n` +
+    `${documentTypeFor(row).title}：${row.title}\n${documentTypeFor(row).recipient}：${row.recipient}`,
     '审批确认',
     { type: 'warning', confirmButtonText: '通过', cancelButtonText: '取消' }
   ).then(async () => {
     try {
-      await approveCertificate(row.id)
+      await documentApiFor(row).approveCertificate(row.id)
       ElMessage.success('已通过，请上传成品')
       fetchCertificateList()
       // 通过后直接弹上传成品的对话框
@@ -2926,7 +2930,7 @@ function handleRejectCertificate(row) {
     cancelButtonText: '取消'
   }).then(async ({ value }) => {
     try {
-      await rejectCertificate(row.id, value.trim())
+      await documentApiFor(row).rejectCertificate(row.id, value.trim())
       ElMessage.success('已驳回')
       fetchCertificateList()
     } catch (e) {
@@ -2936,7 +2940,7 @@ function handleRejectCertificate(row) {
 }
 
 function handleRevokeCertificate(row) {
-  handleRevoke(row, '成品证明', (target) => revokeCertificate(target.id), fetchCertificateList, 'certificate')
+  handleRevoke(row, `${documentTypeFor(row).noun}成品`, (target) => documentApiFor(target).revokeCertificate(target.id), fetchCertificateList, 'certificate')
 }
 
 // —— 签字查看申请（仅管理员审批）——
@@ -3094,6 +3098,7 @@ function handleRejectArchive(row) {
 // 上传成品 PDF
 const certResultUploadVisible = ref(false)
 const certResultUploadRow = ref(null)
+const certResultType = computed(() => documentTypeFor(certResultUploadRow.value))
 const certResultFiles = ref([])
 const certResultUploading = ref(false)
 const certResultUploadProgress = ref(0)
@@ -3119,7 +3124,7 @@ function handleCertResultRemove(file, files) {
 }
 
 function handleCertResultExceed() {
-  ElMessage.warning(`一份证明最多 ${MAX_CERT_RESULTS} 份成品`)
+  ElMessage.warning(`一份申请最多 ${MAX_CERT_RESULTS} 份成品`)
 }
 
 /** 撤掉已经传上去的一份（传错了不用整单重来） */
@@ -3134,7 +3139,7 @@ async function removeCertResult(index) {
     return
   }
   try {
-    const res = await deleteCertificateResult(row.id, index)
+    const res = await documentApiFor(row).deleteCertificateResult(row.id, index)
     certResultUploadRow.value = { ...row, results: res.results || [] }
     fetchCertificateList()
     ElMessage.success('已删除')
@@ -3148,7 +3153,7 @@ async function doUploadCertResult() {
   certResultUploading.value = true
   certResultUploadProgress.value = 0
   try {
-    await uploadCertificateResults(
+    await documentApiFor(certResultUploadRow.value).uploadCertificateResults(
       certResultUploadRow.value.id,
       certResultFiles.value,
       (loaded, total) => {
@@ -3416,7 +3421,8 @@ function handleTabChange() {
     fetchLeaveList()
   } else if (activeTab.value === 'evpass') {
     fetchEvPassList()
-  } else if (activeTab.value === 'certificate') {
+  } else if (['certificate', 'submission'].includes(activeTab.value)) {
+    certificateList.value = []
     fetchCertificateList()
   } else if (activeTab.value === 'signphoto' && userStore.isAdmin) {
     // 带上 isAdmin：通知里的 ?tab=signphoto 谁都可能点进来，班委拉这个列表是 403
@@ -3435,8 +3441,7 @@ usePageState('Review', {
   activeTab, changeStatus, changeKeyword,
   changeRange, leaveStatus, leaveKeyword,
   leaveRange, evPassStatus, evPassKeyword,
-  evPassRange, certificateStatus, certificateKeyword,
-  certificateRange, signStatus, signKeyword,
+  evPassRange, documentFilters, signStatus, signKeyword,
   signRange, archiveStatus, archiveKeyword,
   archiveRange, exportStatus, exportKeyword,
   exportRange, feedbackStatus, feedbackKeyword,

@@ -197,6 +197,7 @@ NEW_COLUMNS = [
     # certificate_requests 是第一次进这份列表（它此前没补过任何列）
     ("leave_requests", "correction_reason", "VARCHAR(500) NOT NULL DEFAULT ''"),
     ("ev_pass_requests", "correction_reason", "TEXT NOT NULL DEFAULT ''"),
+    ("certificate_requests", "kind", "VARCHAR(20) NOT NULL DEFAULT 'certificate'"),
     ("certificate_requests", "correction_reason", "TEXT NOT NULL DEFAULT ''"),
     # ---------- 证明成品改成多份 ----------
     # 空的 JSON 列表；老记录的单份成品（result_file/result_original_name）由
@@ -586,8 +587,20 @@ def _backfill_attendance_scopes() -> None:
         db.commit()
 
 
+def _migrate_document_kind() -> None:
+    """两种数据库都补齐文书类型，旧记录继续归为证明开具。"""
+    with engine.begin() as conn:
+        inspector = inspect(conn)
+        if inspector.has_table("certificate_requests") and "kind" not in {
+            column["name"] for column in inspector.get_columns("certificate_requests")
+        }:
+            conn.execute(text("ALTER TABLE certificate_requests ADD COLUMN kind "
+                              "VARCHAR(20) NOT NULL DEFAULT 'certificate'"))
+
+
 def run_migrations() -> None:
     """补齐老库缺失的列；新库上什么都不做"""
+    _migrate_document_kind()
     _migrate_checkin_periods()
     if engine.dialect.name != "sqlite":
         # 本次新增列也支持已安装的 MySQL 实例升级。
