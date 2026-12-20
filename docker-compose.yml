@@ -173,6 +173,7 @@ services:
     environment:
       ARCHIVE_OA_HOST: backend
       ARCHIVE_OA_PORT: "8000"
+      ARCHIVE_QUANTUM_HOST: cloud-drive
     volumes:
       - ./integrations/work-archive/gateway.conf.template:/etc/nginx/templates/default.conf.template:ro
       - ./integrations/work-archive/load-sync-secret.envsh:/docker-entrypoint.d/05-load-sync-secret.envsh:ro

@@ -35,6 +35,7 @@ class FakeQuantum:
         self.created = {}
         self.groups = {}
         self.quotas = {}
+        self.group_definitions = set()
         self.secrets = set()
         self.remote_users = []
         self.mutations = []
@@ -84,8 +85,20 @@ class FakeQuantum:
                         return self._json(200, {})
                     if path == "/work-files/_sync/api/access/user-groups":
                         data = json.loads(body)
+                        missing = set(data["groups"]) - owner.group_definitions
+                        if missing:
+                            return self._json(400, {
+                                "message": "unknown groups: " + ", ".join(sorted(missing)),
+                            })
                         owner.groups[data["user"]] = data["groups"]
                         return self._json(200, {})
+                    if path == "/work-files/_sync/api/access/group":
+                        data = json.loads(body)
+                        group = data["group"]
+                        if group in owner.group_definitions:
+                            return self._json(409, {"message": "group already exists"})
+                        owner.group_definitions.add(group)
+                        return self._json(200, {"message": "group saved"})
                     if path == "/work-files/_sync/api/quotas" and self.command == "GET":
                         return self._json(200, [])
                     if path == "/work-files/_sync/api/quotas" and self.command == "POST":
@@ -239,6 +252,11 @@ def test_permissions_quotas_and_runtime_switch(drive):
         assert drive.quantum.quotas["公共空间"]["limitBytes"] == 10 * 1024**3
         assert drive.quantum.quotas["支部空间"]["limitBytes"] == 10 * 1024**3
         generations = drive.quantum.generations
+
+    assert drive.quantum.group_definitions == {
+        "oa-member", "oa-class", "oa-committee", "students-only",
+        "oa-league", "archive-admin",
+    }
 
     disabled = drive.b.client.put("/api/work-archive/limits", json={**limits, "enabled": False})
     assert disabled.status_code == 200, disabled.text
@@ -399,3 +417,16 @@ def test_quantum_defaults_enable_clear_completed_queue():
     assert r"GET:/work-files/api/users\?username=self$" in gateway
     assert "access|quotas" in gateway
     assert "archive_top_level_document" in gateway
+    assert "http://${ARCHIVE_QUANTUM_HOST}:8080" in gateway
+
+    main_compose = yaml.safe_load((root / "docker-compose.yml").read_text(encoding="utf-8"))
+    gateway_env = main_compose["services"]["cloud-drive-gateway"]["environment"]
+    assert gateway_env["ARCHIVE_QUANTUM_HOST"] == "cloud-drive"
+    assert "cloud-drive" in main_compose["services"]
+
+    standalone_compose = yaml.safe_load(
+        (root / "integrations/work-archive/compose.yml").read_text(encoding="utf-8")
+    )
+    gateway_env = standalone_compose["services"]["gateway"]["environment"]
+    assert gateway_env["ARCHIVE_QUANTUM_HOST"] == "quantum"
+    assert "quantum" in standalone_compose["services"]

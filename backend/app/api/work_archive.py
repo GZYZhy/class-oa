@@ -20,6 +20,10 @@ MB = 1024 * 1024
 GB = 1024 * MB
 LEAGUE_STATUS = '共青团员'
 SHARED_SPACES = ('公共空间', '工作空间', '支部空间', '管理空间', '公告空间')
+ARCHIVE_GROUPS = (
+    'oa-member', 'oa-class', 'oa-committee', 'students-only',
+    'oa-league', 'archive-admin',
+)
 DEFAULT_LIMITS = {
     'personal_student': 200 * MB,
     'personal_committee': GB,
@@ -353,13 +357,15 @@ def reconcile_archive_accounts() -> bool:
         if not isinstance(remote, list):
             _save_sync_state(db, False)
             return False
-        # 这个组即使暂时没有成员也应出现在 Quantum 的用户组选择器中。
-        _sync_call(
-            '/api/access/group', method='PUT',
-            sync_user=sync_user,
-            body={'group': 'students-only', 'members': [], 'create': True},
-            allow_conflict=True,
-        )
+        # Quantum 不会在分配分组时自动建组。即使组内暂时没有成员，也先全部建好；
+        # 已有组返回冲突属于正常情况，这样首次同步团员等角色时不会被 400 打断。
+        for group in ARCHIVE_GROUPS:
+            _sync_call(
+                '/api/access/group', method='PUT',
+                sync_user=sync_user,
+                body={'group': group, 'members': [], 'create': True},
+                allow_conflict=True,
+            )
         remote_by_name = {
             account.get('username'): account
             for account in remote if account.get('username')
