@@ -20,6 +20,94 @@
     "group": "pages"
   },
   {
+    "name": "checklists-list",
+    "route": "/checklists",
+    "group": "checklists"
+  },
+  {
+    "name": "checklists-create",
+    "route": "/checklists",
+    "group": "checklists",
+    "buttons": [
+      "新建名单"
+    ],
+    "texts": [
+      "全班"
+    ],
+    "input": {
+      "如：评奖材料收取": "评奖材料收取",
+      "如：请核对原件后登记，复印件统一收齐": "请核对原件后登记",
+      "事项名称，如：申请表": "申请表"
+    },
+    "waitDialog": "新建电子名单"
+  },
+  {
+    "name": "checklists-sheet",
+    "route": "/checklists",
+    "group": "checklists",
+    "row": {
+      "text": "评奖材料收取",
+      "button": "详情"
+    },
+    "waitHeading": "评奖材料收取"
+  },
+  {
+    "name": "checklists-text",
+    "route": "/checklists",
+    "group": "checklists",
+    "row": {
+      "text": "评奖材料收取",
+      "button": "详情"
+    },
+    "labelButtons": [
+      "林知远／补充说明：已完成"
+    ],
+    "waitDialog": "林知远 · 补充说明"
+  },
+  {
+    "name": "checklists-filter",
+    "route": "/checklists",
+    "group": "checklists",
+    "row": {
+      "text": "评奖材料收取",
+      "button": "详情"
+    },
+    "selects": {
+      "完成状态": "未完成",
+      "筛选事项": "申请表"
+    }
+  },
+  {
+    "name": "checklists-history",
+    "route": "/checklists",
+    "group": "checklists",
+    "row": {
+      "text": "评奖材料收取",
+      "button": "详情"
+    },
+    "after": [
+      "历史"
+    ],
+    "waitDialog": "历史"
+  },
+  {
+    "name": "checklists-share",
+    "route": "/checklists",
+    "group": "checklists",
+    "row": {
+      "text": "评奖材料收取",
+      "button": "详情"
+    },
+    "after": [
+      "更多"
+    ],
+    "texts": [
+      "分享"
+    ],
+    "waitImage": "分享二维码",
+    "resetScroll": true
+  },
+  {
     "name": "grades",
     "route": "/grades",
     "group": "pages"

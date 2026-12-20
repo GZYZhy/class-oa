@@ -20,9 +20,16 @@ PARSER.add_argument(
     action="store_true",
     help="全部任务成功后，将 WebP 更新到主仓库；默认仅保存在演示目录中供审阅",
 )
+PARSER.add_argument("selection", nargs="?", help="只拍摄指定的截图组或文件名")
 args = PARSER.parse_args()
+selection = args.selection
+if selection:
+    jobs = json.loads((SCRIPTS / "manifest.json").read_text())
+    if not any(selection in (job["group"], job["name"]) for job in jobs):
+        PARSER.error(f"没有匹配的截图组或文件名：{selection}")
 for port in [8189, 5191]:
     with socket.socket() as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             sock.bind(("127.0.0.1", port))
         except OSError:
@@ -100,8 +107,8 @@ try:
         subprocess.Popen(["node", str(SCRIPTS / "serve.mjs")], cwd=REPO, env=env)
     )
     time.sleep(0.5)
-    run(["node", str(SCRIPTS / "capture.mjs")])
-    report = json.loads((root / "report-all.json").read_text())
+    run(["node", str(SCRIPTS / "capture.mjs"), *([selection] if selection else [])])
+    report = json.loads((root / f"report-{selection or 'all'}.json").read_text())
     failed = [item["name"] for item in report["report"] if not item["ok"]]
     if failed or report["errors"]:
         raise RuntimeError(
