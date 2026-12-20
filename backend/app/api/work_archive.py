@@ -12,6 +12,19 @@ from ..models import User
 from .deps import get_current_user, is_admin, is_committee
 
 router = APIRouter(prefix='/api/work-archive', tags=['工作存档'])
+MB = 1024 * 1024
+GB = 1024 * MB
+PERSONAL_LIMITS = {False: 200 * MB, True: GB}
+SHARED_LIMIT = 10 * GB
+SHARED_SPACES = ('公共空间', '工作空间', '管理空间', '公告空间')
+READ_PERMISSIONS = {
+    'view': True, 'download': True, 'create': False, 'modify': False,
+    'delete': False, 'configured': True,
+}
+WRITE_PERMISSIONS = {
+    'view': True, 'download': True, 'create': True, 'modify': True,
+    'delete': True, 'configured': True,
+}
 
 
 def _enabled() -> bool:
@@ -42,14 +55,49 @@ def _groups(user: User) -> list[str]:
     return groups
 
 
-def _sync_call(path: str, *, method='GET', body=None, allow_conflict=False):
+def _desired_scopes(user: User, existing: list[dict] | None = None) -> list[dict]:
+    username = _archive_username(user)
+    existing_by_key = {
+        (scope.get('name'), scope.get('scope')): scope for scope in existing or []
+    }
+    personal_quota = {
+        'limitBytes': PERSONAL_LIMITS[is_committee(user)],
+        'meter': 'index_scope',
+    }
+    existing_quota = existing_by_key.get(('个人空间', '/' + username), {}).get('quota')
+    if existing_quota and existing_quota.get('id'):
+        personal_quota['id'] = existing_quota['id']
+    scopes = [{
+        'name': '个人空间', 'scope': '/' + username,
+        'permissions': dict(WRITE_PERMISSIONS), 'quota': personal_quota,
+    }]
+    scopes.append({
+        'name': '公共空间', 'scope': '/', 'permissions': dict(WRITE_PERMISSIONS),
+    })
+    if is_committee(user):
+        scopes.append({
+            'name': '工作空间', 'scope': '/', 'permissions': dict(WRITE_PERMISSIONS),
+        })
+    if is_admin(user):
+        scopes.append({
+            'name': '管理空间', 'scope': '/', 'permissions': dict(WRITE_PERMISSIONS),
+        })
+    scopes.append({
+        'name': '公告空间', 'scope': '/',
+        'permissions': dict(WRITE_PERMISSIONS if is_committee(user) else READ_PERMISSIONS),
+    })
+    return scopes
+
+
+def _sync_call(path: str, *, method='GET', body=None, allow_conflict=False, bootstrap=False):
     secret = os.getenv('OA_WORK_ARCHIVE_SYNC_SECRET', '')
     if not secret:
         raise RuntimeError('未配置存档账号同步密钥')
     base = os.getenv('OA_WORK_ARCHIVE_GATEWAY', 'http://127.0.0.1:5188').rstrip('/')
     data = None if body is None else json.dumps(body).encode()
     request = Request(
-        base + '/work-files/_sync' + path, data=data, method=method,
+        base + ('/work-files/_bootstrap' if bootstrap else '/work-files/_sync') + path,
+        data=data, method=method,
         headers={
             'X-OA-Archive-Sync': secret,
             'Content-Type': 'application/json',
@@ -65,12 +113,38 @@ def _sync_call(path: str, *, method='GET', body=None, allow_conflict=False):
         raise RuntimeError(f'存档账号同步请求失败：{exc.code}') from exc
 
 
+def _ensure_shared_quotas() -> None:
+    for source in SHARED_SPACES:
+        rows = _sync_call(
+            '/api/quotas?' + urlencode({'source': source}),
+            allow_conflict=True,
+        ) or []
+        existing = next((row for row in rows if row.get('path') in ('/', '')), None)
+        payload = {
+            'source': source, 'path': '/', 'limitBytes': SHARED_LIMIT,
+            'meter': 'index_scope',
+        }
+        if existing is None:
+            _sync_call('/api/quotas', method='POST', body=payload)
+        elif (
+            existing.get('limitBytes') != SHARED_LIMIT
+            or existing.get('meter') != 'index_scope'
+        ):
+            _sync_call(
+                '/api/quotas?' + urlencode({'source': source, 'path': '/'}),
+                method='PATCH', body=payload,
+            )
+
+
 def reconcile_archive_accounts() -> bool:
-    """以 OA 用户表为准对齐 Quantum 账号与角色组；可选服务异常不阻塞 OA。"""
+    """对齐 Quantum 账号、角色、空间授权和配额；异常不阻塞 OA。"""
     if not _enabled() or not os.getenv('OA_WORK_ARCHIVE_SYNC_SECRET'):
         return False
     db = SessionLocal()
     try:
+        # 先以普通成员身份自动建立同步账号，让个人目录按 createUserDir 真正落盘；
+        # 随后的管理员路由会把它提升为 archive-admin 组。
+        _sync_call('/api/users?' + urlencode({'username': 'self'}), bootstrap=True)
         desired = {
             _archive_username(user): user
             for user in db.query(User).filter(User.is_bootstrap.is_(False)).all()
@@ -78,6 +152,10 @@ def reconcile_archive_accounts() -> bool:
         remote = _sync_call('/api/users')
         if not isinstance(remote, list):
             return False
+        remote_by_name = {
+            account.get('username'): account
+            for account in remote if account.get('username')
+        }
         remote_names = set()
         for account in remote:
             username = account.get('username')
@@ -90,16 +168,27 @@ def reconcile_archive_accounts() -> bool:
                     method='DELETE', allow_conflict=True,
                 )
         for username, user in desired.items():
+            existing_scopes = (remote_by_name.get(username) or {}).get('scopes')
+            scopes = _desired_scopes(user, existing_scopes)
             if username not in remote_names:
                 _sync_call(
                     '/api/users', method='POST',
-                    body={'data': {'username': username, 'loginMethod': 'proxy'}},
+                    body={'data': {
+                        'username': username, 'loginMethod': 'proxy', 'scopes': scopes,
+                    }},
                     allow_conflict=True,
+                )
+            else:
+                _sync_call(
+                    '/api/users?' + urlencode({'username': username}),
+                    method='PATCH',
+                    body={'which': ['scopes'], 'data': {'scopes': scopes}},
                 )
             _sync_call(
                 '/api/access/user-groups', method='PUT',
                 body={'user': username, 'groups': _groups(user)},
             )
+        _ensure_shared_quotas()
         return True
     except Exception as exc:
         print(f'[工作存档] 账号暂未同步：{exc}', flush=True)
@@ -167,13 +256,4 @@ def prepare_archive(
             method='PATCH',
             body={'which': ['scopes'], 'data': {'scopes': scopes}},
         )
-    sources = _gateway_call(cookie, '/work-files/api/settings/sources')
-    for source in sources or {}:
-        query = urlencode({'source': source, 'path': '/'})
-        _gateway_call(
-            cookie, '/work-files/api/access?' + query, method='POST',
-            body={'allow': True, 'ruleCategory': 'group', 'value': 'archive-admin'},
-            allow_conflict=True,
-        )
-
     return {'archive_admin': True}
