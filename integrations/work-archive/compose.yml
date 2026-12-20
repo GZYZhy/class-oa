@@ -1,4 +1,11 @@
 services:
+  secret-init:
+    image: ${ARCHIVE_NGINX_IMAGE:-nginx:1.28-alpine}
+    user: "${ARCHIVE_UID:-1000}:${ARCHIVE_GID:-1000}"
+    volumes:
+      - ${ARCHIVE_STATE:?请指定独立的存档目录}/../cloud-drive-secrets:/secrets
+      - ./init-secret.sh:/init-secret.sh:ro
+    command: ["sh", "/init-secret.sh", "/secrets/.sync_secret"]
   quantum:
     image: ghcr.io/gtsteffaniak/filebrowser:2.1.0-stable-slim
     user: "${ARCHIVE_UID:-1000}:${ARCHIVE_GID:-1000}"
@@ -17,14 +24,19 @@ services:
     networks: [archive]
   gateway:
     image: ${ARCHIVE_NGINX_IMAGE:-nginx:1.28-alpine}
-    depends_on: [quantum]
+    depends_on:
+      secret-init:
+        condition: service_completed_successfully
+      quantum:
+        condition: service_healthy
     ports: ["127.0.0.1:5188:8080"]
     environment:
       ARCHIVE_OA_PORT: ${ARCHIVE_OA_PORT:-8000}
       ARCHIVE_OA_HOST: ${ARCHIVE_OA_HOST:-host.docker.internal}
-      ARCHIVE_SYNC_SECRET: ${ARCHIVE_SYNC_SECRET:?请给 OA 与存档代理配置相同的同步密钥}
     volumes:
       - ./gateway.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./load-sync-secret.envsh:/docker-entrypoint.d/05-load-sync-secret.envsh:ro
+      - ${ARCHIVE_STATE:?请指定独立的存档目录}/../cloud-drive-secrets:/secrets:ro
     networks: [archive]
 networks:
   archive:

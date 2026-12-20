@@ -15,6 +15,7 @@ from .deps import admin_required, get_current_user, is_admin, is_committee
 
 router = APIRouter(prefix='/api/work-archive', tags=['班级云盘'])
 ENABLED_KEY = 'work_archive_enabled'
+SYNC_OK_KEY = 'work_archive_sync_ok'
 MB = 1024 * 1024
 GB = 1024 * MB
 SHARED_SPACES = ('公共空间', '工作空间', '管理空间', '公告空间')
@@ -59,6 +60,19 @@ def archive_enabled(db) -> bool:
     return (row.value or '').strip().lower() not in ('0', 'false', 'off', 'no')
 
 
+def archive_sync_ok(db) -> bool:
+    """最近一次完整账号同步是否成功；失败时拒绝云盘授权，直到重新同步成功。"""
+    row = db.get(RuntimeSetting, SYNC_OK_KEY)
+    return row is not None and row.value == '1'
+
+
+def _save_sync_state(db, ok: bool) -> None:
+    """单独落盘同步状态，不和同步过程中的其它数据库事务混在一起。"""
+    db.rollback()
+    db.merge(RuntimeSetting(key=SYNC_OK_KEY, value='1' if ok else '0'))
+    db.commit()
+
+
 def _is_archive_admin(user: User) -> bool:
     allowed = {value.strip() for value in os.getenv('OA_WORK_ARCHIVE_ADMIN_IDS', '').split(',')}
     allowed.discard('')
@@ -66,11 +80,29 @@ def _is_archive_admin(user: User) -> bool:
 
 
 def _archive_username(user: User) -> str:
-    """使用 OA 唯一登录名；仅对 Quantum 不接受的路径字符做转义。"""
-    username = quote(user.student_no, safe='')
-    if username.lower() == 'anonymous':
-        username = 'oa-anonymous'
-    return username.replace('..', '%2E%2E')
+    """把 OA 登录名无歧义地映射为 Quantum 用户名。"""
+    username = quote(user.student_no, safe='').replace('..', '%2E%2E')
+    # 旧实现把 anonymous 的任意大小写和字面量 oa-anonymous 都映射到
+    # oa-anonymous。用首字节的百分号形式另开命名空间，既与普通编码结果
+    # 不可能冲突，也避免旧目录自动归到其中某个同名账号名下。
+    if username.lower() in ('anonymous', 'oa-anonymous'):
+        return f'%{ord(username[0]):02X}' + username[1:]
+    return username
+
+
+def _sync_secret() -> str:
+    """优先读取部署时生成的密钥文件，兼容旧的直接环境变量配置。"""
+    secret_file = os.getenv('OA_WORK_ARCHIVE_SYNC_SECRET_FILE', '').strip()
+    if secret_file:
+        try:
+            with open(secret_file, encoding='utf-8') as fh:
+                secret = fh.read().strip()
+        except OSError as exc:
+            raise RuntimeError('无法读取班级云盘同步密钥') from exc
+        if secret:
+            return secret
+        raise RuntimeError('班级云盘同步密钥为空')
+    return os.getenv('OA_WORK_ARCHIVE_SYNC_SECRET', '').strip()
 
 
 def _groups(user: User) -> list[str]:
@@ -147,9 +179,9 @@ def _sync_call(
     path: str, *, sync_user: str, method='GET', body=None, content: bytes | None = None,
     allow_conflict=False, bootstrap=False,
 ):
-    secret = os.getenv('OA_WORK_ARCHIVE_SYNC_SECRET', '')
+    secret = _sync_secret()
     if not secret:
-        raise RuntimeError('未配置存档账号同步密钥')
+        raise RuntimeError('未配置班级云盘同步密钥')
     base = os.getenv('OA_WORK_ARCHIVE_GATEWAY', 'http://127.0.0.1:5188').rstrip('/')
     data = content if content is not None else (
         None if body is None else json.dumps(body).encode()
@@ -204,9 +236,9 @@ def _user_call(
     username: str, groups: list[str], path: str, *,
     method='GET', body=None, content: bytes | None = None, allow_conflict=False,
 ):
-    secret = os.getenv('OA_WORK_ARCHIVE_SYNC_SECRET', '')
+    secret = _sync_secret()
     if not secret:
-        raise RuntimeError('未配置存档账号同步密钥')
+        raise RuntimeError('未配置班级云盘同步密钥')
     base = os.getenv('OA_WORK_ARCHIVE_GATEWAY', 'http://127.0.0.1:5188').rstrip('/')
     raw = content if content is not None else (
         None if body is None else json.dumps(body).encode()
@@ -252,11 +284,12 @@ def _ensure_space_descriptions(desired: dict[str, User], sync_user: str) -> None
 
 def reconcile_archive_accounts() -> bool:
     """对齐 Quantum 账号、角色、空间授权和配额；异常不阻塞 OA。"""
-    if not os.getenv('OA_WORK_ARCHIVE_SYNC_SECRET'):
-        return False
     db = SessionLocal()
     try:
         if not archive_enabled(db):
+            return False
+        if not _sync_secret():
+            _save_sync_state(db, False)
             return False
         sync_admin = (
             db.query(User)
@@ -264,6 +297,7 @@ def reconcile_archive_accounts() -> bool:
             .order_by(User.id).first()
         )
         if sync_admin is None:
+            _save_sync_state(db, False)
             return False
         sync_user = _archive_username(sync_admin)
         # 先以普通成员身份自动建立同步账号，让个人目录按 createUserDir 真正落盘；
@@ -272,13 +306,16 @@ def reconcile_archive_accounts() -> bool:
             '/api/users?' + urlencode({'username': 'self'}),
             sync_user=sync_user, bootstrap=True,
         )
-        desired = {
-            _archive_username(user): user
-            for user in db.query(User).filter(User.is_bootstrap.is_(False)).all()
-        }
+        desired = {}
+        for user in db.query(User).filter(User.is_bootstrap.is_(False)).all():
+            username = _archive_username(user)
+            if username in desired:
+                raise RuntimeError(f'班级云盘账号标识冲突：{username}')
+            desired[username] = user
         limits = _limits(db)
         remote = _sync_call('/api/users', sync_user=sync_user)
         if not isinstance(remote, list):
+            _save_sync_state(db, False)
             return False
         # 这个组即使暂时没有成员也应出现在 Quantum 的用户组选择器中。
         _sync_call(
@@ -326,9 +363,14 @@ def reconcile_archive_accounts() -> bool:
             )
         _ensure_shared_quotas(limits, sync_user)
         _ensure_space_descriptions(desired, sync_user)
+        _save_sync_state(db, True)
         return True
     except Exception as exc:
         print(f'[班级云盘] 账号暂未同步：{exc}', flush=True)
+        try:
+            _save_sync_state(db, False)
+        except Exception as state_exc:
+            print(f'[班级云盘] 无法记录同步失败状态：{state_exc}', flush=True)
         return False
     finally:
         db.close()
@@ -340,6 +382,8 @@ def archive_identity(
 ):
     if not archive_enabled(db):
         raise HTTPException(403, '班级云盘已关闭')
+    if not archive_sync_ok(db):
+        raise HTTPException(403, '班级云盘账号权限尚未完成同步')
     if getattr(user, 'via_pat', False) or user.must_change_password:
         raise HTTPException(403, '请登录班级系统并完成初始密码修改')
     return Response(status_code=204, headers={
@@ -439,9 +483,12 @@ def prepare_archive(
     if not archive_enabled(db):
         raise HTTPException(403, '班级云盘已关闭')
     if not _is_archive_admin(user):
+        if not archive_sync_ok(db):
+            raise HTTPException(503, '班级云盘账号权限同步失败，请稍后重试')
         return {'archive_admin': False}
 
-    reconcile_archive_accounts()
+    if not reconcile_archive_accounts():
+        raise HTTPException(503, '班级云盘账号权限同步失败，请稍后重试')
     cookie = request.headers.get('cookie', '')
     # 这次请求会通过代理创建 Quantum 账号并同步 archive-admin 组。
     user_query = urlencode({'username': 'self'})
