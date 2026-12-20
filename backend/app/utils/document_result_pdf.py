@@ -7,9 +7,9 @@ from reportlab.pdfbase import pdfmetrics
 
 from .pdf_kit import _font
 
-RESULT_CODE_SIZE = 6.5
+RESULT_CODE_SIZE = 7.0
 RESULT_CODE_GRAY = 176 / 255
-RESULT_CODE_MARGIN = 5 * 72 / 25.4  # 5 毫米，留在普通打印机较稳妥的范围内。
+RESULT_CODE_MARGIN = 6 * 72 / 25.4  # 距左边、下边各 6 毫米。
 
 
 def stamp_result_check_code(data: bytes, code: str) -> bytes:

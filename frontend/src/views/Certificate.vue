@@ -111,8 +111,8 @@
             </el-table-column>
             <el-table-column label="操作" min-width="340" align="center">
               <template #default="{ row }">
-                <!-- 一行里并排好几个 link 按钮，套一层 flex 统一基线：下拉按钮和普通
-                     按钮的行高差一点，不套的时候「查看依据」会比「下载证明」错开 -->
+                <!-- 一行里并排两个主入口，套一层 flex 统一基线：下拉按钮和普通
+                     按钮的行高差一点，不套的时候会错开 -->
                 <div class="cert-actions">
                   <!-- 依据/范本最多 5 个（管理员还能后补）：只有一个就直接开，多个列出来挑 -->
                   <template v-if="row.attachments?.length === 1">
@@ -122,12 +122,12 @@
                       size="small"
                       @click="viewAttachment(row, 0)"
                     >
-                      查看依据
+                      {{ documentType.attachmentAction }}
                     </el-button>
                   </template>
                   <el-dropdown v-else-if="row.attachments?.length > 1" trigger="click">
                     <el-button type="primary" link size="small">
-                      查看依据（{{ row.attachments.length }}）
+                      {{ documentType.attachmentAction }}（{{ row.attachments.length }}）
                     </el-button>
                     <template #dropdown>
                       <el-dropdown-menu>
@@ -138,21 +138,13 @@
                         >
                           {{ item.name }}
                         </el-dropdown-item>
+                        <el-dropdown-item divided @click="downloadAttachmentsZip(row)">
+                          {{ isDownloading(`cert-zip-a-${row.id}`) && downloadPercent
+                            ? `打包下载 ${downloadPercent}%` : '打包下载' }}
+                        </el-dropdown-item>
                       </el-dropdown-menu>
                     </template>
                   </el-dropdown>
-                  <!-- 多个附件时给个整包：交上去的东西自己也留个底，转给别人看也方便 -->
-                  <el-button
-                    v-if="row.attachments?.length > 1"
-                    type="primary"
-                    link
-                    size="small"
-                    :loading="isDownloading(`cert-zip-${row.id}`)"
-                    @click="downloadAttachmentsZip(row)"
-                  >
-                    {{ isDownloading(`cert-zip-${row.id}`) && downloadPercent
-                      ? `${downloadPercent}%` : '打包下载' }}
-                  </el-button>
                   <template v-if="row.status === 'approved'">
                     <!-- 成品默认**打开预览**：先看一眼是不是这张，再决定要不要落盘。
                          下载入口在预览弹窗里，那里带 download=1，日志分开记 -->
@@ -182,22 +174,12 @@
                             {{ item.name }}
                           </el-dropdown-item>
                           <el-dropdown-item divided @click="downloadResultsZip(row)">
-                            打包下载
+                            {{ isDownloading(`cert-zip-${row.id}`) && downloadPercent
+                              ? `打包下载 ${downloadPercent}%` : '打包下载' }}
                           </el-dropdown-item>
                         </el-dropdown-menu>
                       </template>
                     </el-dropdown>
-                    <el-button
-                      v-if="row.results?.length > 1"
-                      type="success"
-                      link
-                      size="small"
-                      :loading="isDownloading(`cert-zip-${row.id}`)"
-                      @click="downloadResultsZip(row)"
-                    >
-                      {{ isDownloading(`cert-zip-${row.id}`) && downloadPercent
-                        ? `${downloadPercent}%` : `打包下载${documentType.noun}` }}
-                    </el-button>
                     <span
                       v-if="!row.results?.length"
                       style="color: #e6a23c; font-size: 12px;"
@@ -611,10 +593,10 @@ async function downloadResultsZip(row) {
   }
 }
 
-/** 依据/范本一次打包下来（多个附件时才有这个按钮） */
+/** 依据/范本一次打包下来（多个附件时在下拉菜单里提供） */
 async function downloadAttachmentsZip(row) {
   try {
-    await runDownload(`cert-zip-${row.id}`, (onProgress) =>
+    await runDownload(`cert-zip-a-${row.id}`, (onProgress) =>
       downloadFile(
         `/api${documentType.api}/${row.id}/attachments/zip`,
         `${row.title || documentType.noun}_依据.zip`,
