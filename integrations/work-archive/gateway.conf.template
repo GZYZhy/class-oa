@@ -1,0 +1,58 @@
+# Quantum 接受 URL 中的 auth 参数。禁止其进入代理身份链，也拒绝编码后的参数名。
+map $args $archive_unsafe_args {
+    default 0;
+    ~*(^|&)auth(=|&|$) 1;
+    ~(^|&)[^=&]*%[^=&]*(=|&|$) 1;
+}
+map "$request_method:$http_sec_fetch_site" $archive_cross_origin_write {
+    default 0;
+    ~^(POST|PUT|PATCH|DELETE):cross-site$ 1;
+    ~^(POST|PUT|PATCH|DELETE):same-site$ 1;
+}
+# 下载或预览中的网页类文件不能在 OA 的同源上下文里执行。
+map "$uri:$upstream_http_content_type" $archive_preview_csp {
+    default "";
+    ~*^/work-files/api/.*:(?:text/html|application/xhtml\+xml|image/svg\+xml|text/xml|application/xml) "sandbox; default-src 'none'";
+}
+server {
+    listen 8080;
+    server_name _;
+    absolute_redirect off;
+    client_max_body_size 50m;
+
+    location = /_archive_identity {
+        internal;
+        proxy_pass http://host.docker.internal:${ARCHIVE_OA_PORT}/api/work-archive/identity;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Authorization "";
+    }
+
+    location = /work-files { return 302 /work-files/; }
+    location ~ ^/work-files/(dav|share)(/|$) { return 404; }
+    location ~ ^/work-files/public(?:$|/(?!(?:static/|api/settings/(?:user-defaults|sidebar-link-defaults|tool-access-defaults|share-defaults)$))) { return 404; }
+    location ~ ^/work-files/api/(public|shares?|auth/(?:token|signup|webauthn))(/|$) { return 404; }
+    location /work-files/ {
+        if ($archive_unsafe_args) { return 400; }
+        if ($archive_cross_origin_write) { return 403; }
+        auth_request /_archive_identity;
+        auth_request_set $archive_user $upstream_http_x_archive_user;
+        auth_request_set $archive_groups $upstream_http_x_archive_groups;
+
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Archive-User $archive_user;
+        proxy_set_header X-Archive-Groups $archive_groups;
+        proxy_set_header Authorization "";
+        proxy_set_header Cookie "";
+        proxy_hide_header Set-Cookie;
+        add_header Content-Security-Policy $archive_preview_csp always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Cache-Control "no-store" always;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        # 传递 Nginx 已规范化的路径，权限检查与转发按同一路径处理。
+        proxy_pass http://quantum:8080/work-files/;
+    }
+    location / { return 404; }
+}

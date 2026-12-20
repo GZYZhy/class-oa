@@ -42,6 +42,7 @@ const routes = [
     component: () => import('@/views/Statistics.vue'),
     meta: { title: '分类统计', role: 'committee' }
   },
+  ...(import.meta.env.VITE_WORK_ARCHIVE === '1' ? [{ path: '/work-archive', name: 'WorkArchive', component: () => import('@/views/WorkArchive.vue'), meta: { title: '工作存档' } }] : []),
   { path: '/checklists', name: 'Checklists', component: () => import('@/views/Checklists.vue'), meta: { title: '电子名单', role: 'committee' } },
   {
     path: '/attendance',
