@@ -2,7 +2,7 @@
   <div>
     <div class="page-card" v-loading="loading">
       <ServiceIntro
-        intro="开具在读证明、实习介绍信等文书。"
+        :intro="documentType.intro"
         deadline="7 个工作日（仅供参考）"
         notice="提交前请先与班委联系。"
         submitted="依据/范本，PDF / 图片 / Word / 压缩包，单个 ≤50MB，最多 5 个，选填（可后补）"
@@ -11,35 +11,35 @@
 
       <el-tabs v-model="activeTab">
         <!-- ============ 申请开具 ============ -->
-        <el-tab-pane :label="editingId ? '修改申请' : '申请开具'" name="apply">
+        <el-tab-pane :label="editingId ? '修改申请' : documentType.apply" name="apply">
           <!-- 修改这条申请时把表单预填成它的内容，提交走 PUT 覆盖原记录 -->
           <div v-if="editingId" class="edit-hint">
             正在修改申请，未重新上传的附件保持不变。
           </div>
 
           <el-form ref="formRef" :model="form" :rules="rules" label-width="110px" style="max-width: 640px;">
-            <el-form-item label="证明标题" prop="title">
-              <el-input v-model="form.title" placeholder="如：在读证明 / 实习介绍信" maxlength="200" />
+            <el-form-item :label="documentType.title" prop="title">
+              <el-input v-model="form.title" :placeholder="documentType.titleExample" maxlength="200" />
             </el-form-item>
-            <el-form-item label="收文单位" prop="recipient">
-              <el-input v-model="form.recipient" placeholder="请填写收文单位全称" maxlength="200" />
+            <el-form-item :label="documentType.recipient" prop="recipient">
+              <el-input v-model="form.recipient" :placeholder="documentType.recipientExample" maxlength="200" />
             </el-form-item>
-            <el-form-item label="证明正文" prop="content">
+            <el-form-item :label="documentType.content" prop="content">
               <el-input
                 v-model="form.content"
                 type="textarea"
                 :rows="5"
-                placeholder="请写明需要证明的具体内容"
+                :placeholder="documentType.contentExample"
                 maxlength="3000"
                 show-word-limit
               />
             </el-form-item>
-            <el-form-item label="其他要求">
+            <el-form-item :label="documentType.extra">
               <el-input
                 v-model="form.extra_request"
                 type="textarea"
                 :rows="3"
-                placeholder="如份数、格式、特殊抬头要求等（选填）"
+                :placeholder="documentType.extraExample"
                 maxlength="1000"
                 show-word-limit
               />
@@ -94,8 +94,8 @@
         <!-- ============ 我的申请 ============ -->
         <el-tab-pane label="我的申请" name="mine">
           <el-table :data="list" stripe border style="width: 100%;">
-            <el-table-column prop="title" label="证明标题" min-width="180" show-overflow-tooltip align="left" />
-            <el-table-column prop="recipient" label="收文单位" min-width="180" show-overflow-tooltip align="left" />
+            <el-table-column prop="title" :label="documentType.title" min-width="180" show-overflow-tooltip align="left" />
+            <el-table-column prop="recipient" :label="documentType.recipient" min-width="180" show-overflow-tooltip align="left" />
             <el-table-column prop="created_at" label="申请时间" width="160" align="center">
               <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
             </el-table-column>
@@ -163,14 +163,14 @@
                       size="small"
                       @click="openResultViewer(row, 0)"
                     >
-                      查看证明
+                      查看{{ documentType.noun }}
                     </el-button>
                     <el-dropdown
                       v-else-if="row.results?.length > 1"
                       trigger="click"
                     >
                       <el-button type="success" link size="small">
-                        查看证明（{{ row.results.length }}）
+                        查看{{ documentType.noun }}（{{ row.results.length }}）
                       </el-button>
                       <template #dropdown>
                         <el-dropdown-menu>
@@ -196,7 +196,7 @@
                       @click="downloadResultsZip(row)"
                     >
                       {{ isDownloading(`cert-zip-${row.id}`) && downloadPercent
-                        ? `${downloadPercent}%` : '打包下载证明' }}
+                        ? `${downloadPercent}%` : `打包下载${documentType.noun}` }}
                     </el-button>
                     <span
                       v-if="!row.results?.length"
@@ -261,7 +261,7 @@
       :file-url="resultViewer.url"
       :download-url="resultViewer.downloadUrl"
       :file-name="resultViewer.fileName"
-      title="成品证明"
+      :title="documentType.resultTitle"
     />
 
   </div>
@@ -274,12 +274,8 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { syncRecordTab } from '@/composables/recordTab'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Upload } from '@element-plus/icons-vue'
-import {
-  getMyCertificates,
-  submitCertificate,
-  updateCertificate,
-  deleteCertificate
-} from '@/api/certificate'
+import { createDocumentApi } from '@/api/certificate'
+import { DOCUMENT_TYPES } from '@/utils/documentRequest'
 import { formatDateTime, formatFileSize } from '@/utils/format'
 import { compressImage } from '@/utils/imageCompress'
 import { enhanceFile, canScanPhoto } from '@/utils/imageWhiten'
@@ -288,6 +284,9 @@ import { useDownloadProgress } from '@/composables/useDownloadProgress'
 import FileViewer from '@/components/FileViewer.vue'
 import ServiceIntro from '@/components/ServiceIntro.vue'
 
+const props = defineProps({ kind: { type: String, default: 'certificate' } })
+const documentType = DOCUMENT_TYPES[props.kind]
+const { getMyCertificates, submitCertificate, updateCertificate, deleteCertificate } = createDocumentApi(documentType.api)
 const activeTab = ref('apply')
 // 从站内信 / 办件空间的「详情」进来时带 ?tab=record，直接落在记录页签
 syncRecordTab(activeTab, 'mine')
@@ -343,9 +342,9 @@ const { markSaved } = useUnsavedChanges(() => ({
 }))
 
 const rules = {
-  title: [{ required: true, message: '请填写证明标题', trigger: 'blur' }],
-  recipient: [{ required: true, message: '请填写收文单位', trigger: 'blur' }],
-  content: [{ required: true, message: '请填写证明正文', trigger: 'blur' }],
+  title: [{ required: true, message: `请填写${documentType.title}`, trigger: 'blur' }],
+  recipient: [{ required: true, message: `请填写${documentType.recipient}`, trigger: 'blur' }],
+  content: [{ required: true, message: `请填写${documentType.content}`, trigger: 'blur' }],
   confirmed: [{ validator: validateConfirmed, trigger: 'change' }]
 }
 
@@ -534,7 +533,7 @@ function viewAttachment(row, index) {
     downloadAttachment(row, index, item?.name)
     return
   }
-  attachmentFileUrl.value = `/api/certificates/${row.id}/attachment/${index}`
+  attachmentFileUrl.value = `/api${documentType.api}/${row.id}/attachment/${index}`
   attachmentFileName.value = item.name
   attachmentViewerVisible.value = true
 }
@@ -544,8 +543,8 @@ async function downloadAttachment(row, index, name) {
   try {
     await runDownload(`cert-att-${row.id}-${index}`, (onProgress) =>
       downloadFile(
-        `/api/certificates/${row.id}/attachment/${index}?download=1`,
-        name || `${row.title || '证明'}_依据`,
+        `/api${documentType.api}/${row.id}/attachment/${index}?download=1`,
+        name || `${row.title || documentType.noun}_依据`,
         onProgress
       )
     )
@@ -570,12 +569,12 @@ const resultViewer = reactive({
  */
 function openResultViewer(row, index = 0) {
   const item = row.results?.[index]
-  const name = item?.name || `证明_${row.title || ''}.pdf`
+  const name = item?.name || `${documentType.noun}_${row.title || ''}.pdf`
   if (!canPreviewFile(name)) {
     downloadResult(row, index, name)
     return
   }
-  const base = `/api/certificates/${row.id}/result/${index}`
+  const base = `/api${documentType.api}/${row.id}/result/${index}`
   resultViewer.url = base
   resultViewer.downloadUrl = `${base}?download=1`
   resultViewer.fileName = name
@@ -587,8 +586,8 @@ async function downloadResult(row, index, name) {
   try {
     await runDownload(`cert-${row.id}-${index}`, (onProgress) =>
       downloadFile(
-        `/api/certificates/${row.id}/result/${index}?download=1`,
-        name || `${row.title || '证明'}_成品`,
+        `/api${documentType.api}/${row.id}/result/${index}?download=1`,
+        name || `${row.title || documentType.noun}_成品`,
         onProgress
       )
     )
@@ -602,8 +601,8 @@ async function downloadResultsZip(row) {
   try {
     await runDownload(`cert-zip-${row.id}`, (onProgress) =>
       downloadFile(
-        `/api/certificates/${row.id}/results/zip`,
-        `${row.title || '证明'}_成品.zip`,
+        `/api${documentType.api}/${row.id}/results/zip`,
+        `${row.title || documentType.noun}_成品.zip`,
         onProgress
       )
     )
@@ -617,8 +616,8 @@ async function downloadAttachmentsZip(row) {
   try {
     await runDownload(`cert-zip-${row.id}`, (onProgress) =>
       downloadFile(
-        `/api/certificates/${row.id}/attachments/zip`,
-        `${row.title || '证明'}_依据.zip`,
+        `/api${documentType.api}/${row.id}/attachments/zip`,
+        `${row.title || documentType.noun}_依据.zip`,
         onProgress
       )
     )

@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 class CertificateRequestResponse(BaseModel):
     """证明申请响应体"""
     id: int
+    kind: str = "certificate"
     student_id: int
     student_name: Optional[str] = None
     student_no: Optional[str] = None

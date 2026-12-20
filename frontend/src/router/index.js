@@ -168,6 +168,12 @@ const routes = [
     meta: { title: '证明开具', activeMenu: '/service', backTo: '/service', backTitle: '办事中心', studentOnly: true }
   },
   {
+    path: '/submission',
+    name: 'Submission',
+    component: () => import('@/views/Submission.vue'),
+    meta: { title: '报送盖章', activeMenu: '/service', backTo: '/service', backTitle: '办事中心', studentOnly: true }
+  },
+  {
     path: '/about',
     name: 'About',
     component: () => import('@/views/About.vue'),

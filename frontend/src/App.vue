@@ -64,7 +64,7 @@ const badgeStore = useBadgeStore()
 // 会用到扫描处理的页面：首页、办件页（办事中心及其四个办件表单）、投票收集页、
 // 收集分享页。进去一次就试一次后台静默预加载（已缓存 / 正在下载会直接跳过）。
 const SCAN_PRELOAD_ROUTES = new Set([
-  'Dashboard', 'ServiceCenter', 'LeaveApply', 'EvPass', 'Feedback', 'Certificate', 'Vote'
+  'Dashboard', 'ServiceCenter', 'LeaveApply', 'EvPass', 'Feedback', 'Certificate', 'Submission', 'Vote'
 ])
 
 function preloadForRoute() {

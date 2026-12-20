@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import (
     CertificateRequest,
+    SubmissionRequest,
     ChangeRequest,
     EvPassRequest,
     ExportRequest,
@@ -69,6 +70,17 @@ _TYPE_META = {
     },
     "certificate": {
         "name": "证明开具",
+        "status_labels": {
+            "pending": ("待受理", "warning"),
+            "accepted": ("已受理", "primary"),
+            "correcting": ("待补正", "warning"),
+            "approved": ("已通过", "success"),
+            "rejected": ("已驳回", "danger"),
+            "revoked": ("已撤销", "info"),
+        },
+    },
+    "submission": {
+        "name": "报送盖章",
         "status_labels": {
             "pending": ("待受理", "warning"),
             "accepted": ("已受理", "primary"),
@@ -252,6 +264,32 @@ def _submitted_items(
             "reviewer_name": row.reviewer_name,
             "reason": row.reject_reason,
             "detail_url": "/certificate?tab=record",
+        })
+
+    # ---- 4. 报送盖章 ----
+    for row in (
+        db.query(SubmissionRequest)
+        .join(Student, SubmissionRequest.student_id == Student.id)
+        .filter(Student.student_no == sno)
+        .order_by(SubmissionRequest.created_at.desc())
+        .all()
+    ):
+        label, tag = _status_info("submission", row.status)
+        items.append({
+            "id": row.id,
+            "type": "submission",
+            "type_name": _type_name("submission"),
+            "title": row.title or "报送盖章",
+            "applicant_name": row.student.name if row.student else "",
+            "applicant_no": row.student.student_no if row.student else "",
+            "status": row.status,
+            "status_label": label,
+            "status_type": tag,
+            "created_at": _fmt(row.created_at),
+            "updated_at": _fmt(row.reviewed_at),
+            "reviewer_name": row.reviewer_name,
+            "reason": row.reject_reason,
+            "detail_url": "/submission?tab=record",
         })
 
     # ---- 5. 导出申请（班委及以上才能提交）----
@@ -469,6 +507,33 @@ def get_involved(
                 "reviewer_name": row.reviewer_name,
                 "reason": row.reject_reason,
                 "detail_url": "/review?tab=certificate",
+            })
+
+    # ---- 4. 报送盖章（管理员）----
+    if is_admin:
+        for row in (
+            db.query(SubmissionRequest)
+            .filter(SubmissionRequest.reviewer_no == sno)
+            .order_by(SubmissionRequest.reviewed_at.desc())
+            .all()
+        ):
+            label, tag = _status_info("submission", row.status)
+            name = row.student.name if row.student else ""
+            items.append({
+                "id": row.id,
+                "type": "submission",
+                "type_name": _type_name("submission"),
+                "title": f"{name}：{row.title or '报送盖章'}",
+                "applicant_name": name,
+                "applicant_no": row.student.student_no if row.student else "",
+                "status": row.status,
+                "status_label": label,
+                "status_type": tag,
+                "created_at": _fmt(row.created_at),
+                "updated_at": _fmt(row.reviewed_at),
+                "reviewer_name": row.reviewer_name,
+                "reason": row.reject_reason,
+                "detail_url": "/review?tab=submission",
             })
 
     # ---- 5. 导出申请（管理员审批）----

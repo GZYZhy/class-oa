@@ -33,7 +33,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { fetchBlob, saveBlob, blobErrorDetail } from '@/utils/download'
 const props = defineProps({ kind: { type: String, required: true }, filters: { type: Object, default: () => ({}) }, disabled: Boolean })
-const labels = { change:'信息修改申请', leave:'请假申请', evpass:'电动车通行证补办', certificate:'证明开具', signphoto:'签字图查看申请', archive:'完整档案查看申请', export:'学生信息导出申请', feedback:'意见反馈' }
+const labels = { change:'信息修改申请', leave:'请假申请', evpass:'电动车通行证补办', certificate:'证明开具', submission:'报送盖章', signphoto:'签字图查看申请', archive:'完整档案查看申请', export:'学生信息导出申请', feedback:'意见反馈' }
 const visible = ref(false), busy = ref(false), finished = ref(false), error = ref('')
 const exportKind = ref(''), scope = ref('current'), since = ref(''), until = ref(''), attachments = ref(false)
 const loaded = ref(0), total = ref(0), received = ref(false)

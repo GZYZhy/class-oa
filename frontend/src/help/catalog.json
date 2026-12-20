@@ -218,10 +218,26 @@
     "tabs": []
   },
   {
+    "id": "submission",
+    "group": "办事中心",
+    "title": "报送盖章：提交与材料",
+    "route": "/submission",
+    "tabs": []
+  },
+  {
     "id": "certificate-records",
     "group": "办事中心",
     "title": "证明开具：记录与办理进度",
     "route": "/certificate",
+    "tabs": [
+      "我的申请"
+    ]
+  },
+  {
+    "id": "submission-records",
+    "group": "办事中心",
+    "title": "报送盖章：记录与办理进度",
+    "route": "/submission",
     "tabs": [
       "我的申请"
     ]
@@ -276,6 +292,15 @@
     "route": "/review",
     "tabs": [
       "证明开具"
+    ]
+  },
+  {
+    "id": "review-submission",
+    "group": "审核审批",
+    "title": "报送盖章办理",
+    "route": "/review",
+    "tabs": [
+      "报送盖章"
     ]
   },
   {
@@ -629,6 +654,14 @@
     "id": "api-export-requests-b24779",
     "group": "API 参考",
     "title": "学生信息导出",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-submissions-7bdb4d",
+    "group": "API 参考",
+    "title": "报送盖章",
     "route": "/dashboard",
     "tabs": [],
     "generated": "api"

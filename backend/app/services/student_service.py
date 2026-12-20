@@ -5,7 +5,7 @@ from sqlalchemy import String, cast, func, or_
 from sqlalchemy.orm import Session
 
 from ..database import month_day_expr
-from ..models import CertificateRequest, EvPassRequest, Student
+from ..models import DocumentRequest, EvPassRequest, Student
 from ..schemas import StudentCreate, StudentUpdate
 from .about_service import get_settings as get_about_settings, parse_order as parse_about_order
 
@@ -581,7 +581,7 @@ def delete_student(db: Session, student_id: int, commit: bool = True) -> bool:
         from .material_check_service import delete_material_versions
         delete_material_versions(db, "ev_pass_form", ev_ids)
         delete_material_versions(db, "ev_promise", ev_ids)
-    db.query(CertificateRequest).filter(CertificateRequest.student_id == student_id).delete()
+    db.query(DocumentRequest).filter(DocumentRequest.student_id == student_id).delete()
     db.query(EvPassRequest).filter(EvPassRequest.student_id == student_id).delete()
     db.delete(db_student)
     if commit:

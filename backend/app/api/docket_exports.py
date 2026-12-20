@@ -52,6 +52,7 @@ def export_dockets(
         "leave",
         "evpass",
         "certificate",
+        "submission",
         "signphoto",
         "archive",
         "export",

@@ -13,6 +13,7 @@ from ..database import get_db
 from ..models import (
     ArchiveViewRequest,
     CertificateRequest,
+    SubmissionRequest,
     ChangeRequest,
     EvPassRequest,
     ExportRequest,
@@ -65,6 +66,7 @@ def get_badges(user: User = Depends(get_current_user), db: Session = Depends(get
         "evpass": 0,
         "export": 0,
         "certificate": 0,
+        "submission": 0,
         "signphoto": 0,
         "archive": 0,
     }
@@ -77,6 +79,7 @@ def get_badges(user: User = Depends(get_current_user), db: Session = Depends(get
         review_tabs["export"] = _count(db, ExportRequest, "pending")
         # 证明开具：管理员审批
         review_tabs["certificate"] = _count(db, CertificateRequest, ADMIN_TODO)
+        review_tabs["submission"] = _count(db, SubmissionRequest, ADMIN_TODO)
         # 签字查看申请：管理员审批
         review_tabs["signphoto"] = _count(db, SignPhotoRequest, "pending")
         # 完整档案查看申请：管理员审批

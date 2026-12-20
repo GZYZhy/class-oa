@@ -10,7 +10,8 @@
     "test": "node tests/render.mjs && node tests/cdn.mjs && node tests/scan-original.mjs && node tests/inject.mjs && node tests/maintenance.mjs && node tests/help.mjs && node tests/footer.mjs && node tests/attendance-schedule.mjs && cd .. && node scripts/test_wiki_export.mjs",
     "prebuild": "node scripts/scan-assets.mjs && node scripts/help.mjs",
     "predev": "node scripts/scan-assets.mjs && node scripts/help.mjs",
-    "test:scanner": "node tests/scanner-browser.mjs"
+    "test:scanner": "node tests/scanner-browser.mjs",
+    "test:documents": "node tests/documents-browser.mjs"
   },
   "dependencies": {
     "@aiif/docscan": "0.1.1",

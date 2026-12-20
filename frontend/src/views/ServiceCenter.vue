@@ -49,6 +49,20 @@
           </div>
         </router-link>
 
+        <!-- 报送盖章 -->
+        <router-link to="/submission" class="service-card">
+          <div class="service-icon certificate-icon">
+            <el-icon><Document /></el-icon>
+          </div>
+          <div class="service-info">
+            <h4 class="service-title">报送盖章</h4>
+            <p class="service-desc">协助向上级单位报送材料或申请加盖公章</p>
+          </div>
+          <div class="service-arrow">
+            <el-icon><ArrowRight /></el-icon>
+          </div>
+        </router-link>
+
         <!-- 意见反馈 -->
         <router-link to="/feedback" class="service-card">
           <div class="service-icon feedback-icon">

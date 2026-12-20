@@ -21,6 +21,7 @@ GET /api/certificates/my
 | 字段路径 | 类型 | 必需 | 说明 / 约束 |
 | --- | --- | --- | --- |
 | `[].id` | integer | 是 | — |
+| `[].kind` | string | 否 | 默认：`"certificate"` |
 | `[].student_id` | integer | 是 | — |
 | `[].student_name` | string / null | 否 | — |
 | `[].student_no` | string / null | 否 | — |
@@ -68,6 +69,7 @@ GET /api/certificates
 | 字段路径 | 类型 | 必需 | 说明 / 约束 |
 | --- | --- | --- | --- |
 | `[].id` | integer | 是 | — |
+| `[].kind` | string | 否 | 默认：`"certificate"` |
 | `[].student_id` | integer | 是 | — |
 | `[].student_name` | string / null | 否 | — |
 | `[].student_no` | string / null | 否 | — |
@@ -125,6 +127,7 @@ POST /api/certificates
 | 字段路径 | 类型 | 必需 | 说明 / 约束 |
 | --- | --- | --- | --- |
 | `id` | integer | 是 | — |
+| `kind` | string | 否 | 默认：`"certificate"` |
 | `student_id` | integer | 是 | — |
 | `student_name` | string / null | 否 | — |
 | `student_no` | string / null | 否 | — |
@@ -228,6 +231,7 @@ PUT /api/certificates/{req_id}
 | 字段路径 | 类型 | 必需 | 说明 / 约束 |
 | --- | --- | --- | --- |
 | `id` | integer | 是 | — |
+| `kind` | string | 否 | 默认：`"certificate"` |
 | `student_id` | integer | 是 | — |
 | `student_name` | string / null | 否 | — |
 | `student_no` | string / null | 否 | — |
@@ -489,6 +493,7 @@ POST /api/certificates/{req_id}/attachments
 | 字段路径 | 类型 | 必需 | 说明 / 约束 |
 | --- | --- | --- | --- |
 | `id` | integer | 是 | — |
+| `kind` | string | 否 | 默认：`"certificate"` |
 | `student_id` | integer | 是 | — |
 | `student_name` | string / null | 否 | — |
 | `student_no` | string / null | 否 | — |

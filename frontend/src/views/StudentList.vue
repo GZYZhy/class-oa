@@ -2065,7 +2065,7 @@ function handleCaseChange(names) {
 /** 「详情」跳到审核审批页对应的 tab（各类办件的 tab 名与类型同名） */
 function goReviewTab(row) {
   detailVisible.value = false
-  const tab = ['change', 'leave', 'evpass', 'certificate', 'export', 'feedback']
+  const tab = ['change', 'leave', 'evpass', 'certificate', 'submission', 'export', 'feedback']
     .includes(row.type) ? row.type : 'change'
   router.push({ path: '/review', query: { tab } })
 }

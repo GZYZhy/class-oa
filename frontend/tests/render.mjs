@@ -2455,7 +2455,7 @@ console.log('\n▶ 办件下载按钮：慢网络下显示百分比，与其他�
   const reads = (p) => readFileSync(`${ROOT}${p}`, 'utf8')
   const apis = {
     '/src/api/leave.js': ['export function downloadLeavePdf(id, onProgress)'],
-    '/src/api/certificate.js': ['export function downloadCertificateResult(id, index = 0, onProgress)'],
+    '/src/api/certificate.js': ['function downloadCertificateResult(id, index = 0, onProgress)'],
     '/src/api/feedback.js': ['export function downloadFeedbackAttachment(feedbackId, index, onProgress)']
   }
   for (const [p, sigs] of Object.entries(apis)) {
@@ -2513,7 +2513,7 @@ console.log('\n▶ 办件下载按钮：慢网络下显示百分比，与其他�
   check(review.includes('openCertResultViewer(row, 0)') &&
     review.includes('openCertResultViewer(row, item.index)') &&
     review.includes(':download-url="certResultViewer.downloadUrl"') &&
-    review.includes("`/api/certificates/${row.id}/result/${index}`") &&
+    review.includes("`/api${documentTypeFor(row).api}/${row.id}/result/${index}`") &&
     review.includes('canPreviewFile(name)'),
   '审核页：证明成品先预览（压缩包直接下），下载带 download=1')
   check(!review.includes('apiDownloadLeavePdf') &&
@@ -2809,6 +2809,16 @@ console.log('\n▶ 请假与电动车：承诺语照抄表上原话，各加一�
     qh.includes('2026001'), '弹窗打开就是签名板，签名人和学号都对')
   check(!qw.some((w) => /Failed to resolve (component|directive)/.test(w)),
     '快捷手签没有未解析的组件/指令')
+}
+
+console.log('\n▶ 报送盖章：复用表单并显示独立文案')
+{
+  const { html } = await render('/src/views/Certificate.vue', {}, { kind: 'submission' })
+  const text = stripComments(html)
+  for (const label of ['班级协助向上级单位报送材料或申请加盖上级单位公章，如竞赛材料等', '申请报送', '报送事项', '报送单位', '描述与要求', '备注', '依据/范本', '如：xx学院学生工作部']) {
+    check(text.includes(label), `报送表单显示：${label}`)
+  }
+  check(!text.includes('证明标题') && !text.includes('收文单位') && !text.includes('证明正文'), '报送表单不残留证明字段名')
 }
 
 console.log('\n▶ 三个办件的顶部说明：办件详情、提交材料、办结材料一套写法')
@@ -4639,7 +4649,7 @@ console.log('\n▶ 审核页：受理环节 —— 没受理审批按钮是灰�
   // 已通过和已驳回合在「已办结」里（谁都不用再动手）：具体是哪个状态看行上的 tag，
   // 不靠筛选按钮一个个摆出来（原来五个状态各占一个，一排按钮占掉半条工具栏）
   for (const v of ['leaveStatus', 'evPassStatus', 'certificateStatus']) {
-    check(new RegExp(`const ${v} = ref\\(''\\)`).test(src), `${v} 默认停在「全部」档`)
+    check((v === 'certificateStatus' ? src.includes("const certificateStatus = documentField('status')") && src.includes("certificate: { status: '',") && src.includes("submission: { status: '',") : new RegExp(`const ${v} = ref\\(''\\)`).test(src)), `${v} 默认停在「全部」档`)
   }
   // 逐块断，不整个文件数按钮：「已通过」「已驳回」这几个词在信息修改、导出申请那几个
   // tab 里也有（那些办件没有受理环节，该留的留着），整个文件数会数到别人身上
@@ -4656,7 +4666,7 @@ console.log('\n▶ 审核页：受理环节 —— 没受理审批按钮是灰�
   // 打开材料即受理：不 await（别让网络拖慢预览）、出错静默（管理员只是想看眼材料，
   // 不该因为已被别人审掉就弹红条）。显式的「受理」按钮是兜底
   const auto = src.match(
-    /if \(userStore\.isAdmin\) accept\w+\(row\.id\)\.then\(fetch\w+List\)\.catch\(\(\) => \{\}\)/g) || []
+    /if \(userStore\.isAdmin\) (?:documentApiFor\(row\)\.)?accept\w+\(row\.id\)\.then\(fetch\w+List\)\.catch\(\(\) => \{\}\)/g) || []
   check(auto.length === 3, '三个预览函数各顺手受理一次，且不阻塞、出错静默')
   // 受理、撤回受理、退回补正这三件套收在一个工厂里：三个办件的动作逐字一样，
   // 抄三遍就是三次各写各的漂移机会（各自那个接口按办件传进去）
@@ -4665,10 +4675,10 @@ console.log('\n▶ 审核页：受理环节 —— 没受理审批按钮是灰�
     (src.match(/keyPrefix: '/g) || []).length === 3,
     '受理三件套只有一份实现，三个办件各自调一次（key 前缀区分实体）')
   for (const fn of ['accept', 'unaccept', 'correct']) {
-    check((src.match(new RegExp(`\\b${fn}: ${fn}\\w+`, 'g')) || []).length === 3,
+    check((src.match(new RegExp(`\\b${fn}: ${fn}\\w+`, 'g')) || []).length === 2 && src.includes(`${fn}: (id, ${fn === 'correct' ? 'reason, row' : 'row'}) => documentApiFor(row).${fn}Certificate`),
       `三个办件各自接下自己的 ${fn} 接口（接错一家就是给请假调证明的接口）`)
   }
-  check((src.match(/correct\(row\.id, value\.trim\(\)\)/g) || []).length === 1 &&
+  check((src.match(/correct\(row\.id, value\.trim\(\), row\)/g) || []).length === 1 &&
     src.includes('请写清楚要补什么'),
     '退回补正带着理由提交（理由要通知给申请人，空的不让交）')
 
@@ -4706,6 +4716,14 @@ console.log('\n▶ 审核页：受理环节 —— 没受理审批按钮是灰�
       name: '证明', tab: 'certificate', listRef: 'certificateList',
       row: (o) => ({
         id: 1, student_name: '己', student_no: '2024000006', title: '在读证明',
+        recipient: '某某公司', status: 'pending', attachments: [{ name: 'basis.png' }],
+        correction_reason: '', created_at: '2026-10-12 09:00', ...o
+      })
+    },
+    {
+      name: '报送盖章', tab: 'submission', listRef: 'certificateList',
+      row: (o) => ({
+        kind: 'submission', id: 2, student_name: '己', student_no: '2024000006', title: '竞赛材料报送',
         recipient: '某某公司', status: 'pending', attachments: [{ name: 'basis.png' }],
         correction_reason: '', created_at: '2026-10-12 09:00', ...o
       })
@@ -4886,7 +4904,7 @@ console.log('\n▶ 待办口径：红点、删学生拦截、状态名与状态�
     '未办结比待办多一个待补正（那种单子在等申请人，管理端不催它）')
 
   const badges = be('api/badges.py')
-  check((badges.match(/_count\(db, \w+, ADMIN_TODO\)/g) || []).length === 3,
+  check((badges.match(/_count\(db, \w+, ADMIN_TODO\)/g) || []).length === 4,
     '三个办件的红点数的是 ADMIN_TODO（已受理未审批的也得进红点）')
   check(!/_count\(db, (LeaveRequest|EvPassRequest|CertificateRequest), "pending"\)/.test(badges),
     '没有哪个办件还在数裸 "pending" —— 那样写的红点会在受理那一刻凭空少一个')
@@ -4896,7 +4914,7 @@ console.log('\n▶ 待办口径：红点、删学生拦截、状态名与状态�
     students.indexOf('for model, belongs, label, statuses'))
   const blocks = blockers.split(/\n(?=        \()/).map((s) => s.trim())
   const blockOf = (model) => blocks.find((s) => s.includes(`${model},`)) || ''
-  for (const m of ['LeaveRequest', 'CertificateRequest', 'EvPassRequest']) {
+  for (const m of ['LeaveRequest', 'CertificateRequest', 'SubmissionRequest', 'EvPassRequest']) {
     check(blockOf(m).endsWith('UNFINISHED),'),
       `删学生拦得住没办结的${m}（已受理、待补正的都算没办结，不然那些待办没人收尾）`)
   }
@@ -4908,7 +4926,7 @@ console.log('\n▶ 待办口径：红点、删学生拦截、状态名与状态�
 
   const ws = be('api/workspace.py')
   for (const label of ['待受理', '已受理', '待补正']) {
-    check((ws.match(new RegExp(`\\("${label}", "\\w+"\\)`, 'g')) || []).length === 3,
+    check((ws.match(new RegExp(`\\("${label}", "\\w+"\\)`, 'g')) || []).length === 4,
       `「我提交的」里三个办件都认得「${label}」（漏一档就把英文状态名直接显示给学生）`)
   }
 }
@@ -6734,7 +6752,7 @@ console.log('\n▶ 标题行与搜索：投票、学生、考勤、成绩、审�
   // 后端七个列表接口都得收下这三项，少一个那个 tab 就会「搜了没反应」
   for (const file of ['leaves', 'ev_passes', 'certificates', 'change_requests',
                       'sign_photos', 'exports', 'feedback']) {
-    const py = src(`/../backend/app/api/${file}.py`)
+    const py = src(`/../backend/app/api/${file === 'certificates' ? 'document_requests' : file}.py`)
     check(/keyword: str \| None = Query\(None, description="按提交人姓名或学号模糊搜索"\)/
       .test(py), `${file} 接收 keyword`)
     check(/created_between\((query|q), \w+\.created_at, start, end\)/.test(py),
@@ -8010,7 +8028,7 @@ console.log('\n▶ 审核审批：各 tab 默认停在「全部」')
   const src = readFileSync(`${ROOT}src/views/Review.vue`, 'utf8')
   for (const name of ['changeStatus', 'leaveStatus', 'evPassStatus', 'certificateStatus',
     'signStatus', 'archiveStatus', 'exportStatus', 'feedbackStatus']) {
-    check(new RegExp(`const ${name} = ref\\(''\\)`).test(src),
+    check((name === 'certificateStatus' ? src.includes("const certificateStatus = documentField('status')") && src.includes("certificate: { status: '',") && src.includes("submission: { status: '',") : new RegExp(`const ${name} = ref\\(''\\)`).test(src)),
       `${name} 默认全部，而不是待审核/未读`)
   }
 }

@@ -1601,7 +1601,7 @@ async def extract_watermark_from_pdf(
     # 所以按「先公告、查不到再导出」兜底。几张表都不能互相兜底
     from ..models import (
         Announcement,
-        CertificateRequest,
+        DocumentRequest,
         Collection,
         EvPassRequest,
         ExportRequest,
@@ -1658,8 +1658,8 @@ async def extract_watermark_from_pdf(
         and source_code == TOKEN_SOURCE_CERTIFICATE
     ):
         cert_row = (
-            db.query(CertificateRequest)
-            .filter(CertificateRequest.id == parsed["file_id"])
+            db.query(DocumentRequest)
+            .filter(DocumentRequest.id == parsed["file_id"])
             .first()
         )
     if (
@@ -1782,9 +1782,9 @@ async def extract_watermark_from_pdf(
     elif cert_row:
         # 证明这条申请下有两类 PDF：管理员上传的成品、学生传的依据/范本，
         # 都是 certificate_requests.id，溯源到「哪一单」就够了
-        source_type = "certificate"
+        source_type = cert_row.kind
         who = cert_row.student.name if cert_row.student else "（学生已删除）"
-        file_title = f"{who}的证明申请「{cert_row.title or '未命名'}」"
+        file_title = f"{who}的{'报送盖章' if cert_row.kind == 'submission' else '证明'}申请「{cert_row.title or '未命名'}」"
         export_type = None
         export_scope = None
         export_status = None
@@ -1874,7 +1874,7 @@ async def extract_watermark_from_pdf(
     # 电动车申请表与承诺书同样写下发行（evpass_apply / evpass_promise），复印件仍按设计
     # 不写日志，照旧要说明白，否则管理员会以为「核不到=有问题」。
     MATERIAL_LOG_SOURCES = {
-        "certificate", "leave_proof", "leave", "evpass_license", "student_remark",
+        "certificate", "submission", "leave_proof", "leave", "evpass_license", "student_remark",
     }
     if source_type in MATERIAL_LOG_SOURCES:
         message = (

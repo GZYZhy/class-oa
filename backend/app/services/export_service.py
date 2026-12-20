@@ -35,7 +35,7 @@ from reportlab.platypus import (
 )
 from sqlalchemy.orm import Session
 
-from ..models import CertificateRequest, ChangeRequest, EvPassRequest, LeaveRequest
+from ..models import CertificateRequest, SubmissionRequest, ChangeRequest, EvPassRequest, LeaveRequest
 from ..models.student import Student
 from ..utils.pdf_kit import _Paragraph, _register_family, _style, _title_font
 from ..utils.student_fields import FIELD_GROUPS, FIELD_MAP, field_label
@@ -514,6 +514,8 @@ def student_dockets(db: Session, student: Student) -> list[dict]:
         CertificateRequest.student_id == student.id
     ).all():
         rows.append(_docket("证明开具", cert.title or "开具证明", cert))
+    for item in db.query(SubmissionRequest).filter(SubmissionRequest.student_id == student.id):
+        rows.append(_docket("报送盖章", item.title or "申请报送", item))
 
     for change in db.query(ChangeRequest).filter(
         ChangeRequest.student_no == student.student_no
