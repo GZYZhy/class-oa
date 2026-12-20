@@ -165,8 +165,8 @@ async function render(path, extraComponents = {}, props = {}) {
  * 临时文件写在**原组件同一个目录**，它里面的 `@/` 别名和相对导入才照旧解析。
  */
 let seq = 0
-async function renderPatched(relPath, marker, replacement, extraComponents = {}) {
-  return renderPatchedMany(relPath, [[marker, replacement]], extraComponents)
+async function renderPatched(relPath, marker, replacement, extraComponents = {}, props = {}) {
+  return renderPatchedMany(relPath, [[marker, replacement]], extraComponents, props)
 }
 
 /**
@@ -176,7 +176,7 @@ async function renderPatched(relPath, marker, replacement, extraComponents = {})
  * 每处都必须是唯一的（String.replace 只换第一处），找不到就抛 —— 源码改了这段，
  * 报错是提醒，不是故障。
  */
-async function renderPatchedMany(relPath, patches, extraComponents = {}) {
+async function renderPatchedMany(relPath, patches, extraComponents = {}, props = {}) {
   let src = readFileSync(`${ROOT}${relPath}`, 'utf8')
   for (const [marker, replacement] of patches) {
     if (!src.includes(marker)) throw new Error(`${relPath} 里找不到要替换的那段：${marker}`)
@@ -187,7 +187,7 @@ async function renderPatchedMany(relPath, patches, extraComponents = {}) {
   const tmp = `${ROOT}${dir}/${file}`
   writeFileSync(tmp, src, 'utf8')
   try {
-    return await render(`${dir}/${file}`, extraComponents)
+    return await render(`${dir}/${file}`, extraComponents, props)
   } finally {
     unlinkSync(tmp)
   }
@@ -2837,6 +2837,30 @@ console.log('\n▶ 报送盖章：复用表单并显示独立文案')
     check(text.includes(label), `报送表单显示：${label}`)
   }
   check(!text.includes('证明标题') && !text.includes('收文单位') && !text.includes('证明正文'), '报送表单不残留证明字段名')
+
+  const approved = {
+    id: 2, title: '竞赛材料报送', recipient: 'xx学院学生工作部', status: 'approved',
+    attachments: [], results: [{ index: 0, name: '盖章材料.pdf' }],
+    created_at: '2026-12-18 12:00:00'
+  }
+  const renderResults = async (kind) => {
+    const { html: resultHtml } = await renderPatchedMany('/src/views/Certificate.vue', [
+      ["const activeTab = ref('apply')", "const activeTab = ref('mine')"],
+      ['const list = ref([])', `const list = ref(${JSON.stringify([approved])})`]
+    ], {}, { kind })
+    return stripComments(resultHtml)
+  }
+  const buttonLabels = (html) =>
+    [...html.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)]
+      .map((match) => match[1].replace(/<[^>]+>/g, '').trim())
+  const submissionResult = await renderResults('submission')
+  const submissionButtons = buttonLabels(submissionResult)
+  check(submissionButtons.includes('办结材料') && !submissionButtons.includes('查看报送材料'),
+    '报送盖章的成品入口显示「办结材料」')
+  const certificateResult = await renderResults('certificate')
+  const certificateButtons = buttonLabels(certificateResult)
+  check(certificateButtons.includes('查看证明') && !certificateButtons.includes('办结材料'),
+    '证明开具的成品入口仍显示「查看证明」')
 }
 
 console.log('\n▶ 三个办件的顶部说明：办件详情、提交材料、办结材料一套写法')
@@ -6927,6 +6951,8 @@ console.log('\n▶ 签到：点名与签到合成一张列表')
     '操作列固定右侧，手机与平板竖屏都收窄并收进「更多」下拉')
   check(pageSrc.includes('const compactOps = useIsMobile(1100)'),
     '操作列单独用 1100 这一档：iPad 竖屏（810/820/834）摆不下三个按钮')
+  check(/@media \(max-width: 1100px\)[\s\S]{0,180}\.at-ops\s*\{[\s\S]*?display:\s*flex/.test(pageSrc),
+    '操作按钮的居中样式与 compactOps 使用同一个 1100px 断点')
   // 明细弹窗里的「导出明细」：只导当前这一场，不是列表页那一批
   const checkinDialogSrc = readFileSync(
     `${ROOT}src/components/CheckinDetailDialog.vue`, 'utf8')
