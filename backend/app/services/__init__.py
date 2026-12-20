@@ -96,6 +96,8 @@ from .webhook_service import webhook_targets
 from .inbox_service import settle_topic
 from .notify_service import Recipients, notify, recipients
 from .pdf_watermark_service import (
+    TOKEN_SOURCE_ATTENDANCE_SHEET,
+    TOKEN_SOURCE_CHECKIN_SHEET,
     TOKEN_SOURCE_ANNOUNCEMENT,
     TOKEN_SOURCE_CERTIFICATE,
     TOKEN_SOURCE_COLLECTION,
@@ -205,6 +207,8 @@ __all__ = [
     "notify",
     "recipients",
     "settle_topic",
+    "TOKEN_SOURCE_ATTENDANCE_SHEET",
+    "TOKEN_SOURCE_CHECKIN_SHEET",
     "TOKEN_SOURCE_ANNOUNCEMENT",
     "TOKEN_SOURCE_CERTIFICATE",
     "TOKEN_SOURCE_COLLECTION",

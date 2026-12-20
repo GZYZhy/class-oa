@@ -53,6 +53,7 @@ from ..schemas import (
     MyAttendanceListResponse,
 )
 from ..services import display_name, log_operation
+from ..services.material_check_service import delete_material_versions
 from ..services import attendance_import_service as ais
 from ..services.checkin_service import (
     CHECKIN_DIR,
@@ -75,9 +76,21 @@ from ..services.attendance_permission import (
 from ..services.list_filters import keyword_like
 from ..services.share_service import share_path
 from ..utils.links import full_url
-from .deps import committee_required, get_client_ip, get_current_student
+from .deps import committee_required, get_client_ip, get_current_student, admin_required
 
 router = APIRouter(prefix="/api/attendance", tags=["考勤记录"])
+
+
+@router.get("/{record_id}/pdf", response_class=Response, responses={200: {"content": {"application/pdf": {}}}}, summary="预览或下载本场考勤签字记录 PDF（仅管理员）")
+def attendance_sheet_pdf(
+    record_id: int,
+    download: bool = False,
+    user: User = Depends(admin_required),
+    db: Session = Depends(get_db),
+    ip: str = Depends(get_client_ip),
+):
+    from ..services.attendance_pdf_service import sheet_response
+    return sheet_response(db, "attendance_sheet", record_id, user, download, ip)
 
 # 状态的中文名。库里存的是英文枚举（present/absent/leave/late），页面和导出都显示中文。
 # 注意 late 只在「改某人状态」时才会出现，点名的创建接口不收它。
@@ -1202,6 +1215,7 @@ def batch_delete_attendance(
             AttendanceItem.record_id == record.id
         ).delete(synchronize_session=False)
         db.query(ScheduleAttendanceLink).filter_by(attendance_record_id=record.id).delete(synchronize_session=False)
+        delete_material_versions(db, "attendance_sheet", record.id)
         db.delete(record)
         if record.id in selected_record_ids:
             handled += 1
@@ -1858,6 +1872,7 @@ def delete_attendance(
         # 先删明细再删主记录：SQLite 默认不开外键约束，靠这里的顺序保证不留孤儿行
         db.query(AttendanceItem).filter(AttendanceItem.record_id == record_id).delete()
         db.query(ScheduleAttendanceLink).filter_by(attendance_record_id=record.id).delete(synchronize_session=False)
+        delete_material_versions(db, "attendance_sheet", record.id)
         db.delete(record)
         db.commit()
     return {"message": "已删除"}

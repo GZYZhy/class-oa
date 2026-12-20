@@ -4,6 +4,7 @@ import { createRouter, createMemoryHistory, RouterView } from 'vue-router'
 import ElementPlus from 'element-plus'
 import 'element-plus/dist/index.css'
 import '../../src/styles/main.css'
+import Attendance from '../../src/views/Attendance.vue'
 import Certificate from '../../src/views/Certificate.vue'
 import Submission from '../../src/views/Submission.vue'
 import Review from '../../src/views/Review.vue'
@@ -11,6 +12,7 @@ import { useUserStore } from '../../src/store/user'
 
 const router = createRouter({ history: createMemoryHistory(), routes: [
   { path: '/', component: { render: () => h('div') } },
+  { path: '/attendance', component: Attendance },
   { path: '/certificate', component: Certificate },
   { path: '/submission', component: Submission },
   { path: '/review', component: Review }

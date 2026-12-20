@@ -79,6 +79,7 @@ from ..services.share_service import share_path
 from ..services.rolling_checkin_service import rolling_receipt, validate_frame, sign_frame, frame_number, create_receipt, cookie_name
 from ..utils.links import full_url
 from .deps import (
+    admin_required,
     committee_required,
     get_client_ip,
     get_current_student,
@@ -86,6 +87,18 @@ from .deps import (
 )
 
 router = APIRouter(prefix="/api/checkins", tags=["签到"])
+
+
+@router.get("/{checkin_id}/pdf", response_class=Response, responses={200: {"content": {"application/pdf": {}}}}, summary="预览或下载本场考勤签字记录 PDF（仅管理员）")
+def attendance_sheet_pdf(
+    checkin_id: int,
+    download: bool = False,
+    user: User = Depends(admin_required),
+    db: Session = Depends(get_db),
+    ip: str = Depends(get_client_ip),
+):
+    from ..services.attendance_pdf_service import sheet_response
+    return sheet_response(db, "checkin_sheet", checkin_id, user, download, ip)
 
 # 出勤状态的中文名（与 api/attendance.py 的 STATUS_LABELS 同一口径）
 STATUS_LABELS = {"present": "到", "absent": "无应答", "leave": "请假", "late": "迟到"}
