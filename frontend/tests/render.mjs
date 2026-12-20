@@ -2655,19 +2655,37 @@ console.log('\n▶ 扫描处理：新增「仅矫正」，只做四角透视裁�
     '仅矫正提前返回，不进入彩色/灰度/黑白增强管线')
 }
 
+console.log('\n▶ 请假与电动车：材料入口收进详情窗')
+{
+  const src = readFileSync(`${ROOT}/src/views/Review.vue`, 'utf8')
+  const leaveTab = src.slice(src.indexOf('<!-- ============ 请假申请'), src.indexOf('<!-- ============ 电动车通行证'))
+  const evTab = src.slice(src.indexOf('<!-- ============ 电动车通行证'), src.indexOf('<!-- ============ 证明开具'))
+  check(leaveTab.includes('openLeaveDetail(row)') && !leaveTab.includes('viewLeaveProof(row)') && !leaveTab.includes('showBatchMembers'), '请假行只有详情入口，材料和成员入口已移入窗口')
+  check(evTab.includes('openEvDetail(row)') && !evTab.includes('viewEvLicense(row)') && !evTab.includes('openEvCopy('), '电动车行驶证和复印件入口已移入详情')
+  const base = { id: 1, student_name: '甲同学', student_no: '2026001', leave_type: '事假', reason: '竞赛', start_at: '2026-12-18 08:00', end_at: '2026-12-19 08:00', created_at: '2026-12-17 08:00', status: 'pending', proof_original_name: '参赛通知.pdf' }
+  const showLeave = async row => stripComments((await renderPatchedMany('/src/views/Review.vue', [
+    ['const leaveDetailVisible = ref(false)', 'const leaveDetailVisible = ref(true)'],
+    ['const leaveDetail = ref(null)', `const leaveDetail = ref(${JSON.stringify(row)})`]
+  ], { ElDialog: ElDialogStub })).html)
+  const single = await showLeave(base)
+  check(single.includes('参赛通知.pdf') && single.includes('竞赛') && !single.includes('成员详情（'), '单人详情显示请假信息及证明，不显示成员区')
+  const batch = await showLeave({ ...base, is_batch: true, count: 2, members: [{ student_no: '2026001', student_name: '甲同学' }, { student_no: '2026002', student_name: '乙同学' }] })
+  check(batch.includes('成员详情（2 人）') && batch.includes('乙同学') && batch.includes('2026002'), '只有批量代请显示完整成员姓名学号')
+}
+
 console.log('\n▶ 电动车审核：管理员按需生成行驶证复印件')
 {
   const review = readFileSync(`${ROOT}/src/views/Review.vue`, 'utf8')
   const backend = readFileSync(`${ROOT}/../backend/app/api/ev_passes.py`, 'utf8')
   // 按钮只给管理员、且要有行驶证；有单独留存的原图才弹小菜单选哪张
-  check(/v-if="userStore\.isAdmin && canCopyLicense\(row\) && row\.license_raw_name"/.test(review),
+  check(/v-if="userStore\.isAdmin && canCopyLicense\(evDetail\) && evDetail\.license_raw_name"/.test(review),
     '有扫描处理图与原图时出下拉菜单')
   check(review.includes('function canCopyLicense(row)') &&
     review.includes('.pdf$/i.test(row.license_original_name)'),
     '学生上传的是 PDF 行驶证时不给复印件按钮')
   check(review.includes('command="processed"') && review.includes('command="original"'),
     '菜单里能选扫描处理图或原图')
-  check(review.includes("@click=\"openEvCopy(row, 'original')\""),
+  check(review.includes("@click=\"openEvCopy(evDetail, 'original')\""),
     '只提交了原图时直接拿原图生成')
   check(review.includes('`/api/ev-passes/${row.id}/copy-pdf?source=${source}`'),
     '复印件走 copy-pdf 接口并带上所选来源')
@@ -5724,9 +5742,9 @@ console.log('\n▶ 上传前压缩：证明材料、证件照、签字图与附�
   check(/approveLeaveBatch\(row\.batch_no, payload\)/.test(reviewSrc),
     '整批通过把意见/签字一起送给整批接口')
   // 成员名单从 <br> 拼的纯文本换成卡片列表，人多时在弹窗里滚
-  check(/batch-member-grid/.test(reviewSrc) && /batchMembersVisible/.test(reviewSrc)
+  check(/batch-member-grid/.test(reviewSrc) && /leaveDetail\.is_batch/.test(reviewSrc)
     && !/confirmButtonText: '知道了'/.test(reviewSrc),
-  '批次成员名单用卡片弹窗，不是一堵纯文本')
+  '批次成员名单在请假详情内使用卡片，不是一堵纯文本')
   check(/proxy-batch/.test(leaveApiSrc) && /batches\/\$\{batchNo\}\/accept/.test(leaveApiSrc),
     '批量接口挂在 /leaves/batches 下')
 
