@@ -163,14 +163,14 @@
                       size="small"
                       @click="openResultViewer(row, 0)"
                     >
-                      查看{{ documentType.noun }}
+                      {{ documentType.resultAction }}
                     </el-button>
                     <el-dropdown
                       v-else-if="row.results?.length > 1"
                       trigger="click"
                     >
                       <el-button type="success" link size="small">
-                        查看{{ documentType.noun }}（{{ row.results.length }}）
+                        {{ documentType.resultAction }}（{{ row.results.length }}）
                       </el-button>
                       <template #dropdown>
                         <el-dropdown-menu>

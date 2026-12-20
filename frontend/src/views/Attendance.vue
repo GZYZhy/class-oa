@@ -991,9 +991,9 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-/* 窄屏固定列里只放「主操作 + 更多」，居中排一行：
+/* 与 compactOps 共用 1100px 断点：固定列收窄后，把「主操作 + 更多」居中排一行。
    el-dropdown 里那层按钮不是相邻的 el-button，自带外边距不生效，改用 gap */
-@media (max-width: 768px) {
+@media (max-width: 1100px) {
   .at-ops {
     display: flex;
     align-items: center;
