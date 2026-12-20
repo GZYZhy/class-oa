@@ -257,7 +257,7 @@
       </el-table>
       <template #footer>
         <!-- 只导这一次点名：抬头有日期/范围/应到实到，下面逐人状态 -->
-        <el-button v-if="userStore.isAdmin" :disabled="detailLoading || detailSaving || !detail.id" @click="previewRecordPdf">导出</el-button>
+        <el-button v-if="userStore.isAdmin" :disabled="detailLoading || detailSaving || !detail.id" @click="previewRecordPdf">导出签到表</el-button>
         <el-button :loading="detailExporting" @click="exportDetail">导出明细</el-button>
         <el-button @click="detailVisible = false">关闭</el-button>
       </template>
