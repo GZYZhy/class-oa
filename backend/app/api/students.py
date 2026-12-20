@@ -66,6 +66,7 @@ from ..services.student_import_service import (
     import_students,
     cleanup_expired_previews,
 )
+from .work_archive import reconcile_archive_accounts
 # 照片领域的规则（后缀白名单 / 大小上限 / 类型→列名 / 落盘与取回）只在
 # student_photo_service 里定义一份，单张上传、批量导入、修改申请三处共用
 from ..services.student_photo_service import (
@@ -479,6 +480,7 @@ def create_student_api(
         ip=ip,
     )
     db.commit()
+    reconcile_archive_accounts()
     return StudentCreateResponse(
         message="新增成功，登录账号已开通，首次登录需修改密码",
         student=student_response(created, user.role or "student"),
@@ -801,6 +803,7 @@ def delete_student_api(
     delete_student(db, student_id, commit=False)
     log_operation(db, user, "删除学生", target=target, detail="已注销登录账号", ip=ip)
     db.commit()
+    reconcile_archive_accounts()
 
     # 提交成功后再删文件，中途失败也不会两头空
     for name in photo_names:
@@ -954,6 +957,7 @@ def import_excel_confirm(
 
     try:
         result = import_students(db, preview, user, ip)
+        reconcile_archive_accounts()
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"导入失败：{e}")
     finally:
@@ -1150,6 +1154,7 @@ def delete_students_batch(
         )
 
     db.commit()
+    reconcile_archive_accounts()
 
     # 提交成功后删文件
     for name in deleted_photos:

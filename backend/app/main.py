@@ -192,6 +192,17 @@ def init_about_settings() -> None:
 init_about_settings()
 
 
+def init_archive_accounts() -> None:
+    """可选的 Quantum 账号对齐失败不阻塞 OA 启动。"""
+    from .api.work_archive import reconcile_archive_accounts
+
+    if reconcile_archive_accounts():
+        print("[初始化] 工作存档账号列表已与 OA 对齐", flush=True)
+
+
+init_archive_accounts()
+
+
 def warn_captcha_mode() -> None:
     """人机验证方式配错时提示一句
 

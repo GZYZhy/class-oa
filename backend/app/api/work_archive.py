@@ -7,6 +7,7 @@ from urllib.request import Request, urlopen
 
 from fastapi import APIRouter, Depends, HTTPException, Request as HTTPRequest, Response
 
+from ..database import SessionLocal
 from ..models import User
 from .deps import get_current_user, is_admin, is_committee
 
@@ -39,6 +40,72 @@ def _groups(user: User) -> list[str]:
     if _is_archive_admin(user):
         groups.append('archive-admin')
     return groups
+
+
+def _sync_call(path: str, *, method='GET', body=None, allow_conflict=False):
+    secret = os.getenv('OA_WORK_ARCHIVE_SYNC_SECRET', '')
+    if not secret:
+        raise RuntimeError('未配置存档账号同步密钥')
+    base = os.getenv('OA_WORK_ARCHIVE_GATEWAY', 'http://127.0.0.1:5188').rstrip('/')
+    data = None if body is None else json.dumps(body).encode()
+    request = Request(
+        base + '/work-files/_sync' + path, data=data, method=method,
+        headers={
+            'X-OA-Archive-Sync': secret,
+            'Content-Type': 'application/json',
+        },
+    )
+    try:
+        with urlopen(request, timeout=3) as response:
+            raw = response.read()
+            return json.loads(raw) if raw else None
+    except HTTPError as exc:
+        if allow_conflict and exc.code in (404, 409):
+            return None
+        raise RuntimeError(f'存档账号同步请求失败：{exc.code}') from exc
+
+
+def reconcile_archive_accounts() -> bool:
+    """以 OA 用户表为准对齐 Quantum 账号与角色组；可选服务异常不阻塞 OA。"""
+    if not _enabled() or not os.getenv('OA_WORK_ARCHIVE_SYNC_SECRET'):
+        return False
+    db = SessionLocal()
+    try:
+        desired = {
+            _archive_username(user): user
+            for user in db.query(User).filter(User.is_bootstrap.is_(False)).all()
+        }
+        remote = _sync_call('/api/users')
+        if not isinstance(remote, list):
+            return False
+        remote_names = set()
+        for account in remote:
+            username = account.get('username')
+            if not username or username == 'anonymous':
+                continue
+            remote_names.add(username)
+            if username not in desired:
+                _sync_call(
+                    '/api/users?' + urlencode({'username': username}),
+                    method='DELETE', allow_conflict=True,
+                )
+        for username, user in desired.items():
+            if username not in remote_names:
+                _sync_call(
+                    '/api/users', method='POST',
+                    body={'data': {'username': username, 'loginMethod': 'proxy'}},
+                    allow_conflict=True,
+                )
+            _sync_call(
+                '/api/access/user-groups', method='PUT',
+                body={'user': username, 'groups': _groups(user)},
+            )
+        return True
+    except Exception as exc:
+        print(f'[工作存档] 账号暂未同步：{exc}', flush=True)
+        return False
+    finally:
+        db.close()
 
 
 @router.get('/identity', include_in_schema=False)
@@ -84,6 +151,7 @@ def prepare_archive(
     if not _is_archive_admin(user):
         return {'archive_admin': False}
 
+    reconcile_archive_accounts()
     cookie = request.headers.get('cookie', '')
     # 这次请求会通过代理创建 Quantum 账号并同步 archive-admin 组。
     user_query = urlencode({'username': 'self'})

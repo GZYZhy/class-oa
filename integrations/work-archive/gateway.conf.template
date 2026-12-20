@@ -32,6 +32,18 @@ server {
     location ~ ^/work-files/(dav|share)(/|$) { return 404; }
     location ~ ^/work-files/public(?:$|/(?!(?:static/|api/settings/(?:user-defaults|sidebar-link-defaults|tool-access-defaults|share-defaults)$))) { return 404; }
     location ~ ^/work-files/api/(public|shares?|auth/(?:token|signup|webauthn))(/|$) { return 404; }
+    location /work-files/_sync/ {
+        if ($http_x_oa_archive_sync != "${ARCHIVE_SYNC_SECRET}") { return 403; }
+        rewrite ^/work-files/_sync/(.*)$ /work-files/$1 break;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Archive-User "${ARCHIVE_SYNC_USER}";
+        proxy_set_header X-Archive-Groups "oa-member,oa-class,oa-committee,archive-admin";
+        proxy_set_header Authorization "";
+        proxy_set_header Cookie "";
+        proxy_hide_header Set-Cookie;
+        proxy_pass http://quantum:8080;
+    }
     location /work-files/ {
         if ($archive_unsafe_args) { return 400; }
         if ($archive_cross_origin_write) { return 403; }
