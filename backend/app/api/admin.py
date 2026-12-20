@@ -123,6 +123,9 @@ from ..services.material_check_service import (
     KIND_EV_PASS_FORM,
     KIND_EV_PROMISE,
     KIND_LEAVE_FORM,
+    KIND_CERTIFICATE_RESULT,
+    KIND_SUBMISSION_RESULT,
+    UPLOADED_RESULT_KINDS,
     MATERIAL_CHECK_KINDS,
     build_ev_pass_form_pdf,
     build_ev_promise_pdf,
@@ -144,7 +147,7 @@ from ..services.student_photo_service import (
 from ..utils.human_size import human_size
 from ..utils.ip import normalize_target, parse_cidrs, parse_network, target_matches
 from ..utils.security import hash_password, validate_password
-from .deps import admin_required, committee_required, get_client_ip
+from .deps import admin_required, committee_required, get_client_ip, is_admin
 
 router = APIRouter(prefix="/api/admin", tags=["系统管理"])
 
@@ -1933,6 +1936,8 @@ MATERIAL_LABELS = {
     KIND_LEAVE_FORM: ("请假审批表", "审批表"),
     KIND_EV_PASS_FORM: ("电动车通行证申请表", "申请表"),
     KIND_EV_PROMISE: ("电动车使用承诺书", "承诺书"),
+    KIND_CERTIFICATE_RESULT: ("证明开具成品", "成品"),
+    KIND_SUBMISSION_RESULT: ("报送盖章成品", "成品"),
 }
 _MATERIAL_STATUS_LABELS = {
     "pending": "待受理", "accepted": "已受理", "correcting": "待补正",
@@ -1950,6 +1955,9 @@ def _resolve_material_check_code(db: Session, parsed: tuple[str, int, int, str])
     from .leaves import LEAVE_DIR
 
     kind, doc_id, version, _given = parsed
+    if kind in UPLOADED_RESULT_KINDS:
+        from ..services.document_result_check_service import resolve_result_check_code
+        return resolve_result_check_code(db, parsed)
     if kind == KIND_LEAVE_FORM:
         record = db.query(LeaveRequest).filter(LeaveRequest.id == doc_id).first()
         error = "对应请假记录不存在"
@@ -2011,10 +2019,14 @@ def _material_lookup_payload(info: dict, code: str, db: Session) -> dict:
     label, pdf_label = MATERIAL_LABELS[kind]
     outdated = info["version"] != info["current_version"]
     changes: list[str] = []
-    if outdated:
+    if kind in UPLOADED_RESULT_KINDS:
+        changes = info["changes"]
+    elif outdated:
         old_snapshot = load_material_snapshot(db, kind, record.id, info["version"])
         changes = diff_material_snapshots(kind, old_snapshot, info["snapshot"])
-    if kind == KIND_LEAVE_FORM:
+    if kind in UPLOADED_RESULT_KINDS:
+        title = f"{student.name}的{label}「{record.title or '未命名'}」：{info['result_name']}"
+    elif kind == KIND_LEAVE_FORM:
         def day(value):
             return value.strftime("%Y-%m-%d") if value else "日期不详"
         title = (
@@ -2039,6 +2051,7 @@ def _material_lookup_payload(info: dict, code: str, db: Session) -> dict:
         "reviewed_at": getattr(record, "reviewed_at", None),
         "outdated": outdated,
         "changes": changes,
+        "pdf_available": info.get("pdf_available", True),
     }
 
 
@@ -2110,7 +2123,7 @@ def _resolve_check_code(
 )
 def lookup_by_check_code(
     request: Request,
-    code: str = Query(..., description="材料上的校验码（票面章／报告落款／办件成品右下角）"),
+    code: str = Query(..., description="材料上的校验码（票面章／报告落款／办件成品页脚）"),
     user: User = Depends(committee_required),
     db: Session = Depends(get_db),
 ):
@@ -2120,6 +2133,8 @@ def lookup_by_check_code(
     核：名称、当事人、勾选、章上几个数、日期都对得上，就说明纸上的字没人动过。
     办件成品（请假审批表 / 电动车申请表 / 承诺书）补过签字或意见后，旧码也认可，
     返回里 outdated 标出它是否已不是当前版本，changes 是相对当前版本的改动摘要。
+    证明开具、报送盖章的上传 PDF 成品按文件分别核对，仅管理员可查询；已移除的文件
+    仍可查询原记录并提示缺失，不会转而显示同一申请中的另一份成品。
 
     只给元信息，「应有的样子」另外走 `/code-lookup/pdf`。
 
@@ -2137,6 +2152,8 @@ def lookup_by_check_code(
     if parsed is None:
         raise HTTPException(status_code=400, detail="校验码无效")
     if parsed[0] in MATERIAL_CHECK_KINDS:
+        if parsed[0] in UPLOADED_RESULT_KINDS and not is_admin(user):
+            raise HTTPException(status_code=403, detail="仅管理员可核对办件上传成品")
         return _material_lookup_payload(_resolve_material_check_code(db, parsed), code, db)
 
     kind, poll, submission, index, total = _resolve_check_code(db, code)
@@ -2196,7 +2213,7 @@ def lookup_by_check_code(
 )
 def lookup_by_check_code_pdf(
     request: Request,
-    code: str = Query(..., description="材料上的校验码（票面章／报告落款／办件成品右下角）"),
+    code: str = Query(..., description="材料上的校验码（票面章／报告落款／办件成品页脚）"),
     user: User = Depends(committee_required),
     db: Session = Depends(get_db),
 ):
@@ -2219,12 +2236,19 @@ def lookup_by_check_code_pdf(
     if parsed is None:
         raise HTTPException(status_code=400, detail="校验码无效")
     if parsed[0] in MATERIAL_CHECK_KINDS:
+        if parsed[0] in UPLOADED_RESULT_KINDS and not is_admin(user):
+            raise HTTPException(status_code=403, detail="仅管理员可核对办件上传成品")
         info = _resolve_material_check_code(db, parsed)
         record = info["record"]
         if record.status not in ("approved", "revoked"):
             raise HTTPException(status_code=400, detail="该申请当前不在已通过状态，无法生成应有材料")
         student, kind, paths = info["student"], info["kind"], info["paths"]
-        if kind == KIND_LEAVE_FORM:
+        if kind in UPLOADED_RESULT_KINDS:
+            if not info["pdf_available"]:
+                raise HTTPException(status_code=404, detail="该份成品已移除或文件缺失")
+            from ..services.document_result_check_service import checked_result_pdf
+            content = checked_result_pdf(db, record, paths["item"], paths["result_path"])
+        elif kind == KIND_LEAVE_FORM:
             content = build_leave_form_pdf(student, record, db=db, **paths)
         elif kind == KIND_EV_PASS_FORM:
             content = build_ev_pass_form_pdf(student, record, db=db, **paths)

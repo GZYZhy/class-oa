@@ -581,6 +581,11 @@ def delete_student(db: Session, student_id: int, commit: bool = True) -> bool:
         from .material_check_service import delete_material_versions
         delete_material_versions(db, "ev_pass_form", ev_ids)
         delete_material_versions(db, "ev_promise", ev_ids)
+    document_ids = [row[0] for row in db.query(DocumentRequest.id).filter(DocumentRequest.student_id == student_id).all()]
+    if document_ids:
+        from .material_check_service import delete_material_versions, UPLOADED_RESULT_KINDS
+        for kind in UPLOADED_RESULT_KINDS:
+            delete_material_versions(db, kind, document_ids)
     db.query(DocumentRequest).filter(DocumentRequest.student_id == student_id).delete()
     db.query(EvPassRequest).filter(EvPassRequest.student_id == student_id).delete()
     db.delete(db_student)

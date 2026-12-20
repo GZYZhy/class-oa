@@ -53,6 +53,7 @@ def watermarked_download_response(
     filename: str,
     token: str,
     disposition: str = "attachment",
+    pdf_content: bytes | None = None,
 ) -> Response:
     """是 PDF 就盖水印后自己造 Response，不是 PDF 就走 FileResponse
 
@@ -68,7 +69,7 @@ def watermarked_download_response(
             content_disposition_type=disposition,
         )
 
-    marked = watermark_pdf_bytes(file_path.read_bytes(), token)
+    marked = watermark_pdf_bytes(pdf_content if pdf_content is not None else file_path.read_bytes(), token)
     return Response(
         content=marked,
         media_type=PDF_MEDIA_TYPE,

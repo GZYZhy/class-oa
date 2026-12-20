@@ -368,7 +368,12 @@ def generate(db, kind, rows, include_files, operator_no=""):
                     missing += 1
                 elif include_files:
                     files[category].append(relative)
-                    entries.append((relative, path))
+                    if kind in ("certificate", "submission") and category == "办理成品" and path.suffix.lower() == ".pdf":
+                        from .document_result_check_service import checked_result_pdf
+                        content = checked_result_pdf(db, row, {"file": stored, "name": original}, path)
+                        entries.append((relative, content))
+                    else:
+                        entries.append((relative, path))
                 else:
                     files[category].append(str(original))
             # 即时生成的成品（请假审批表、电动车申请表与承诺书）
@@ -393,7 +398,7 @@ def generate(db, kind, rows, include_files, operator_no=""):
                 read="已读",
                 replied="已回复",
             )
-            if kind not in ("leave", "certificate", "evpass"):
+            if kind not in ("leave", "certificate", "submission", "evpass"):
                 states["pending"] = "待审核"
             values = [
                 row.id,

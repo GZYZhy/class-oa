@@ -66,6 +66,7 @@ from .deps import (
     is_admin,
     is_committee,
 )
+from ..services.document_result_check_service import checked_result_pdf
 from ..utils.media_type import guess_media_type
 from ..utils.pdf_download import (
     is_pdf,
@@ -594,7 +595,8 @@ def create_document_workflow(model, *, kind="certificate", label="证明开具")
 
         **裸 PDF 一律盖隐写水印**（来源码 crt，file_id 指向 certificate_requests.id），
         令牌记「谁、何时、下载了哪一单」，外流后把文件传回溯源接口就能查出来。
-        成品只收 PDF 与压缩包，压缩包按原字节发；包里的 PDF 在打包下载那条路上逐份盖。
+        成品只收 PDF 与压缩包，压缩包按原字节发；单独上传的 PDF 末页左下角加印逐文件校验码，
+        6.5pt 浅灰色，距左、下边约5毫米，不另加页码；打包下载采用相同的码。
 
         `download=false`（默认）回 inline，给页面上的预览用；带 `download=1` 才是
         下载。两种都记一条下发记录，动作分开写，免得「谁只是看了一眼」被当成下载。
@@ -604,6 +606,7 @@ def create_document_workflow(model, *, kind="certificate", label="证明开具")
             raise HTTPException(status_code=404, detail="申请不存在")
         _ensure_result_visible(db, req, user)
         item = _result_item(req, index)
+        checked = checked_result_pdf(db, req, item, item["path"]) if is_pdf(item["name"]) else None
         # 谁取走了哪一份要留痕：这条记录就是这份 PDF 水印的验真凭据。
         # 预览与下载分开记 —— 前端默认走 inline 预览，点弹窗里的下载才带 download=1
         log_user_file_access(
@@ -622,6 +625,7 @@ def create_document_workflow(model, *, kind="certificate", label="证明开具")
                 req.id, user.student_no, source=TOKEN_SOURCE_CERTIFICATE,
             ),
             disposition="attachment" if download else "inline",
+            pdf_content=checked,
         )
 
 
@@ -659,7 +663,7 @@ def create_document_workflow(model, *, kind="certificate", label="证明开具")
                 name = item.get("name") or path.name
                 arcname = _unique_arcname(name, used)
                 if is_pdf(name):
-                    bundle.writestr(arcname, watermark_pdf_bytes(path.read_bytes(), token))
+                    bundle.writestr(arcname, watermark_pdf_bytes(checked_result_pdf(db, req, item, path), token))
                 else:
                     bundle.write(path, arcname=arcname)
                 packed += 1
