@@ -2475,8 +2475,8 @@ console.log('\n▶ 办件下载按钮：慢网络下显示百分比，与其他�
 
   // 页面层：key 区分「哪一行、哪个按钮」，按钮 loading 与百分比都用同一个 key
   const keys = {
-    // 单份成品改成了预览（不带下载进度），带 key 的只剩打包下载那一个入口
-    '/src/views/Certificate.vue': ['cert-zip'],
+    // 单份成品改成了预览；依据和成品的打包下载都在各自下拉菜单里
+    '/src/views/Certificate.vue': ['cert-zip', 'cert-zip-a'],
     '/src/views/Feedback.vue': ['feedback']
   }
   for (const [p, list] of Object.entries(keys)) {
@@ -2520,11 +2520,12 @@ console.log('\n▶ 办件下载按钮：慢网络下显示百分比，与其他�
     !review.includes('downloadEvPassPdf') && !review.includes('downloadEvPromisePdf') &&
     !review.includes('handleDownloadLeavePdf') && !review.includes('downloadEvPassDoc'),
   '审核页：单份成品不再保留直接下载旧入口')
-  // 百分比为 0（后端没给总大小）时保留原文案，别把按钮变成空白
-  for (const p of ['/src/views/Certificate.vue', '/src/views/Review.vue']) {
-    check(/isDownloading\([^)]*\) && downloadPercent\s*\n?\s*\? `\$\{downloadPercent\}%`/.test(reads(p)),
-      `${p}：没有百分比时显示原文案`)
-  }
+  // 百分比为 0（后端没给总大小）时保留原文案，别把菜单项变成空白
+  const certificateSrc = reads('/src/views/Certificate.vue')
+  check(certificateSrc.split("? `打包下载 ${downloadPercent}%` : '打包下载'").length - 1 === 2,
+    '/src/views/Certificate.vue：依据和成品菜单没有百分比时都显示「打包下载」')
+  check(/isDownloading\([^)]*\) && downloadPercent\s*\n?\s*\? `\$\{downloadPercent\}%`/.test(reads('/src/views/Review.vue')),
+    '/src/views/Review.vue：没有百分比时显示原文案')
 }
 
 console.log('\n▶ 扫描弹窗按叉退出＝取消选图，不保留原图')
@@ -2840,7 +2841,8 @@ console.log('\n▶ 报送盖章：复用表单并显示独立文案')
 
   const approved = {
     id: 2, title: '竞赛材料报送', recipient: 'xx学院学生工作部', status: 'approved',
-    attachments: [], results: [{ index: 0, name: '盖章材料.pdf' }],
+    attachments: [{ name: '承诺书.pdf' }, { name: '汇总表.pdf' }],
+    results: [{ index: 0, name: '盖章材料.pdf' }],
     created_at: '2026-12-18 12:00:00'
   }
   const renderResults = async (kind) => {
@@ -2855,12 +2857,23 @@ console.log('\n▶ 报送盖章：复用表单并显示独立文案')
       .map((match) => match[1].replace(/<[^>]+>/g, '').trim())
   const submissionResult = await renderResults('submission')
   const submissionButtons = buttonLabels(submissionResult)
-  check(submissionButtons.includes('办结材料') && !submissionButtons.includes('查看报送材料'),
-    '报送盖章的成品入口显示「办结材料」')
+  check(submissionButtons.includes('查看范本（2）') && submissionButtons.includes('办结材料')
+    && !submissionButtons.includes('查看依据（2）') && !submissionButtons.includes('查看报送材料'),
+    '报送盖章只显示「查看范本」和「办结材料」两个主入口')
   const certificateResult = await renderResults('certificate')
   const certificateButtons = buttonLabels(certificateResult)
-  check(certificateButtons.includes('查看证明') && !certificateButtons.includes('办结材料'),
-    '证明开具的成品入口仍显示「查看证明」')
+  check(certificateButtons.includes('查看依据（2）') && certificateButtons.includes('办结材料')
+    && !certificateButtons.includes('查看证明'),
+    '证明开具只显示「查看依据」和「办结材料」两个主入口')
+
+  const certificateSrc = readFileSync(`${ROOT}/src/views/Certificate.vue`, 'utf8')
+  const template = certificateSrc.slice(0, certificateSrc.indexOf('<script setup>'))
+  check(template.includes('<el-dropdown-item divided @click="downloadAttachmentsZip(row)">')
+    && (template.match(/downloadAttachmentsZip\(row\)/g) || []).length === 1,
+    '依据/范本只有一个打包下载入口，放在多文件下拉菜单里')
+  check(template.includes('<el-dropdown-item divided @click="downloadResultsZip(row)">')
+    && (template.match(/downloadResultsZip\(row\)/g) || []).length === 1,
+    '办结材料只有一个打包下载入口，放在多文件下拉菜单里')
 }
 
 console.log('\n▶ 三个办件的顶部说明：办件详情、提交材料、办结材料一套写法')
@@ -5713,11 +5726,11 @@ console.log('\n▶ 上传前压缩：证明材料、证件照、签字图与附�
   check(/class="cert-actions"/.test(certificate)
     && /\.cert-actions \{[\s\S]{0,120}?align-items: center/.test(certificate),
   '证明记录的操作列用 flex 对齐按钮')
-  // 依据多个时学生也能整包下载：管理端有的口子，本人也该有
+  // 依据/范本多个时学生也能整包下载，入口放在文件下拉菜单里
   check(/downloadAttachmentsZip/.test(certificate)
     && /attachments\/zip/.test(certificate)
     && /打包下载/.test(certificate),
-  '学生本人的依据可以打包下载')
+  '学生本人的依据/范本可以打包下载')
   check(/成品（PDF \/ 压缩包）/.test(certificate),
     '成品说明里写明也收压缩包')
   // 成品默认打开预览（inline，记「查看」），下载在弹窗里带 download=1（记「下载」）

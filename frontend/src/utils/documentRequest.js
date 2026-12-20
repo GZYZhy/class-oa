@@ -2,8 +2,8 @@
 export const DOCUMENT_TYPES = {
   certificate: {
     detailTitle: '证明申请详情', resultTitle: '成品证明', uploadTitle: '上传成品证明',
-    addAttachment: '上传依据', appendAttachment: '补依据',
-    name: '证明开具', api: '/certificates', noun: '证明', resultAction: '查看证明',
+    addAttachment: '上传依据', appendAttachment: '补依据', attachmentAction: '查看依据',
+    name: '证明开具', api: '/certificates', noun: '证明', resultAction: '办结材料',
     apply: '申请开具',
     intro: '开具在读证明、实习介绍信等文书。',
     title: '证明标题', recipient: '收文单位', content: '证明正文', extra: '其他要求',
@@ -13,7 +13,7 @@ export const DOCUMENT_TYPES = {
   },
   submission: {
     detailTitle: '报送盖章申请详情', resultTitle: '报送材料成品', uploadTitle: '上传报送材料成品',
-    addAttachment: '上传范本', appendAttachment: '补范本',
+    addAttachment: '上传范本', appendAttachment: '补范本', attachmentAction: '查看范本',
     name: '报送盖章', api: '/submissions', noun: '报送材料', resultAction: '办结材料',
     apply: '申请报送',
     intro: '班级协助向上级单位报送材料或申请加盖上级单位公章，如竞赛材料等',

@@ -40,11 +40,11 @@ def test_footer_is_small_light_last_page_bottom_left(rotation, pages):
         spans = [s for b in page.get_text("dict")["blocks"] if "lines" in b for line in b["lines"] for s in line["spans"] if code in s["text"]]
         assert len(spans) == 1
         span = spans[0]
-        assert span["size"] == pytest.approx(6.5, abs=.1)
+        assert span["size"] == pytest.approx(7.0, abs=.1)
         assert span["color"] == 0xB0B0B0
         visual = pdf_archive.Rect(span["bbox"])
-        assert 4 <= (visual.x0 - page.view.cropbox.x0) / 72 * 25.4 <= 6
-        assert 4 <= (page.view.cropbox.y1 - visual.y1) / 72 * 25.4 <= 6
+        assert 5 <= (visual.x0 - page.view.cropbox.x0) / 72 * 25.4 <= 7
+        assert 5 <= (page.view.cropbox.y1 - visual.y1) / 72 * 25.4 <= 7
         assert all("第1页" not in p.get_text() and "共3页" not in p.get_text() for p in document)
 
 
