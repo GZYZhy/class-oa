@@ -43,7 +43,7 @@ import {
   PartlyCloudy, Picture, PieChart, Plus, Pointer, Postcard, Pouring, Present,
   Reading, Refresh, RefreshLeft, RefreshRight, Right, Search, Select, Setting,
   Sort, Star, Sunny, SwitchButton, Tickets, Top, TopRight, Upload,
-  UploadFilled, User, UserFilled, Van, View, Warning, ZoomIn,
+  Stamp, UploadFilled, User, UserFilled, Van, View, Warning, ZoomIn,
   ZoomOut
 } from '@element-plus/icons-vue'
 
@@ -78,7 +78,7 @@ const ICONS = {
   PartlyCloudy, Picture, PieChart, Plus, Pointer, Postcard, Pouring, Present,
   Reading, Refresh, RefreshLeft, RefreshRight, Right, Search, Select, Setting,
   Sort, Star, Sunny, SwitchButton, Tickets, Top, TopRight, Upload,
-  UploadFilled, User, UserFilled, Van, View, Warning, ZoomIn,
+  Stamp, UploadFilled, User, UserFilled, Van, View, Warning, ZoomIn,
   ZoomOut
 }
 

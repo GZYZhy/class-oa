@@ -52,7 +52,7 @@
         <!-- 报送盖章 -->
         <router-link to="/submission" class="service-card">
           <div class="service-icon certificate-icon">
-            <el-icon><Document /></el-icon>
+            <el-icon><Stamp /></el-icon>
           </div>
           <div class="service-info">
             <h4 class="service-title">报送盖章</h4>
@@ -82,7 +82,7 @@
 </template>
 
 <script setup>
-import { Document, ArrowRight, ChatDotRound, Van } from '@element-plus/icons-vue'
+import { Document, Stamp, ArrowRight, ChatDotRound, Van } from '@element-plus/icons-vue'
 </script>
 
 <style scoped>
