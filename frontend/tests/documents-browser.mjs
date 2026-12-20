@@ -28,6 +28,7 @@ try {
   page.on('pageerror', error => { errors.push(error.message); console.error(error.message) })
   page.on('console', message => { if (message.type() === 'error') console.error(message.text()) })
   let row
+  const certificate = { id: 3, kind: 'certificate', student_name: '演示同学', student_no: '20260001', title: '在校证明', recipient: '示例单位', attachments: [], results: [], status: 'approved', created_at: '2026-12-17 12:00:00' }
   await page.route('**/api/**', async route => {
     const request = route.request(), url = new URL(request.url()), method = request.method()
     if (!url.pathname.startsWith('/api/')) return route.continue()
@@ -46,10 +47,14 @@ try {
       return data()
     }
     if (url.pathname === '/api/submissions' || url.pathname === '/api/submissions/my') return route.fulfill({ json: row ? [row] : [] })
-    if (url.pathname === '/api/certificates' || url.pathname === '/api/certificates/my') return route.fulfill({ json: [] })
+    if (url.pathname === '/api/certificates' || url.pathname === '/api/certificates/my') return route.fulfill({ json: [certificate] })
     if (url.pathname.endsWith('/accept')) { row.status = 'accepted'; return data() }
     if (url.pathname.endsWith('/approve')) { row.status = 'approved'; return data() }
-    if (url.pathname.endsWith('/results') && method === 'POST') { row.results = [{ index: 0, name: '盖章材料.pdf', size: 100 }]; return data() }
+    if (url.pathname.endsWith('/results') && method === 'POST') {
+      const target = url.pathname.startsWith('/api/certificates/') ? certificate : row
+      target.results.push({ index: target.results.length, name: '盖章材料.pdf', size: 100 })
+      return route.fulfill({ json: target })
+    }
     return route.fulfill({ json: [] })
   })
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/tests/fixtures/documents.html`)
@@ -80,14 +85,36 @@ try {
   await confirm.getByRole('button', { name: '通过', exact: true }).click()
   const upload = page.getByRole('dialog', { name: '上传报送材料成品' })
   await upload.waitFor()
+  await upload.getByRole('button', { name: '取消', exact: true }).click()
+  await page.getByRole('button', { name: '上传成品', exact: true }).click()
+  await upload.waitFor()
+  // 选择后取消，再次打开必须清除上一轮待上传文件。
+  await upload.locator('input[type=file]').setInputFiles({ name: '撤回.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n%%EOF') })
+  await upload.getByRole('button', { name: '取消', exact: true }).click()
+  await page.getByRole('button', { name: '上传成品', exact: true }).click()
+  assert.equal(await upload.locator('.el-upload-list__item').count(), 0)
   await upload.locator('input[type=file]').setInputFiles({ name: '盖章材料.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n%%EOF') })
   await upload.getByRole('button', { name: '上传', exact: true }).click()
   await upload.waitFor({ state: 'hidden' })
   await page.getByRole('button', { name: '查看成品', exact: true }).waitFor()
+  await page.getByRole('button', { name: '管理成品', exact: true }).click()
+  await upload.getByRole('button', { name: '删除', exact: true }).waitFor()
+  await upload.getByRole('button', { name: '取消', exact: true }).click()
   await page.screenshot({ path: '/tmp/class-oa-submission-review-mobile.png', fullPage: true })
   await page.evaluate(() => window.documentNavigateTest('/certificate', 'student'))
   await page.getByPlaceholder('如：在读证明 / 实习介绍信').waitFor()
   assert.equal(await page.getByPlaceholder('如：xx学院学生工作部').count(), 0)
+  // 证明开具的既有已通过记录，也能从列表重新进入上传与管理。
+  await page.evaluate(() => window.documentNavigateTest('/review?tab=certificate', 'admin'))
+  await page.getByRole('button', { name: '上传成品', exact: true }).click()
+  const certificateUpload = page.getByRole('dialog', { name: '上传成品证明' })
+  await certificateUpload.locator('input[type=file]').setInputFiles({ name: '证明.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n%%EOF') })
+  await certificateUpload.getByRole('button', { name: '上传', exact: true }).click()
+  await certificateUpload.waitFor({ state: 'hidden' })
+  await page.getByRole('button', { name: '管理成品', exact: true }).click()
+  await certificateUpload.getByRole('button', { name: '删除', exact: true }).waitFor()
+  await certificateUpload.getByRole('button', { name: '取消', exact: true }).click()
+  await page.evaluate(() => window.documentNavigateTest('/certificate', 'student'))
   await page.evaluate(() => window.documentNavigateTest('/review?tab=leave', 'admin'))
   const leaveRows = page.locator('.el-tab-pane:visible .el-table__body .el-table__row')
   await leaveRows.nth(1).waitFor()
@@ -124,7 +151,8 @@ try {
   await evDetail.waitFor()
   assert.equal(await evDetail.getByRole('button', { name: '复印件', exact: true }).count(), 0)
   assert.ok(requests.includes('POST /api/submissions/2/results'))
-  assert.ok(!requests.some(item => /^POST \/api\/certificates/.test(item)))
+  assert.ok(requests.includes('POST /api/certificates/3/results'))
+  assert.ok(!requests.includes('POST /api/certificates/2/results'))
   assert.deepEqual(errors, [])
-  console.log('办件浏览器验证通过：报送流程、请假证明嵌套预览、批量成员详情、行驶证预览、复印件来源菜单与班委权限')
+  console.log('办件浏览器验证通过：两类成品上传与重新打开管理、取消后清空选图、详情预览和班委权限')
 } finally { await browser?.close(); await server.close() }

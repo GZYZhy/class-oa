@@ -4749,19 +4749,27 @@ console.log('\n▶ 审核页：受理环节 —— 没受理审批按钮是灰�
   ]
 
   /** 把一行灌进对应 tab 的列表，渲一遍，回那一行里的按钮与整页文字 */
-  const renderRow = async (w, role, status) => {
+  const renderRow = async (w, role, status, extra = {}) => {
     const { html } = await renderPatchedMany(REVIEW, [
       ['const userStore = useUserStore()', who(role)],
       ["const activeTab = ref(TABS.includes(route.query.tab) ? route.query.tab : 'change')",
         `const activeTab = ref('${w.tab}')`],
       [`const ${w.listRef} = ref([])`,
-        `const ${w.listRef} = ref(${JSON.stringify([w.row({ status })])})`]
+        `const ${w.listRef} = ref(${JSON.stringify([w.row({ status, ...extra })])})`]
     ])
     const bs = buttons(html)
     return { text: stripComments(html), buttons: bs, labels: bs.map(label) }
   }
 
   for (const w of WORKFLOWS) {
+    if (['certificate', 'submission'].includes(w.tab)) {
+      const empty = await renderRow(w, 'admin', 'approved', { results: [] })
+      check(empty.labels.includes('上传成品'), `${w.name}：已通过但无成品时有常驻上传入口`)
+      const full = await renderRow(w, 'admin', 'approved', { results: Array.from({ length: 5 }, (_, index) => ({ index, name: `${index}.pdf` })) })
+      check(full.labels.includes('管理成品'), `${w.name}：已有五份仍能进入管理，删除后再补传`)
+      const committee = await renderRow(w, 'committee', 'approved', { results: [] })
+      check(!committee.labels.includes('上传成品') && !committee.labels.includes('管理成品'), `${w.name}：班委不能上传或管理成品`)
+    }
     // 待受理：能受理，但审批按钮亮着点不动 —— 逼着人先看过材料
     const pending = await renderRow(w, 'admin', 'pending')
     check(pending.labels.includes('受理'), `${w.name}：待受理的单子有「受理」按钮`)

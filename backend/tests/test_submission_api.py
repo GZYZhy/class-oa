@@ -4,7 +4,7 @@ from io import BytesIO
 import openpyxl
 from sqlalchemy import create_engine, text
 
-from test_certificate_api import cp, FORM, PDF_REAL, submit as submit_certificate
+from test_certificate_api import cp, FORM, PDF_REAL, APPLICANT, CLASSMATE, submit as submit_certificate
 
 
 def submit(cp):
@@ -89,3 +89,19 @@ def test_legacy_certificate_kind_migration(tmp_path, monkeypatch):
     with engine.connect() as conn:
         assert conn.execute(text("SELECT title, kind FROM certificate_requests")).all() == [("旧证明", "certificate")]
     engine.dispose()
+
+
+def test_submission_reaches_student_detail_and_personal_pdf(cp):
+    from test_student_pdf_data import _pdf_text
+    rid = submit(cp)
+    sid = cp.applicant.get('/api/submissions/my').json()[0]['student_id']
+    response = cp.b.client.get(f'/api/workspace/student/{sid}/submitted')
+    assert response.status_code == 200, response.text
+    rows = [row for row in response.json() if row['type'] == 'submission']
+    assert len(rows) == 1 and rows[0]['id'] == rid
+    assert rows[0]['type_name'] == '报送盖章'
+    assert rows[0]['detail_url'] == '/submission?tab=record'
+    exported = _pdf_text(cp.b, APPLICANT, '丙', sections=['dockets'])
+    assert '报送盖章' in exported and '竞赛报名材料盖章' in exported
+    other = _pdf_text(cp.b, CLASSMATE, '丁', sections=['dockets'])
+    assert '竞赛报名材料盖章' not in other
