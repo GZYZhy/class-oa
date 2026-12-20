@@ -152,6 +152,7 @@ from ..utils.human_size import human_size
 from ..utils.ip import normalize_target, parse_cidrs, parse_network, target_matches
 from ..utils.security import hash_password, validate_password
 from .deps import admin_required, committee_required, get_client_ip, is_admin
+from .work_archive import reconcile_archive_accounts
 
 router = APIRouter(prefix="/api/admin", tags=["系统管理"])
 
@@ -352,6 +353,7 @@ def set_role(
         ip=ip,
     )
     db.commit()
+    reconcile_archive_accounts()
     return {"message": "角色已更新，该账号的所有会话已下线"}
 
 
@@ -479,6 +481,7 @@ def freeze_user(
         ip=ip,
     )
     db.commit()
+    reconcile_archive_accounts()
     return {"message": "已冻结，该账号的所有会话已下线"}
 
 
@@ -498,6 +501,7 @@ def unfreeze_user(
         db, user, "解冻账号", target=f"{student_no} {account_name(db, target)}", ip=ip,
     )
     db.commit()
+    reconcile_archive_accounts()
     return {"message": "已解冻"}
 
 
@@ -803,6 +807,7 @@ def create_external_user(
         _remove_avatar(avatar_name)
         remove_photo(sign_name)
         raise
+    reconcile_archive_accounts()
     return {"message": "域外账号已创建"}
 
 
@@ -888,6 +893,7 @@ def update_external_user(
         _remove_avatar(new_avatar)
         remove_photo(new_sign)
         raise
+    reconcile_archive_accounts()
     # 只有换了新的、或者明确要求清空时才删旧文件。
     # 改个名字那种「没动头像/签字」的编辑绝不能删 —— 库里那一列还指着这个文件
     _remove_avatar(stale_avatar)
@@ -917,6 +923,7 @@ def delete_external_user(
     sign_name = target.sign_photo
     db.delete(target)
     db.commit()
+    reconcile_archive_accounts()
     # 提交成功后再删文件
     _remove_avatar(avatar_name)
     remove_photo(sign_name)

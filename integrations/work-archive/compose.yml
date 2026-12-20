@@ -21,6 +21,8 @@ services:
     ports: ["127.0.0.1:5188:8080"]
     environment:
       ARCHIVE_OA_PORT: ${ARCHIVE_OA_PORT:-8000}
+      ARCHIVE_SYNC_SECRET: ${ARCHIVE_SYNC_SECRET:?请给 OA 与存档代理配置相同的同步密钥}
+      ARCHIVE_SYNC_USER: ${ARCHIVE_SYNC_USER:?请指定一名已配置的存档管理员 OA 登录名}
     volumes:
       - ./gateway.conf.template:/etc/nginx/templates/default.conf.template:ro
     networks: [archive]

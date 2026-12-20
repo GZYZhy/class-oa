@@ -20,6 +20,7 @@ from ..models import User
 from ..schemas.setup import SetupFinishRequest, SetupStateResponse
 from ..services import bootstrap_state, finish_bootstrap
 from .deps import get_current_user
+from .work_archive import reconcile_archive_accounts
 
 router = APIRouter(prefix="/api/setup", tags=["初始化"])
 
@@ -53,6 +54,7 @@ def post_finish(
 
     try:
         result = finish_bootstrap(db, data.admin_student_no)
+        reconcile_archive_accounts()
     except ValueError as e:
         # 服务里的 ValueError 消息都是写给用户看的中文（缺学生 / 学号不存在…）
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
