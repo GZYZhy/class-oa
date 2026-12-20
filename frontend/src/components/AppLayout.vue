@@ -292,6 +292,7 @@ const MENU_GROUPS = [
     items: [
       { path: '/students', title: '学生信息', icon: 'List', role: 'committee' },
       { path: '/statistics', title: '分类统计', icon: 'PieChart', role: 'committee' },
+      { path: '/checklists', title: '电子名单', icon: 'Grid', role: 'committee' },
       { path: '/attendance', title: '考勤记录', icon: 'Calendar', role: 'committee' },
       { path: '/grades', title: '成绩管理', icon: 'Histogram', role: 'committee' },
       { path: '/review', title: '审核审批', icon: 'Checked', role: 'committee', badge: 'review_pending' }
