@@ -1,5 +1,14 @@
 import request, { progressHandler } from '@/utils/request'
 
+/** 工作存档各空间限额（仅管理员） */
+export function getWorkArchiveLimits() {
+  return request({ url: '/work-archive/limits', method: 'get' })
+}
+
+export function saveWorkArchiveLimits(data) {
+  return request({ url: '/work-archive/limits', method: 'put', data })
+}
+
 /** 账号列表（学号 / 姓名 / 角色 / 是否待改密） */
 export function getUsers() {
   return request({

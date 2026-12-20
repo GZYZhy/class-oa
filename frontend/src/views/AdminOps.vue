@@ -169,6 +169,37 @@
             </el-form>
           </section>
 
+          <section class="ops-block">
+            <div class="ops-block-head">
+              <span class="ops-title">工作存档空间限额</span>
+            </div>
+            <el-form
+              :label-width="isMobile ? 'auto' : '250px'"
+              :label-position="isMobile ? 'top' : 'left'"
+              class="ops-form"
+            >
+              <el-form-item label="个人空间：普通账号（MB）">
+                <el-input-number v-model="archiveLimits.personal_student_mb" :min="1" :precision="0" />
+              </el-form-item>
+              <el-form-item label="个人空间：班委及以上（MB）">
+                <el-input-number v-model="archiveLimits.personal_committee_mb" :min="1" :precision="0" />
+              </el-form-item>
+              <el-form-item label="公共空间（GB）">
+                <el-input-number v-model="archiveLimits.public_gb" :min="0.1" :step="0.5" :precision="1" />
+              </el-form-item>
+              <el-form-item label="工作空间（GB）">
+                <el-input-number v-model="archiveLimits.work_gb" :min="0.1" :step="0.5" :precision="1" />
+              </el-form-item>
+              <el-form-item label="管理空间（GB）">
+                <el-input-number v-model="archiveLimits.management_gb" :min="0.1" :step="0.5" :precision="1" />
+              </el-form-item>
+              <el-form-item label="公告空间（GB）">
+                <el-input-number v-model="archiveLimits.announcement_gb" :min="0.1" :step="0.5" :precision="1" />
+              </el-form-item>
+            </el-form>
+            <p class="tip">保存后立即同步到 Quantum；Quantum 暂不可用时会在下次进入工作存档时重试。</p>
+          </section>
+
           <div class="ops-actions">
             <el-button type="primary" :loading="savingOps" @click="handleSaveOps">保存配置</el-button>
             <el-button :disabled="savingOps" @click="fetchOpsConfig">放弃修改</el-button>
@@ -279,7 +310,9 @@ import {
   cleanupOrphanFiles,
   getOpsConfig,
   saveOpsConfig,
-  checkUpdate
+  checkUpdate,
+  getWorkArchiveLimits,
+  saveWorkArchiveLimits
 } from '@/api/admin'
 import { formatDate, formatDateTime, formatFileSize } from '@/utils/format'
 import { copyText } from '@/utils/clipboard'
@@ -298,6 +331,15 @@ const savingOps = ref(false)
 const opsForm = reactive({})
 // key → 是否勾了「清除」
 const opsClear = reactive({})
+const archiveLimits = reactive({
+  personal_student_mb: 200,
+  personal_committee_mb: 1024,
+  public_gb: 10,
+  work_gb: 10,
+  management_gb: 10,
+  announcement_gb: 10
+})
+const archiveLimitsSaved = reactive({ ...archiveLimits })
 const checkingUpdate = ref(false)
 const updateResult = ref(null)
 // 后端给密文项的占位符：前端只判断「是否已配置」，不关心真值
@@ -320,11 +362,18 @@ function fillOpsForm() {
   }
 }
 
+function fillArchiveLimits(values) {
+  Object.assign(archiveLimits, values)
+  Object.assign(archiveLimitsSaved, values)
+}
+
 async function fetchOpsConfig() {
   loadingOps.value = true
   try {
-    opsConfig.value = await getOpsConfig()
+    const [config, limits] = await Promise.all([getOpsConfig(), getWorkArchiveLimits()])
+    opsConfig.value = config
     fillOpsForm()
+    fillArchiveLimits(limits)
     opsLoaded = true
   } catch (e) {
     ElMessage.error('运维配置加载失败')
@@ -332,6 +381,10 @@ async function fetchOpsConfig() {
     loadingOps.value = false
   }
 }
+
+const archiveLimitsDirty = computed(() => Object.keys(archiveLimits).some((key) =>
+  String(archiveLimits[key]) !== String(archiveLimitsSaved[key])
+))
 
 /**
  * 收集相对「上次保存的值」有改动的项
@@ -363,7 +416,7 @@ function collectOpsChanges() {
 }
 
 /** 全局配置有没有没保存的改动 —— 切 tabs、离开页面都靠它拦一道 */
-const opsDirty = computed(() => Object.keys(collectOpsChanges()).length > 0)
+const opsDirty = computed(() => Object.keys(collectOpsChanges()).length > 0 || archiveLimitsDirty.value)
 
 /**
  * 离开全局配置前确认（el-tabs 的 before-leave + 路由离开都走它）
@@ -387,14 +440,15 @@ async function confirmLeaveOps() {
 
 async function handleSaveOps() {
   const values = collectOpsChanges()
-  if (!Object.keys(values).length) {
+  if (!Object.keys(values).length && !archiveLimitsDirty.value) {
     ElMessage.info('没有改动')
     return
   }
 
   savingOps.value = true
   try {
-    await saveOpsConfig(values)
+    if (Object.keys(values).length) await saveOpsConfig(values)
+    if (archiveLimitsDirty.value) await saveWorkArchiveLimits({ ...archiveLimits })
     ElMessage.success('已保存，立即生效')
     window.dispatchEvent(new Event('site-footer-settings-changed'))
     await fetchOpsConfig()
