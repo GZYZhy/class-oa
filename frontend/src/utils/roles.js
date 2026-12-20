@@ -29,5 +29,6 @@ export function canSee(item, user) {
   if (item.public) return true
   if (!user.isLogin) return false
   if (item.studentOnly && user.isExternal) return false
+  if (item.archive && !user.info?.archive_enabled) return false
   return rankOf(user.info?.role) >= rankOf(item.role || 'student')
 }

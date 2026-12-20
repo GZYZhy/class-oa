@@ -59,7 +59,7 @@ curl -s http://127.0.0.1:8000/api/health
 
 首次使用 `admin` 与 `BOOTSTRAP_PASSWORD` 登录，按引导导入学生并指定管理员，临时账号随后删除。完成初始化后清空 `BOOTSTRAP_PASSWORD` 并重启后端。
 
-前端默认监听 `8080`，后端绑定 `127.0.0.1:8000`。正式部署请配置 HTTPS，环境变量、数据库选择、反向代理、升级回滚与备份步骤见 [部署与运维](https://github.com/GZYZhy/class-oa/wiki/deployment)。
+前端默认监听 `8080`，后端绑定 `127.0.0.1:8000`。完整 Compose 默认包含「班级云盘」，数据保存在 `data/backend/cloud-drive/`；管理员可在「运行维护 → 全局配置 → 班级云盘」关闭功能，关闭后菜单和直链均不可访问，已有文件保留。正式部署请配置 HTTPS，环境变量、数据库选择、反向代理、升级回滚与备份步骤见 [部署与运维](https://github.com/GZYZhy/class-oa/wiki/deployment)。
 
 ## 文档与帮助
 
@@ -96,4 +96,4 @@ npm run dev
 
 ## 许可
 
-以 [Apache License 2.0](LICENSE) 为基础授权，并附加限制：仅允许**非商业**使用；使用者负责数据安全与合法性，软件按“现状”提供。完整条款见 [附加条款](ADDITIONAL-TERMS.md)。
+以 [Apache License 2.0](LICENSE) 为基础授权，并附加限制：仅允许**非商业**使用；使用者负责数据安全与合法性，软件按“现状”提供。完整条款见 [附加条款](ADDITIONAL-TERMS.md)。班级云盘使用的 FileBrowser Quantum 仍遵循其自身的 Apache License 2.0，归属记录见 [第三方软件与许可](THIRD-PARTY-NOTICES.md)。

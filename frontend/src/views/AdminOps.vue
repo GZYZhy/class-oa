@@ -171,13 +171,17 @@
 
           <section class="ops-block">
             <div class="ops-block-head">
-              <span class="ops-title">工作存档空间限额</span>
+              <span class="ops-title">班级云盘</span>
             </div>
             <el-form
               :label-width="isMobile ? 'auto' : '250px'"
               :label-position="isMobile ? 'top' : 'left'"
               class="ops-form"
             >
+              <el-form-item label="启用班级云盘">
+                <el-switch v-model="archiveLimits.enabled" />
+                <span class="ops-help">关闭后菜单栏隐藏，已有文件保留。</span>
+              </el-form-item>
               <el-form-item label="个人空间：普通账号（MB）">
                 <el-input-number v-model="archiveLimits.personal_student_mb" :min="1" :precision="0" />
               </el-form-item>
@@ -197,7 +201,7 @@
                 <el-input-number v-model="archiveLimits.announcement_gb" :min="0.1" :step="0.5" :precision="1" />
               </el-form-item>
             </el-form>
-            <p class="tip">保存后立即同步到 Quantum；Quantum 暂不可用时会在下次进入工作存档时重试。</p>
+            <p class="tip">保存后立即同步到 Quantum；Quantum 暂不可用时会在下次进入班级云盘时重试。</p>
           </section>
 
           <div class="ops-actions">
@@ -316,6 +320,7 @@ import {
 } from '@/api/admin'
 import { formatDate, formatDateTime, formatFileSize } from '@/utils/format'
 import { copyText } from '@/utils/clipboard'
+import { useUserStore } from '@/store/user'
 import { useIsMobile } from '@/composables/useIsMobile'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import ScheduleBatchPanel from '@/components/ScheduleBatchPanel.vue'
@@ -323,6 +328,7 @@ import ScheduleBatchPanel from '@/components/ScheduleBatchPanel.vue'
 const activeTab = ref('ops')
 const isMobile = useIsMobile()
 const router = useRouter()
+const userStore = useUserStore()
 
 const opsConfig = ref(null)
 const loadingOps = ref(false)
@@ -332,6 +338,7 @@ const opsForm = reactive({})
 // key → 是否勾了「清除」
 const opsClear = reactive({})
 const archiveLimits = reactive({
+  enabled: true,
   personal_student_mb: 200,
   personal_committee_mb: 1024,
   public_gb: 10,
@@ -450,6 +457,7 @@ async function handleSaveOps() {
     if (Object.keys(values).length) await saveOpsConfig(values)
     if (archiveLimitsDirty.value) await saveWorkArchiveLimits({ ...archiveLimits })
     ElMessage.success('已保存，立即生效')
+    if (archiveLimitsDirty.value) await userStore.fetchMe()
     window.dispatchEvent(new Event('site-footer-settings-changed'))
     await fetchOpsConfig()
   } catch (e) {

@@ -283,7 +283,7 @@ const MENU_GROUPS = [
     items: [
       { path: '/notices', title: '通知公告', icon: 'Bell', public: true, badge: 'notice_unread' },
       { path: '/vote', title: '投票收集', icon: 'Tickets' },
-      ...(import.meta.env.VITE_WORK_ARCHIVE === '1' ? [{ path: '/work-archive', title: '工作存档', icon: 'FolderOpened' }] : []),
+      { path: '/work-archive', title: '班级云盘', icon: 'FolderOpened', archive: true },
       { path: '/announcements', title: '文件公开', icon: 'Files' },
       { path: '/service', title: '办事中心', icon: 'Postcard', studentOnly: true }
     ]

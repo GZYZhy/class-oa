@@ -42,7 +42,7 @@ const routes = [
     component: () => import('@/views/Statistics.vue'),
     meta: { title: '分类统计', role: 'committee' }
   },
-  ...(import.meta.env.VITE_WORK_ARCHIVE === '1' ? [{ path: '/work-archive', name: 'WorkArchive', component: () => import('@/views/WorkArchive.vue'), meta: { title: '工作存档' } }] : []),
+  { path: '/work-archive', name: 'WorkArchive', component: () => import('@/views/WorkArchive.vue'), meta: { title: '班级云盘', archive: true } },
   { path: '/checklists', name: 'Checklists', component: () => import('@/views/Checklists.vue'), meta: { title: '电子名单', role: 'committee' } },
   {
     path: '/attendance',
@@ -229,6 +229,10 @@ router.beforeEach(async (to) => {
   // 这一层防手敲地址栏，后端接口同样会拒绝真正依赖学生身份的调用
   if (to.meta.studentOnly && userStore.isExternal) {
     ElMessage.warning('域外账号不支持该功能')
+    return { path: '/dashboard' }
+  }
+  if (to.meta.archive && !userStore.info?.archive_enabled) {
+    ElMessage.warning('班级云盘已在运行维护中关闭')
     return { path: '/dashboard' }
   }
 

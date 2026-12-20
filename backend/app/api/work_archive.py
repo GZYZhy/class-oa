@@ -1,4 +1,4 @@
-"""可选工作存档的 OA 身份桥接。"""
+"""班级云盘的 OA 身份桥接。"""
 import json
 import os
 from urllib.error import HTTPError, URLError
@@ -13,7 +13,8 @@ from ..models import RuntimeSetting, User
 from ..services.log_service import log_operation
 from .deps import admin_required, get_current_user, is_admin, is_committee
 
-router = APIRouter(prefix='/api/work-archive', tags=['工作存档'])
+router = APIRouter(prefix='/api/work-archive', tags=['班级云盘'])
+ENABLED_KEY = 'work_archive_enabled'
 MB = 1024 * 1024
 GB = 1024 * MB
 SHARED_SPACES = ('公共空间', '工作空间', '管理空间', '公告空间')
@@ -50,13 +51,18 @@ WRITE_PERMISSIONS = {
 }
 
 
-def _enabled() -> bool:
-    return os.getenv('OA_WORK_ARCHIVE_ENABLED') == '1'
+def archive_enabled(db) -> bool:
+    """运行时开关，默认开启；只在运行维护中显式关闭时停用。"""
+    row = db.get(RuntimeSetting, ENABLED_KEY)
+    if row is None:
+        return True
+    return (row.value or '').strip().lower() not in ('0', 'false', 'off', 'no')
 
 
 def _is_archive_admin(user: User) -> bool:
     allowed = {value.strip() for value in os.getenv('OA_WORK_ARCHIVE_ADMIN_IDS', '').split(',')}
-    return is_admin(user) and str(user.id) in allowed
+    allowed.discard('')
+    return is_admin(user) and (not allowed or str(user.id) in allowed)
 
 
 def _archive_username(user: User) -> str:
@@ -138,7 +144,7 @@ def _desired_scopes(
 
 
 def _sync_call(
-    path: str, *, method='GET', body=None, content: bytes | None = None,
+    path: str, *, sync_user: str, method='GET', body=None, content: bytes | None = None,
     allow_conflict=False, bootstrap=False,
 ):
     secret = os.getenv('OA_WORK_ARCHIVE_SYNC_SECRET', '')
@@ -153,6 +159,7 @@ def _sync_call(
         data=data, method=method,
         headers={
             'X-OA-Archive-Sync': secret,
+            'X-OA-Archive-User': sync_user,
             'Content-Type': 'text/plain; charset=utf-8' if content is not None else 'application/json',
         },
     )
@@ -166,11 +173,12 @@ def _sync_call(
         raise RuntimeError(f'存档账号同步请求失败：{exc.code}') from exc
 
 
-def _ensure_shared_quotas(limits: dict[str, int]) -> None:
+def _ensure_shared_quotas(limits: dict[str, int], sync_user: str) -> None:
     for source in SHARED_SPACES:
         limit = limits[SHARED_LIMIT_KEYS[source]]
         rows = _sync_call(
             '/api/quotas?' + urlencode({'source': source}),
+            sync_user=sync_user,
             allow_conflict=True,
         ) or []
         existing = next((row for row in rows if row.get('path') in ('/', '')), None)
@@ -179,14 +187,16 @@ def _ensure_shared_quotas(limits: dict[str, int]) -> None:
             'meter': 'index_scope',
         }
         if existing is None:
-            _sync_call('/api/quotas', method='POST', body=payload)
+            _sync_call(
+                '/api/quotas', sync_user=sync_user, method='POST', body=payload,
+            )
         elif (
             existing.get('limitBytes') != limit
             or existing.get('meter') != 'index_scope'
         ):
             _sync_call(
                 '/api/quotas?' + urlencode({'source': source, 'path': '/'}),
-                method='PATCH', body=payload,
+                sync_user=sync_user, method='PATCH', body=payload,
             )
 
 
@@ -220,14 +230,14 @@ def _user_call(
         raise RuntimeError(f'存档文件初始化失败：{exc.code}') from exc
 
 
-def _ensure_space_descriptions(desired: dict[str, User]) -> None:
+def _ensure_space_descriptions(desired: dict[str, User], sync_user: str) -> None:
     for source, permission_text in SHARED_DESCRIPTIONS.items():
         content = f'{source}\n{permission_text}\n'.encode()
         _sync_call(
             '/api/resources?' + urlencode({
                 'source': source, 'path': '/权限说明.txt',
             }),
-            method='POST', content=content, allow_conflict=True,
+            sync_user=sync_user, method='POST', content=content, allow_conflict=True,
         )
     for username, user in desired.items():
         content = f'个人空间\n权限：仅账号 {user.student_no} 本人可读写。\n'.encode()
@@ -242,24 +252,38 @@ def _ensure_space_descriptions(desired: dict[str, User]) -> None:
 
 def reconcile_archive_accounts() -> bool:
     """对齐 Quantum 账号、角色、空间授权和配额；异常不阻塞 OA。"""
-    if not _enabled() or not os.getenv('OA_WORK_ARCHIVE_SYNC_SECRET'):
+    if not os.getenv('OA_WORK_ARCHIVE_SYNC_SECRET'):
         return False
     db = SessionLocal()
     try:
+        if not archive_enabled(db):
+            return False
+        sync_admin = (
+            db.query(User)
+            .filter(User.role == 'admin', User.is_bootstrap.is_(False))
+            .order_by(User.id).first()
+        )
+        if sync_admin is None:
+            return False
+        sync_user = _archive_username(sync_admin)
         # 先以普通成员身份自动建立同步账号，让个人目录按 createUserDir 真正落盘；
         # 随后的管理员路由会把它提升为 archive-admin 组。
-        _sync_call('/api/users?' + urlencode({'username': 'self'}), bootstrap=True)
+        _sync_call(
+            '/api/users?' + urlencode({'username': 'self'}),
+            sync_user=sync_user, bootstrap=True,
+        )
         desired = {
             _archive_username(user): user
             for user in db.query(User).filter(User.is_bootstrap.is_(False)).all()
         }
         limits = _limits(db)
-        remote = _sync_call('/api/users')
+        remote = _sync_call('/api/users', sync_user=sync_user)
         if not isinstance(remote, list):
             return False
         # 这个组即使暂时没有成员也应出现在 Quantum 的用户组选择器中。
         _sync_call(
             '/api/access/group', method='PUT',
+            sync_user=sync_user,
             body={'group': 'students-only', 'members': [], 'create': True},
             allow_conflict=True,
         )
@@ -276,7 +300,7 @@ def reconcile_archive_accounts() -> bool:
             if username not in desired:
                 _sync_call(
                     '/api/users?' + urlencode({'username': username}),
-                    method='DELETE', allow_conflict=True,
+                    sync_user=sync_user, method='DELETE', allow_conflict=True,
                 )
         for username, user in desired.items():
             existing_scopes = (remote_by_name.get(username) or {}).get('scopes')
@@ -284,6 +308,7 @@ def reconcile_archive_accounts() -> bool:
             if username not in remote_names:
                 _sync_call(
                     '/api/users', method='POST',
+                    sync_user=sync_user,
                     body={'data': {
                         'username': username, 'loginMethod': 'proxy', 'scopes': scopes,
                     }},
@@ -292,27 +317,29 @@ def reconcile_archive_accounts() -> bool:
             else:
                 _sync_call(
                     '/api/users?' + urlencode({'username': username}),
-                    method='PATCH',
+                    sync_user=sync_user, method='PATCH',
                     body={'which': ['scopes'], 'data': {'scopes': scopes}},
                 )
             _sync_call(
-                '/api/access/user-groups', method='PUT',
+                '/api/access/user-groups', sync_user=sync_user, method='PUT',
                 body={'user': username, 'groups': _groups(user)},
             )
-        _ensure_shared_quotas(limits)
-        _ensure_space_descriptions(desired)
+        _ensure_shared_quotas(limits, sync_user)
+        _ensure_space_descriptions(desired, sync_user)
         return True
     except Exception as exc:
-        print(f'[工作存档] 账号暂未同步：{exc}', flush=True)
+        print(f'[班级云盘] 账号暂未同步：{exc}', flush=True)
         return False
     finally:
         db.close()
 
 
 @router.get('/identity', include_in_schema=False)
-def archive_identity(user: User = Depends(get_current_user)):
-    if not _enabled():
-        raise HTTPException(403, '工作存档未启用')
+def archive_identity(
+    user: User = Depends(get_current_user), db=Depends(get_db),
+):
+    if not archive_enabled(db):
+        raise HTTPException(403, '班级云盘已关闭')
     if getattr(user, 'via_pat', False) or user.must_change_password:
         raise HTTPException(403, '请登录班级系统并完成初始密码修改')
     return Response(status_code=204, headers={
@@ -323,6 +350,7 @@ def archive_identity(user: User = Depends(get_current_user)):
 
 
 class ArchiveLimitsUpdate(BaseModel):
+    enabled: bool = True
     personal_student_mb: int = Field(gt=0, le=1024 * 1024)
     personal_committee_mb: int = Field(gt=0, le=1024 * 1024)
     public_gb: float = Field(gt=0, le=1024 * 1024)
@@ -334,6 +362,7 @@ class ArchiveLimitsUpdate(BaseModel):
 def _limits_payload(db) -> dict:
     limits = _limits(db)
     return {
+        'enabled': archive_enabled(db),
         'personal_student_mb': limits['personal_student'] // MB,
         'personal_committee_mb': limits['personal_committee'] // MB,
         'public_gb': limits['public'] / GB,
@@ -343,12 +372,12 @@ def _limits_payload(db) -> dict:
     }
 
 
-@router.get('/limits', summary='读取工作存档各空间限额（仅管理员）')
+@router.get('/limits', summary='读取班级云盘开关与空间限额（仅管理员）')
 def get_archive_limits(_: User = Depends(admin_required), db=Depends(get_db)):
     return _limits_payload(db)
 
 
-@router.put('/limits', summary='修改工作存档各空间限额（仅管理员）')
+@router.put('/limits', summary='修改班级云盘开关与空间限额（仅管理员）')
 def save_archive_limits(
     data: ArchiveLimitsUpdate,
     user: User = Depends(admin_required),
@@ -364,9 +393,11 @@ def save_archive_limits(
     }
     for key, value in values.items():
         db.merge(RuntimeSetting(key=LIMIT_KEYS[key], value=str(value)))
+    db.merge(RuntimeSetting(key=ENABLED_KEY, value='1' if data.enabled else '0'))
     log_operation(
-        db, user, '修改工作存档限额', target='工作存档',
+        db, user, '修改班级云盘设置', target='班级云盘',
         detail=(
+            f'功能{"开启" if data.enabled else "关闭"}；'
             f'普通账号个人空间 {data.personal_student_mb} MB，'
             f'班委及以上个人空间 {data.personal_committee_mb} MB，'
             f'公共空间 {data.public_gb:g} GB，工作空间 {data.work_gb:g} GB，'
@@ -374,7 +405,8 @@ def save_archive_limits(
         ),
     )
     db.commit()
-    reconcile_archive_accounts()
+    if data.enabled:
+        reconcile_archive_accounts()
     return _limits_payload(db)
 
 
@@ -392,19 +424,20 @@ def _gateway_call(cookie: str, path: str, *, method='GET', body=None, allow_conf
     except HTTPError as exc:
         if allow_conflict and exc.code == 409:
             return None
-        raise HTTPException(503, '工作存档暂时不可用，请稍后重试') from exc
+        raise HTTPException(503, '班级云盘暂时不可用，请稍后重试') from exc
     except (URLError, TimeoutError, ValueError) as exc:
-        raise HTTPException(503, '无法连接工作存档，请检查可选服务是否启动') from exc
+        raise HTTPException(503, '无法连接班级云盘，请检查服务是否启动') from exc
 
 
 @router.post('/prepare')
 def prepare_archive(
     request: HTTPRequest,
     user: User = Depends(get_current_user),
+    db=Depends(get_db),
 ):
     """管理员进入时授予管理员组目录入口。"""
-    if not _enabled():
-        raise HTTPException(403, '工作存档未启用')
+    if not archive_enabled(db):
+        raise HTTPException(403, '班级云盘已关闭')
     if not _is_archive_admin(user):
         return {'archive_admin': False}
 

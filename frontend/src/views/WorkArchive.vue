@@ -4,7 +4,7 @@
     <iframe
       v-else-if="ready"
       src="/work-files/"
-      title="工作存档"
+      title="班级云盘"
       class="archive-frame"
       allow="clipboard-read; clipboard-write"
     />
@@ -26,7 +26,7 @@ async function prepare() {
     await request({ url: '/work-archive/prepare', method: 'post' })
     ready.value = true
   } catch (e) {
-    error.value = errText(e, '工作存档暂时不可用')
+    error.value = errText(e, '班级云盘暂时不可用')
   } finally {
     preparing.value = false
   }

@@ -222,6 +222,7 @@ def build_user_info(db: Session, user: User, student: Student | None) -> UserInf
     # 默认开关关闭，不访问 QQ 镜像；只有开启且已经拉到并缓存过头像时，顶栏才用 QQ 头像
     qq = qq_avatar_service.normalize_qq(student.qq) if student and not user.is_external else None
     qq_version = qq_avatar_service.version(qq) if (qq and user.qq_avatar_enabled) else None
+    from .work_archive import archive_enabled as drive_enabled
     return UserInfoResponse(
         student_no=user.student_no,
         name=account_name(db, user),
@@ -240,6 +241,7 @@ def build_user_info(db: Session, user: User, student: Student | None) -> UserInf
         # 前端靠它决定「电子邮件通知」那块能不能操作。管理员没把 SMTP 配齐时
         # 任何人开了也收不到信，所以整块置灰比让人对着一个假开关强
         smtp_enabled=smtp_enabled(),
+        archive_enabled=drive_enabled(db),
     )
 
 
