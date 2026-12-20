@@ -52,7 +52,7 @@ try {
       await page.getByRole('button', { name: '明细', exact: true }).nth(index).click()
       const detail = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: '导出明细', exact: true }) })
       await detail.waitFor()
-      const button = detail.getByRole('button', { name: '导出', exact: true })
+      const button = detail.getByRole('button', { name: '导出签到表', exact: true })
       if (role === 'admin') {
         await button.click()
         await page.waitForFunction(() => document.querySelector('.pdf-canvas')?.width > 0)

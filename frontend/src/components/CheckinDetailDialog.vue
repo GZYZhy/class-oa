@@ -161,7 +161,7 @@
     <template #footer>
       <!-- 只导这一次签到：谁签了、几点签的、离多远、最终出勤状态。
            有照片时后端会连照片一起打包，按钮文案跟着说明 -->
-      <el-button v-if="userStore.isAdmin" :disabled="loading || savingStatus || !detail.id" @click="previewRecordPdf">导出</el-button>
+      <el-button v-if="userStore.isAdmin" :disabled="loading || savingStatus || !detail.id" @click="previewRecordPdf">导出签到表</el-button>
       <el-button :loading="exportingDetail" @click="exportDetail">{{ exportLabel }}</el-button>
       <el-button @click="visible = false">关闭</el-button>
     </template>
