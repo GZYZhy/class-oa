@@ -639,9 +639,9 @@
                     </el-dropdown-menu>
                   </template>
                 </el-dropdown>
-                <span v-if="userStore.isAdmin && !row.results?.length" style="color: #e6a23c; font-size: 12px;">
-                  待上传成品
-                </span>
+                <el-button v-if="userStore.isAdmin" size="small" link type="warning" @click="openCertResultUpload(row)">
+                  {{ row.results?.length ? '管理成品' : '上传成品' }}
+                </el-button>
               </template>
               <!-- 撤销是终态：撤了就再也不提供成品、不能编辑。二次确认在 handler 里 -->
               <el-button
@@ -1564,6 +1564,7 @@
         </div>
         <el-upload
           v-if="certResultSlots > 0"
+          :key="certResultUploadKey"
           :auto-upload="false"
           :limit="certResultSlots"
           :on-change="handleCertResultFileChange"
@@ -1583,6 +1584,7 @@
             </div>
           </template>
         </el-upload>
+        <p v-else class="el-upload__tip">已有 {{ MAX_CERT_RESULTS }} 份成品，删除后可继续上传。</p>
       </div>
       <template #footer>
         <el-button @click="certResultUploadVisible = false">取消</el-button>
@@ -2929,9 +2931,7 @@ function handleApproveCertificate(row) {
       ElMessage.success('已通过，请上传成品')
       fetchCertificateList()
       // 通过后直接弹上传成品的对话框
-      certResultUploadRow.value = row
-      certResultFiles.value = []
-      certResultUploadVisible.value = true
+      openCertResultUpload({ ...row, status: 'approved' })
     } catch (e) {
       ElMessage.error(e?.response?.data?.detail || '操作失败')
     }
@@ -3115,6 +3115,15 @@ function handleRejectArchive(row) {
 
 // 上传成品 PDF
 const certResultUploadVisible = ref(false)
+const certResultUploadKey = ref(0)
+function openCertResultUpload(row) {
+  if (certResultUploading.value) return
+  certResultUploadRow.value = row
+  certResultFiles.value = []
+  certResultUploadProgress.value = 0
+  certResultUploadKey.value++
+  certResultUploadVisible.value = true
+}
 const certResultUploadRow = ref(null)
 const certResultType = computed(() => documentTypeFor(certResultUploadRow.value))
 const certResultFiles = ref([])
