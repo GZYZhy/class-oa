@@ -65,7 +65,7 @@ server {
         proxy_set_header Authorization "";
         proxy_set_header Cookie "";
         proxy_hide_header Set-Cookie;
-        proxy_pass http://quantum:8080;
+        proxy_pass http://${ARCHIVE_QUANTUM_HOST}:8080;
     }
     location /work-files/_bootstrap/ {
         if ($http_x_oa_archive_sync != "${ARCHIVE_SYNC_SECRET}") { return 403; }
@@ -78,7 +78,7 @@ server {
         proxy_set_header Authorization "";
         proxy_set_header Cookie "";
         proxy_hide_header Set-Cookie;
-        proxy_pass http://quantum:8080;
+        proxy_pass http://${ARCHIVE_QUANTUM_HOST}:8080;
     }
     location /work-files/_user/ {
         if ($http_x_oa_archive_sync != "${ARCHIVE_SYNC_SECRET}") { return 403; }
@@ -91,7 +91,7 @@ server {
         proxy_set_header Authorization "";
         proxy_set_header Cookie "";
         proxy_hide_header Set-Cookie;
-        proxy_pass http://quantum:8080;
+        proxy_pass http://${ARCHIVE_QUANTUM_HOST}:8080;
     }
     location /work-files/ {
         if ($archive_unsafe_args) { return 400; }
@@ -115,7 +115,7 @@ server {
         proxy_request_buffering off;
         proxy_buffering off;
         # 传递 Nginx 已规范化的路径，权限检查与转发按同一路径处理。
-        proxy_pass http://quantum:8080/work-files/;
+        proxy_pass http://${ARCHIVE_QUANTUM_HOST}:8080/work-files/;
     }
     location / { return 404; }
 }

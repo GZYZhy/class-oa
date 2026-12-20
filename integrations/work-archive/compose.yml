@@ -40,6 +40,7 @@ services:
     environment:
       ARCHIVE_OA_PORT: ${ARCHIVE_OA_PORT:-8000}
       ARCHIVE_OA_HOST: ${ARCHIVE_OA_HOST:-host.docker.internal}
+      ARCHIVE_QUANTUM_HOST: quantum
     volumes:
       - ./gateway.conf.template:/etc/nginx/templates/default.conf.template:ro
       - ./load-sync-secret.envsh:/docker-entrypoint.d/05-load-sync-secret.envsh:ro
