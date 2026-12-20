@@ -1,4 +1,4 @@
-"""请假审批表、电动车申请表、电动车承诺书的校验码与版本快照
+"""办件成品的校验码与版本快照
 
 三类办件成品不像选票那样落盘不变，而是按库里当前数据现生成：补签字、补意见、
 换签字图之后，同一张单子再生成出来就是另一份内容。直接拿当前内容算码的话，旧纸上
@@ -12,6 +12,8 @@
 
 版本表（material_versions）只存一份很小的字段快照，不存签字图也不存 PDF：需要看
 材料时按当前内容现画。旧码查到时用旧快照和当前快照做差异，列出改了什么。
+上传的证明、报送成品由 document_result_check_service 记录逐文件标识与摘要，
+核对时读取同一份原件；文件移除后不以另一份成品代替。
 """
 import hashlib
 import json
@@ -23,8 +25,12 @@ from .ballot_pdf_service import make_check_code
 KIND_LEAVE_FORM = "leave_form"
 KIND_EV_PASS_FORM = "ev_pass_form"
 KIND_EV_PROMISE = "ev_promise"
+KIND_CERTIFICATE_RESULT = "certificate_result"
+KIND_SUBMISSION_RESULT = "submission_result"
+UPLOADED_RESULT_KINDS = frozenset({KIND_CERTIFICATE_RESULT, KIND_SUBMISSION_RESULT})
 MATERIAL_CHECK_KINDS = frozenset({
     KIND_LEAVE_FORM, KIND_EV_PASS_FORM, KIND_EV_PROMISE,
+    *UPLOADED_RESULT_KINDS,
 })
 
 # 码里第二个 5 位字段是 5 个 Base32 字符，正好 25 bit

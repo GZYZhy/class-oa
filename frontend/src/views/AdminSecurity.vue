@@ -340,9 +340,10 @@
                 </span>
               </div>
               <div class="extract-hint">
-                <el-button size="small" type="primary" plain @click="handleCodeLookupPdf">
+                <el-button v-if="checkLookupResult.data.pdf_available !== false" size="small" type="primary" plain @click="handleCodeLookupPdf">
                   查看应有{{ checkLookupResult.data.pdf_label || '原件' }}
                 </el-button>
+                <span v-else>该份成品已移除或文件缺失，无法查看应有材料</span>
               </div>
             </template>
             <template v-else>

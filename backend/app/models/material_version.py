@@ -6,7 +6,7 @@ from ..database import Base
 
 
 class MaterialVersion(Base):
-    """三类办件成品的内容版本快照（请假表 / 电动车申请表 / 电动车承诺书）
+    """办件成品的内容版本快照（系统表单及证明/报送上传成品）
 
     每个版本只存一份很小的字段快照，用来在旧校验码查到时对比当前内容、生成修改摘要；
     不存签字图，也不存 PDF —— 需要看材料时按当前数据现画。
@@ -15,7 +15,7 @@ class MaterialVersion(Base):
     __tablename__ = "material_versions"
 
     id = Column(Integer, primary_key=True, index=True)
-    kind = Column(String(20), nullable=False, index=True, comment="leave_form / ev_pass_form / ev_promise")
+    kind = Column(String(20), nullable=False, index=True, comment="leave_form / ev_pass_form / ev_promise / certificate_result / submission_result")
     record_id = Column(Integer, nullable=False, index=True, comment="对应办件记录 id")
     version = Column(Integer, nullable=False, comment="内容版本摘要（与校验码中的版本号一致）")
     snapshot = Column(Text, nullable=False, comment="生成时的内容快照 JSON")

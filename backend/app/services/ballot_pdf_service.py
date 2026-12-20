@@ -209,6 +209,7 @@ STAMP_LEAD = 5 * mm
 #
 # 章里最后那行「校验码」是这份材料在库里的**位置**（或版本），不是内容摘要：
 #     第 1 位    种类：B 选票 / T 计票报告 / A 请假审批表 / E 电动车申请表 / P 电动车承诺书
+#                      C 证明成品 / S 报送盖章成品
 #     接下来 4 位  记录号（投票是 poll id；办件成品是 leave_requests / ev_pass_requests id）
 #     再 5 位    记录号（选票是投票记录 id；报告一场一份填 0；办件成品是内容版本摘要）
 #     末 2 位    校验位：抄错一位就过不了，不会查到「另一张票」
@@ -242,6 +243,8 @@ _CODE_KINDS = {
     "A": "leave_form",
     "E": "ev_pass_form",
     "P": "ev_promise",
+    "C": "certificate_result",
+    "S": "submission_result",
 }
 _CODE_KIND_CHARS = {kind: char for char, kind in _CODE_KINDS.items()}
 _CODE_POLL_LEN = 4
