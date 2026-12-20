@@ -1,0 +1,401 @@
+"""班级云盘：权限、配额、运行维护开关、同步失效与账号标识。
+
+外部 Quantum 用本机 HTTP 服务代替，OA 后端、数据库和客户端请求都走真实进程。
+这样能验证同步请求实际带出的身份、空间权限和配额，又不要求 CI 启动 Docker。
+"""
+
+import json
+import stat
+import subprocess
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+import pytest
+import yaml
+
+
+PW = "initpass123"
+ADMIN = "2024000001"
+CM = "2024000002"
+STUDENT = "2024000003"
+TAILS = {ADMIN: "010001", CM: "010002", STUDENT: "010003"}
+
+
+class FakeQuantum:
+    """记录后端实际同步到 Quantum 的账号、分组和空间配额。"""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.fail = False
+        self.generations = 0
+        self.created = {}
+        self.groups = {}
+        self.quotas = {}
+        self.secrets = set()
+        self.remote_users = []
+        self.mutations = []
+        owner = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+
+            def _json(self, status, value):
+                raw = json.dumps(value, ensure_ascii=False).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                if raw:
+                    self.wfile.write(raw)
+
+            def _body(self):
+                size = int(self.headers.get("Content-Length") or 0)
+                return self.rfile.read(size) if size else b""
+
+            def _handle(self):
+                path = urlsplit(self.path).path
+                query = parse_qs(urlsplit(self.path).query)
+                body = self._body()
+                with owner.lock:
+                    if self.headers.get("X-OA-Archive-Sync"):
+                        owner.secrets.add(self.headers["X-OA-Archive-Sync"])
+                    if owner.fail:
+                        return self._json(502, {"detail": "temporary failure"})
+                    if path == "/work-files/_sync/api/users" and self.command == "GET":
+                        owner.generations += 1
+                        owner.created = {}
+                        return self._json(200, list(owner.remote_users))
+                    if path == "/work-files/_sync/api/users" and self.command == "POST":
+                        data = json.loads(body)["data"]
+                        owner.created[data["username"]] = data
+                        return self._json(201, {"username": data["username"]})
+                    if path == "/work-files/_sync/api/users" and self.command == "DELETE":
+                        username = query.get("username", [""])[0]
+                        owner.mutations.append(("delete_account", username))
+                        owner.remote_users = [
+                            user for user in owner.remote_users
+                            if user.get("username") != username
+                        ]
+                        return self._json(200, {})
+                    if path == "/work-files/_sync/api/access/user-groups":
+                        data = json.loads(body)
+                        owner.groups[data["user"]] = data["groups"]
+                        return self._json(200, {})
+                    if path == "/work-files/_sync/api/quotas" and self.command == "GET":
+                        return self._json(200, [])
+                    if path == "/work-files/_sync/api/quotas" and self.command == "POST":
+                        data = json.loads(body)
+                        owner.quotas[data["source"]] = data
+                        return self._json(201, {})
+                    if path == "/work-files/_user/api/resources" and self.command == "DELETE":
+                        owner.mutations.append(("destroy_space", query.get("path", [""])[0]))
+                        return self._json(200, {})
+                    if path in (
+                        "/work-files/_bootstrap/api/resources",
+                        "/work-files/_sync/api/resources",
+                        "/work-files/_user/api/resources",
+                    ):
+                        self.send_response(409)
+                        self.end_headers()
+                        return
+                    if path == "/work-files/_bootstrap/api/users":
+                        return self._json(200, {
+                            "username": self.headers.get("X-OA-Archive-User", ""),
+                            "scopes": [],
+                        })
+                    if path == "/work-files/api/users" and self.command == "GET":
+                        return self._json(200, {
+                            "username": query.get("username", [""])[0],
+                            "scopes": [],
+                        })
+                    if path == "/work-files/api/users" and self.command == "PATCH":
+                        self.send_response(204)
+                        self.end_headers()
+                        return
+                    if self.command == "PUT":
+                        return self._json(409, {})
+                    return self._json(200, {})
+
+            do_GET = do_POST = do_PATCH = do_PUT = do_DELETE = _handle
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+
+    @property
+    def url(self):
+        return f"http://127.0.0.1:{self.httpd.server_port}"
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.thread.join(timeout=3)
+
+
+def _client(b, no):
+    client = httpx.Client(base_url=str(b.client.base_url), timeout=10)
+    response = client.post("/api/auth/login", json={"student_no": no, "password": TAILS[no]})
+    assert response.status_code == 200, response.text
+    return client
+
+
+@pytest.fixture
+def drive(backend, tmp_path):
+    quantum = FakeQuantum()
+    secret = tmp_path / ".sync_secret"
+    secret.write_text("unit-test-sync-secret\n", encoding="utf-8")
+    secret.chmod(0o600)
+    b = backend(
+        db="work_archive.db",
+        BOOTSTRAP_PASSWORD=PW,
+        OA_WORK_ARCHIVE_GATEWAY=quantum.url,
+        OA_WORK_ARCHIVE_SYNC_SECRET_FILE=str(secret),
+        OA_WORK_ARCHIVE_SYNC_SECRET="",
+    )
+    assert b.login(password=PW).status_code == 200
+    for no, name in [(ADMIN, "甲"), (CM, "乙"), (STUDENT, "丙")]:
+        payload = {
+            "student_no": no, "name": name,
+            "id_card": f"11010120060101{TAILS[no]}",
+        }
+        if no == STUDENT:
+            payload["political_status"] = "共青团员"
+        response = b.client.post("/api/students", json=payload)
+        assert response.status_code == 200, response.text
+    response = b.client.post("/api/setup/finish", json={"admin_student_no": ADMIN})
+    assert response.status_code == 200, response.text
+    b.logout()
+    assert b.login(ADMIN, TAILS[ADMIN]).status_code == 200
+    response = b.client.put(f"/api/admin/users/{CM}/role", json={"role": "committee"})
+    assert response.status_code == 200, response.text
+    b.run("UPDATE users SET must_change_password = 0")
+    cm = _client(b, CM)
+    student = _client(b, STUDENT)
+    try:
+        yield SimpleNamespace(
+            b=b, quantum=quantum, secret=secret, cm=cm, student=student,
+        )
+    finally:
+        cm.close()
+        student.close()
+        quantum.close()
+
+
+def _limits(client):
+    response = client.get("/api/work-archive/limits")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_permissions_quotas_and_runtime_switch(drive):
+    assert drive.b.client.get("/api/auth/me").json()["archive_enabled"] is True
+    limits = _limits(drive.b.client)
+    assert limits == {
+        "enabled": True,
+        "personal_student_mb": 200,
+        "personal_committee_mb": 1024,
+        "public_gb": 10.0,
+        "work_gb": 10.0,
+        "league_gb": 10.0,
+        "management_gb": 10.0,
+        "announcement_gb": 10.0,
+    }
+
+    admin_identity = drive.b.client.get("/api/work-archive/identity")
+    cm_identity = drive.cm.get("/api/work-archive/identity")
+    student_identity = drive.student.get("/api/work-archive/identity")
+    assert [r.status_code for r in (admin_identity, cm_identity, student_identity)] == [204, 204, 204]
+    assert "archive-admin" in admin_identity.headers["x-archive-groups"]
+    assert "oa-committee" in cm_identity.headers["x-archive-groups"]
+    assert "oa-committee" not in student_identity.headers["x-archive-groups"]
+    assert "students-only" in student_identity.headers["x-archive-groups"]
+    assert "oa-league" in student_identity.headers["x-archive-groups"]
+    assert "oa-league" not in cm_identity.headers["x-archive-groups"]
+
+    with drive.quantum.lock:
+        created = drive.quantum.created
+        assert drive.quantum.secrets == {"unit-test-sync-secret"}
+        assert {s["name"] for s in created[CM]["scopes"]} == {
+            "个人空间", "公共空间", "工作空间", "公告空间",
+        }
+        assert "管理空间" not in {s["name"] for s in created[CM]["scopes"]}
+        admin_scopes = {s["name"]: s for s in created[ADMIN]["scopes"]}
+        assert set(admin_scopes) == {
+            "个人空间", "公共空间", "工作空间", "支部空间", "管理空间", "公告空间",
+        }
+        assert admin_scopes["个人空间"]["scope"] == f"/{ADMIN}"
+        assert all(admin_scopes[name]["permissions"]["create"] is True for name in (
+            "公共空间", "工作空间", "支部空间", "管理空间", "公告空间",
+        ))
+        scopes = {s["name"]: s for s in created[STUDENT]["scopes"]}
+        assert "支部空间" in scopes and "工作空间" not in scopes
+        assert scopes["个人空间"]["quota"]["limitBytes"] == 200 * 1024 * 1024
+        assert scopes["公告空间"]["permissions"]["create"] is False
+        assert drive.quantum.quotas["公共空间"]["limitBytes"] == 10 * 1024**3
+        assert drive.quantum.quotas["支部空间"]["limitBytes"] == 10 * 1024**3
+        generations = drive.quantum.generations
+
+    disabled = drive.b.client.put("/api/work-archive/limits", json={**limits, "enabled": False})
+    assert disabled.status_code == 200, disabled.text
+    assert drive.student.get("/api/auth/me").json()["archive_enabled"] is False
+    assert drive.student.get("/api/work-archive/identity").status_code == 403
+    assert drive.b.client.post("/api/work-archive/prepare").status_code == 403
+    assert drive.quantum.generations == generations, "关闭功能不能清账号或重写授权"
+    assert drive.cm.get("/api/work-archive/limits").status_code == 403
+    assert drive.cm.put("/api/work-archive/limits", json=limits).status_code == 403
+
+    enabled = drive.b.client.put("/api/work-archive/limits", json={
+        **limits,
+        "enabled": True,
+        "personal_student_mb": 256,
+        "public_gb": 12,
+    })
+    assert enabled.status_code == 200, enabled.text
+    assert drive.student.get("/api/auth/me").json()["archive_enabled"] is True
+    assert drive.student.get("/api/work-archive/identity").status_code == 204
+    with drive.quantum.lock:
+        scopes = {s["name"]: s for s in drive.quantum.created[STUDENT]["scopes"]}
+        assert scopes["个人空间"]["quota"]["limitBytes"] == 256 * 1024 * 1024
+        assert drive.quantum.quotas["公共空间"]["limitBytes"] == 12 * 1024**3
+
+
+def test_sync_failure_suspends_drive_until_successful_recovery(drive):
+    drive.quantum.fail = True
+    changed = drive.b.client.put(f"/api/admin/users/{CM}/role", json={"role": "student"})
+    assert changed.status_code == 200, changed.text
+    # OA 本身继续可用，但可能过期的云盘权限全部停止放行。
+    assert drive.b.client.get("/api/admin/users").status_code == 200
+    assert drive.b.client.get("/api/work-archive/identity").status_code == 403
+    retry = drive.b.client.post("/api/work-archive/prepare")
+    assert retry.status_code == 503 and "同步失败" in retry.json()["detail"]
+
+    drive.quantum.fail = False
+    assert drive.b.client.post("/api/work-archive/prepare").status_code == 200
+    assert drive.student.get("/api/work-archive/identity").status_code == 204
+    with drive.quantum.lock:
+        assert "oa-committee" not in drive.quantum.groups[CM]
+        scopes = {s["name"] for s in drive.quantum.created[CM]["scopes"]}
+        assert scopes == {"个人空间", "公共空间", "公告空间"}
+
+
+@pytest.mark.parametrize("login_name,expected", [
+    ("anonymous", "%61nonymous"),
+    ("Anonymous", "%41nonymous"),
+    ("ANONYMOUS", "%41NONYMOUS"),
+    ("oa-anonymous", "%6Fa-anonymous"),
+    ("OA-ANONYMOUS", "%4FA-ANONYMOUS"),
+])
+def test_reserved_external_names_have_distinct_quantum_identities(drive, login_name, expected):
+    response = drive.b.client.post("/api/admin/external-users", data={
+        "login_name": login_name,
+        "display_name": f"测试账号 {login_name}",
+        "password": "Pass1234",
+        "role": "student",
+    })
+    assert response.status_code == 200, response.text
+    client = httpx.Client(base_url=str(drive.b.client.base_url), timeout=10)
+    login = client.post("/api/auth/login", json={"student_no": login_name, "password": "Pass1234"})
+    assert login.status_code == 200, login.text
+    try:
+        identity = client.get("/api/work-archive/identity")
+        assert identity.status_code == 204, identity.text
+        assert identity.headers["x-archive-user"] == expected
+        assert identity.headers["x-archive-groups"] == "oa-member"
+    finally:
+        client.close()
+
+
+def test_normal_account_identity_remains_unchanged(drive):
+    identity = drive.student.get("/api/work-archive/identity")
+    assert identity.headers["x-archive-user"] == STUDENT
+
+
+def test_league_membership_update_adds_and_removes_league_space(drive):
+    student_id = drive.b.rows(
+        "SELECT id FROM students WHERE student_no = ?", STUDENT,
+    )[0][0]
+
+    removed = drive.b.client.put(
+        f"/api/students/{student_id}",
+        data={"student_data": json.dumps({"political_status": "群众"})},
+    )
+    assert removed.status_code == 200, removed.text
+    assert "支部空间" not in {
+        s["name"] for s in drive.quantum.created[STUDENT]["scopes"]
+    }
+    assert "oa-league" not in drive.student.get(
+        "/api/work-archive/identity"
+    ).headers["x-archive-groups"]
+
+    added = drive.b.client.put(
+        f"/api/students/{student_id}",
+        data={"student_data": json.dumps({"political_status": "共青团员"})},
+    )
+    assert added.status_code == 200, added.text
+    scopes = {s["name"]: s for s in drive.quantum.created[STUDENT]["scopes"]}
+    assert scopes["支部空间"]["permissions"]["create"] is True
+    assert "oa-league" in drive.student.get(
+        "/api/work-archive/identity"
+    ).headers["x-archive-groups"]
+
+
+def test_deleting_account_destroys_personal_space_before_quantum_account(drive):
+    response = drive.b.client.post("/api/admin/external-users", data={
+        "login_name": "temporary",
+        "display_name": "临时账号",
+        "password": "Pass1234",
+        "role": "student",
+    })
+    assert response.status_code == 200, response.text
+    with drive.quantum.lock:
+        drive.quantum.remote_users = [{"username": "temporary", "scopes": []}]
+        drive.quantum.mutations.clear()
+
+    deleted = drive.b.client.delete("/api/admin/external-users/temporary")
+    assert deleted.status_code == 200, deleted.text
+    with drive.quantum.lock:
+        assert drive.quantum.mutations == [
+            ("destroy_space", "/temporary"),
+            ("delete_account", "temporary"),
+        ]
+        assert drive.quantum.remote_users == []
+
+
+def test_secret_script_generates_once_with_private_permissions(tmp_path):
+    script = Path(__file__).resolve().parents[2] / "integrations/work-archive/init-secret.sh"
+    first_dir = tmp_path / "a"
+    second_dir = tmp_path / "b"
+    first = first_dir / ".sync_secret"
+    second = second_dir / ".sync_secret"
+
+    subprocess.run(["sh", str(script), str(first)], check=True)
+    original = first.read_text(encoding="utf-8")
+    subprocess.run(["sh", str(script), str(first)], check=True)
+    subprocess.run(["sh", str(script), str(second)], check=True)
+
+    assert len(original) >= 43
+    assert first.read_text(encoding="utf-8") == original, "重启继续复用，不能每次换钥匙"
+    assert second.read_text(encoding="utf-8") != original, "不同部署应生成不同密钥"
+    assert stat.S_IMODE(first.stat().st_mode) == 0o600
+
+
+def test_quantum_defaults_enable_clear_completed_queue():
+    root = Path(__file__).resolve().parents[2]
+    config = yaml.safe_load(
+        (root / "integrations/work-archive/quantum.yml").read_text(encoding="utf-8")
+    )
+    assert config["userDefaults"]["fileLoading"]["clearAll"] is True
+    gateway = (
+        root / "integrations/work-archive/gateway.conf.template"
+    ).read_text(encoding="utf-8")
+    assert "auth/(?:token|signup|webauthn|logout)" in gateway
+    assert "work-files/settings" in gateway
+    assert "archive_blocked_api" in gateway
+    assert r"GET:/work-files/api/users\?username=self$" in gateway
+    assert "access|quotas" in gateway
+    assert "archive_top_level_document" in gateway

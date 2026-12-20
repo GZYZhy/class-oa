@@ -194,6 +194,10 @@
               <el-form-item label="工作空间（GB）">
                 <el-input-number v-model="archiveLimits.work_gb" :min="0.1" :step="0.5" :precision="1" />
               </el-form-item>
+              <el-form-item label="支部空间（GB）">
+                <el-input-number v-model="archiveLimits.league_gb" :min="0.1" :step="0.5" :precision="1" />
+                <span class="ops-help">仅共青团员可读写，团员身份变化后自动重算。</span>
+              </el-form-item>
               <el-form-item label="管理空间（GB）">
                 <el-input-number v-model="archiveLimits.management_gb" :min="0.1" :step="0.5" :precision="1" />
               </el-form-item>
@@ -201,7 +205,7 @@
                 <el-input-number v-model="archiveLimits.announcement_gb" :min="0.1" :step="0.5" :precision="1" />
               </el-form-item>
             </el-form>
-            <p class="tip">保存后立即同步到 Quantum；Quantum 暂不可用时会在下次进入班级云盘时重试。</p>
+            <p class="tip">保存后立即同步到 Quantum；同步失败时云盘会暂停授权，管理员再次进入时重试。</p>
           </section>
 
           <div class="ops-actions">
@@ -343,6 +347,7 @@ const archiveLimits = reactive({
   personal_committee_mb: 1024,
   public_gb: 10,
   work_gb: 10,
+  league_gb: 10,
   management_gb: 10,
   announcement_gb: 10
 })

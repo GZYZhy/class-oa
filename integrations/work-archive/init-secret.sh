@@ -3,6 +3,7 @@
 set -eu
 
 target="${1:?请指定同步密钥文件路径}"
+owner="${2:-}"
 dir="$(dirname "$target")"
 mkdir -p "$dir"
 chmod 700 "$dir"
@@ -14,4 +15,7 @@ if [ ! -s "$target" ]; then
     mv "$tmp" "$target"
 fi
 
+if [ -n "$owner" ]; then
+    chown "$owner" "$dir" "$target"
+fi
 chmod 600 "$target"

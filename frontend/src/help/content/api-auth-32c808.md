@@ -172,6 +172,7 @@ GET /api/auth/me
 | `is_bootstrap` | boolean | 否 | 默认：`false` |
 | `bark_key` | string / null | 否 | — |
 | `smtp_enabled` | boolean | 否 | 默认：`false` |
+| `archive_enabled` | boolean | 否 | 默认：`true` |
 
 [通用认证与错误处理](api)
 

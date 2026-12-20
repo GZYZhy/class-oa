@@ -669,6 +669,10 @@ async def update_student_api(
             db, user, "修改学生信息", target=f"{updated.student_no} {updated.name}",
             detail=detail, ip=ip,
         )
+    league_changed = (
+        "political_status" in fields
+        and before.get("political_status") != updated.political_status
+    )
 
     # 字段、附件、日志一次提交（update_student 是 commit=False 进来的）。
     # 这个提交一度被包在 if attach_changed 里 —— 学生字段倒是 update_student
@@ -677,6 +681,9 @@ async def update_student_api(
     db.commit()
     if attach_changed:
         db.refresh(updated)
+    if league_changed:
+        # 团员身份直接决定“支部空间”是否出现在云盘和是否可读写。
+        reconcile_archive_accounts()
 
     # 提交成功后删被移除的旧附件
     for p in removed_files:

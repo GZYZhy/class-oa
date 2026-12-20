@@ -3,21 +3,85 @@
     <p v-if="error" class="archive-error" role="alert">{{ error }}</p>
     <iframe
       v-else-if="ready"
+      ref="frame"
       src="/work-files/"
       title="班级云盘"
       class="archive-frame"
       allow="clipboard-read; clipboard-write"
+      @load="hideNativeMenus"
     />
   </section>
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import request, { errText } from '@/utils/request'
 
 const preparing = ref(false)
 const ready = ref(false)
 const error = ref('')
+const frame = ref(null)
+let observer = null
+let menuDocument = null
+let clickGuard = null
+
+/**
+ * 云盘仍使用 Quantum 的管理员权限，但 OA 不需要在嵌入界面暴露另一套
+ * 用户、系统和分享管理。这里只隐藏界面入口，后端权限边界仍由网关控制。
+ */
+function hideNativeMenus() {
+  observer?.disconnect()
+  const doc = frame.value?.contentDocument
+  if (!doc?.head || !doc.body) return
+
+  const style = doc.createElement('style')
+  style.dataset.oaArchiveMenus = '1'
+  style.textContent = [
+    '#shares-sidebar, #api-sidebar, #users-sidebar, #systemAdmin-sidebar { display: none !important; }',
+    'a.person-button[href*="/settings"] .person-button__icon[aria-label="settings"] { display: none !important; }',
+    'button.logout-button, [aria-label="logout-button"] { display: none !important; }',
+  ].join('\n')
+  doc.head.appendChild(style)
+
+  const hideForbiddenControls = () => {
+    for (const link of doc.querySelectorAll('a.person-button[href*="/settings"], a[href*="/settings"]')) {
+      link.style.pointerEvents = 'none'
+      link.style.cursor = 'default'
+      link.setAttribute('aria-disabled', 'true')
+      link.tabIndex = -1
+    }
+    for (const button of doc.querySelectorAll('button.logout-button, [aria-label="logout-button"]')) {
+      button.style.display = 'none'
+      const card = button.closest('.inner-card')
+      if (card) card.style.display = 'none'
+    }
+    for (const action of doc.querySelectorAll('#context-menu .action')) {
+      const icon = action.querySelector('.material-symbols')?.textContent?.trim()
+      const label = action.textContent?.trim()
+      if (icon === 'share' || ['分享', 'share'].includes(label?.toLowerCase())) {
+        action.style.display = 'none'
+      }
+    }
+  }
+  hideForbiddenControls()
+  clickGuard = (event) => {
+    const settings = event.target.closest?.('a.person-button[href*="/settings"], a[href*="/settings"]')
+    const logout = event.target.closest?.('button.logout-button, [aria-label="logout-button"]')
+    const action = event.target.closest?.('#context-menu .action')
+    const share = action && (
+      action.querySelector('.material-symbols')?.textContent?.trim() === 'share'
+      || ['分享', 'share'].includes(action.textContent?.trim().toLowerCase())
+    )
+    if (settings || logout || share) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    }
+  }
+  doc.addEventListener('click', clickGuard, true)
+  menuDocument = doc
+  observer = new MutationObserver(hideForbiddenControls)
+  observer.observe(doc.body, { childList: true, subtree: true })
+}
 
 async function prepare() {
   preparing.value = true
@@ -33,6 +97,11 @@ async function prepare() {
 }
 
 onMounted(prepare)
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  if (menuDocument && clickGuard) menuDocument.removeEventListener('click', clickGuard, true)
+  frame.value?.contentDocument?.querySelector('style[data-oa-archive-menus]')?.remove()
+})
 </script>
 
 <style scoped>
