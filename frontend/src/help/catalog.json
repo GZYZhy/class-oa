@@ -361,6 +361,13 @@
     "tabs": []
   },
   {
+    "id": "checklists",
+    "group": "班级管理",
+    "title": "电子名单",
+    "route": "/checklists",
+    "tabs": []
+  },
+  {
     "id": "attendance",
     "group": "班级管理",
     "title": "点名、签到与考勤",
@@ -790,6 +797,14 @@
     "id": "api-docket-exports-d453d7",
     "group": "API 参考",
     "title": "办件记录导出",
+    "route": "/dashboard",
+    "tabs": [],
+    "generated": "api"
+  },
+  {
+    "id": "api-checklists-9acb2f",
+    "group": "API 参考",
+    "title": "电子名单",
     "route": "/dashboard",
     "tabs": [],
     "generated": "api"

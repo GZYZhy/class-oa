@@ -562,6 +562,44 @@ for key, value in [
         add(RuntimeSetting, key=key, value=value)
 db.commit()
 db.close()
+
+# 用业务接口创建并登记电子名单，历史页展示真实修改记录。
+demo_login = c.post("/api/auth/login", json={"student_no": people[0][0], "password": people[0][2]})
+demo_login.raise_for_status()
+checklist_title = "评奖材料收取"
+existing_checklists = c.get("/api/checklists", params={"keyword": checklist_title})
+existing_checklists.raise_for_status()
+if not existing_checklists.json()["items"]:
+    created = c.post("/api/checklists", json={
+        "title": checklist_title,
+        "description": "请核对原件后登记，复印件统一收齐。",
+        "targets": [no for no, _, _ in people],
+        "columns": [
+            {"title": "申请表", "kind": "check", "description": "纸质原件，一式两份"},
+            {"title": "成绩单", "kind": "check", "description": "须加盖学院公章"},
+            {"title": "补充说明", "kind": "text", "description": "记录材料的交接情况"},
+        ],
+        "manager_nos": [people[2][0]],
+    })
+    created.raise_for_status()
+    sheet = created.json()
+    cell_map = {(cell["member_id"], cell["column_id"]): cell for cell in sheet["cells"]}
+    changes = []
+    for row, member in enumerate(sheet["members"]):
+        for col, column in enumerate(sheet["columns"]):
+            cell = cell_map[(member["id"], column["id"])]
+            if col == 2 and row in (0, 2):
+                values = {"status": "done", "text": "已交学院办公室", "note": "与纸质申请表一并交接"}
+            elif col == 1 and row == 3:
+                values = {"status": "na"}
+            elif col < 2 and (row + col) % 3 != 1:
+                values = {"status": "done"}
+            else:
+                continue
+            changes.append({"id": cell["id"], "version": cell["version"], **values})
+    updated = c.patch(f'/api/checklists/{sheet["id"]}/cells', json={"cells": changes})
+    updated.raise_for_status()
+
 for filename, headers, rows in [
     (
         "attendance.xlsx",

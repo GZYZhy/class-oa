@@ -1,6 +1,6 @@
 # 全站截图维护
 
-本目录维护 `frontend/public/help-media/` 的全部113张界面截图。两张 SVG 是说明图，不属于界面截图。
+本目录维护 `frontend/public/help-media/` 的全部 120 张界面截图。两张 SVG 是说明图，不属于界面截图。
 截图由当前前端构建和当前后端代码生成，使用独立演示库、虚构账号与办件记录；不连接部署实例，不读取真实学生数据库。
 
 ## 一次执行
@@ -13,11 +13,14 @@ python3 scripts/screenshots/run.py
 
 # 确认需要直接更新仓库图片时
 python3 scripts/screenshots/run.py --apply
+
+# 只重拍电子名单，也可传入某个截图文件名
+python3 scripts/screenshots/run.py checklists --apply
 ```
 
 脚本会构建前端，在临时目录复制后端代码与模板，初始化演示数据，启动只监听本机的8189与5191端口，依次进入菜单、Tab、弹窗和分享页拍摄，最后压缩为WebP。退出时关闭本次服务，演示目录与日志保留用于排错；不会自动提交或推送。
 
-需要已有的后端开发依赖（包括httpx、Pillow、openpyxl与PyMuPDF）、前端依赖及Playwright。默认寻找本机npm缓存中的Playwright，浏览器使用macOS已安装的Microsoft Edge，避免重新下载浏览器。可通过环境变量指定：
+需要已有的后端开发依赖（包括httpx、Pillow、openpyxl与PyMuPDF）、前端依赖及Playwright。默认寻找本机npm缓存中的Playwright，浏览器默认使用本机已安装的 Playwright Chromium。尚未安装时，先按当前 Playwright 版本安装 Chromium，也可通过 `BROWSER_PATH` 指向其他兼容的浏览器。可通过环境变量指定：
 
 ```bash
 PLAYWRIGHT_MODULE=/绝对路径/node_modules/playwright \
