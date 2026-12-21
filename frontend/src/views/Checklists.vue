@@ -164,16 +164,6 @@
       <p v-if="sheet.description" class="cl-sheet-description">
         {{ sheet.description }}
       </p>
-      <p class="cl-muted">
-        {{ sheet.scope_label }} · {{ sheet.members.length }} 人，{{
-          sheet.columns.length
-        }}
-        项 · 负责人 {{ sheet.creator_name
-        }}<template v-if="sheet.managers.length">
-          · 共同管理
-          {{ sheet.managers.map((m) => m.name).join('、') }}</template
-        >
-      </p>
       <el-alert
         v-if="!sheet.can_write && !sheet.archived"
         title="只读名单，创建人、共同管理人及管理员可以登记。"
@@ -388,10 +378,7 @@
       </div>
       <p class="cl-legend">
         <span class="cl-complete">✓ 已完成</span><span>○ 未完成</span
-        ><span>— 不涉及</span
-        ><span
-          >勾选事项点击圆圈登记；文字事项填写后即完成；「···」可查看详情和备注。</span
-        >
+        ><span>— 不涉及</span>
       </p>
     </div>
 
@@ -786,9 +773,7 @@ const filterSummary = computed(() => {
     done: '已完成',
     na: '不涉及',
   }[personState.value]
-  return (
-    (title ? `「${title}」` : '全部事项') + ' · ' + state + '（选择后立即筛选）'
-  )
+  return (title ? `「${title}」` : '全部事项') + ' · ' + state
 })
 const visibleMembers = computed(() =>
   (sheet.value?.members || []).filter((m) => {
