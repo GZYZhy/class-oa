@@ -92,6 +92,21 @@
             </el-tag>
           </template>
         </el-table-column>
+        <!-- 标题：点名的备注、签到的标题都放这一列（搜索也搜它）。
+             签到自己的补充说明在明细里，不丢 -->
+        <el-table-column
+          label="标题"
+          min-width="140"
+          show-overflow-tooltip
+          align="left"
+          class-name="at-title-cell"
+        >
+          <template #default="{ row }">
+            <span v-if="row.type === 'checkin'">{{ row.title }}</span>
+            <span v-else-if="row.remark">{{ row.remark }}</span>
+            <span v-else class="at-empty">—</span>
+          </template>
+        </el-table-column>
         <!-- 范围：后端统一成标准简语「全班 / 团员 / 班委 / x人」 -->
         <el-table-column label="范围" width="90">
           <template #default="{ row }">
@@ -134,21 +149,6 @@
                 {{ checkinStatusLabel(row.status) }}
               </el-tag>
             </template>
-          </template>
-        </el-table-column>
-        <!-- 标题：点名的备注、签到的标题都放这一列（搜索也搜它）。
-             签到自己的补充说明在明细里，不丢 -->
-        <el-table-column
-          label="标题"
-          min-width="140"
-          show-overflow-tooltip
-          align="left"
-          class-name="at-title-cell"
-        >
-          <template #default="{ row }">
-            <span v-if="row.type === 'checkin'">{{ row.title }}</span>
-            <span v-else-if="row.remark">{{ row.remark }}</span>
-            <span v-else class="at-empty">—</span>
           </template>
         </el-table-column>
         <!-- 操作列固定在右边。窄屏上 300px 的固定列会盖住大半个表格，
@@ -465,7 +465,7 @@ function primaryAction(row) {
 
 function restActions(row) {
   const primary = primaryAction(row)
-  return rowOps(row).filter((op) => op !== primary)
+  return rowOps(row).filter((op) => op.label !== primary.label)
 }
 
 async function fetchList(quiet = false) {

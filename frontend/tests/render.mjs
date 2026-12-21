@@ -6988,6 +6988,11 @@ console.log('\n▶ 签到：点名与签到合成一张列表')
     '操作列固定右侧，手机与平板竖屏都收窄并收进「更多」下拉')
   check(pageSrc.includes('const compactOps = useIsMobile(1100)'),
     '操作列单独用 1100 这一档：iPad 竖屏（810/820/834）摆不下三个按钮')
+  check(pageSrc.indexOf('label="类型"') < pageSrc.indexOf('label="标题"') &&
+    pageSrc.indexOf('label="标题"') < pageSrc.indexOf('label="范围"'),
+  '考勤列表标题列挪到类型列后面')
+  check(/function restActions\(row\)[\s\S]{0,160}op\.label !== primary\.label/.test(pageSrc),
+    '更多下拉不会再重复出现主操作（明细）')
   check(/@media \(max-width: 1100px\)[\s\S]{0,180}\.at-ops\s*\{[\s\S]*?display:\s*flex/.test(pageSrc),
     '操作按钮的居中样式与 compactOps 使用同一个 1100px 断点')
   // 明细弹窗里的「导出明细」：只导当前这一场，不是列表页那一批
