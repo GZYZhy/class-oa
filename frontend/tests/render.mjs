@@ -1411,9 +1411,11 @@ const goDate = ref('${date}')${call}`
   check(!dec.includes('11月2日 - 8日'), '不留下上一次跳的那一周')
 
   // 负对照：没点「前往」时不会停在目标那一周。
-  // 不能写死「今天在 10 月」—— 用例跑在什么日子就得怎么算：
-  // 11-05 那周可能正好是本周（比如今天是 11-02），所以拿两次渲染的周标签直接比
-  const { html: plain } = await render('/src/views/Schedule.vue', { ElDialog: ElDialogStub })
+  // 固定默认日期到 11-05（11/02–11/08），避免今天恰好落在 12/25 所在的目标周时误报。
+  const { html: plain } = await renderPatched('/src/views/Schedule.vue',
+    `const currentMonday = ref(getMonday(new Date()))`,
+    `const currentMonday = ref(getMonday(new Date('2026-11-05')))`,
+    { ElDialog: ElDialogStub })
   const weekLabel = (html) => (html.match(/(\d+月\d+日 - \d+日)/) || [])[1] || ''
   check(weekLabel(plain) !== weekLabel(dec), '负对照：不点就不换周')
 
@@ -2702,6 +2704,28 @@ console.log('\n▶ 电动车审核：管理员按需生成行驶证复印件')
 console.log('\n▶ 请假与电动车：承诺语照抄表上原话，各加一条「确认签字」')
 {
   // 两个页面默认就停在「提交申请」那个 tab，表单本来就在页面上，不用灌数据
+  const leaveDays = async (start, end) => {
+    const { html } = await renderPatched('/src/views/LeaveApply.vue',
+      `const form = reactive({
+  leave_type: '病假',
+  start_at: '',
+  end_at: '',`,
+      `const form = reactive({
+  leave_type: '病假',
+  start_at: '${start}',
+  end_at: '${end}',`)
+    return (html.match(/共 [\d.]+ 天/) || [''])[0]
+  }
+  check(await leaveDays('2026-12-12 09:00', '2026-12-13 00:00') === '共 1 天',
+    '请假天数：结束在 0 点算上一天（12日9时-13日0时共1天）')
+  check(await leaveDays('2026-12-12 00:00', '2026-12-12 23:00') === '共 1 天',
+    '请假天数：12日0时-23时还是一天')
+  check(await leaveDays('2026-12-12 01:00', '2026-12-12 12:00') === '共 0.5 天',
+    '请假天数：同一天 1时-12时不跨 12 点算半天')
+  check(await leaveDays('2026-12-12 12:00', '2026-12-12 18:00') === '共 0.5 天',
+    '请假天数：同一天 12时-18时不跨 12 点算半天')
+  check(await leaveDays('2026-12-12 09:00', '2026-12-12 13:00') === '共 1 天',
+    '请假天数：同一天但跨过 12 点仍按一天')
   const { html: leave, warns: lw } = await render('/src/views/LeaveApply.vue')
   const lh = stripComments(leave)
   check(lh.includes('本人承诺：'), '请假表单上多了「本人承诺」')
@@ -8235,6 +8259,12 @@ console.log('\n▶ 选举模式：创建、填写、统计与导出')
     voteSrc.includes('can_edit_managers') &&
     !/v-if="row\.can_edit_managers && row\.mode/.test(voteSrc),
   '选票和问卷共用「管理授权」，不按模式区分')
+  const checklistSrc = readFileSync(`${ROOT}src/views/Checklists.vue`, 'utf8')
+  check(checklistSrc.includes("listState = ref('all')"),
+    '电子名单菜单页筛选器默认显示全部名单')
+  check(checklistSrc.includes('v-if="!sheet.archived"') && checklistSrc.includes('getChecklistStatus') &&
+    checklistSrc.includes('checkReopened'),
+  '已归档电子名单停止五秒刷新，但通过状态接口监听重新开放')
 }
 
 await server.close()

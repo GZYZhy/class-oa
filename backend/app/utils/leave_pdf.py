@@ -19,7 +19,7 @@ SIL OFL 1.1），reportlab 会把它**子集嵌入** PDF，于是拿到 PDF 的�
 这个文件只管请假表自己的版式数值。
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 
@@ -127,7 +127,13 @@ def _rows(
         start = datetime.fromisoformat(start)
     if isinstance(end, str):
         end = datetime.fromisoformat(end)
-    days = (end.date() - start.date()).days + 1  # 跨几个日历天（含起止当天）
+    if start.date() == end.date() and (start.hour >= 12 or end.hour <= 12):
+        # 同一天内不跨过 12 点的算半天：1时-12时、12时-18时
+        days = 0.5
+    else:
+        # 0 点算在上一天：12日9时—13日0时只跨 12 日一天
+        end_date = end.date() - timedelta(days=1) if end.hour == 0 else end.date()
+        days = (end_date - start.date()).days + 1
     time_text = (
         f"{start.year}年{start.month}月{start.day}日 {start.hour}时 至 "
         f"{end.year}年{end.month}月{end.day}日 {end.hour}时（共 {days} 天）"

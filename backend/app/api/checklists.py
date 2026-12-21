@@ -201,6 +201,12 @@ def get_checklist(sheet_id: int, user: User = Depends(committee_required), db: S
     return _detail(db, _load(db, sheet_id, user), user)
 
 
+@router.get('/{sheet_id}/status', summary='电子名单状态（归档名单监听重新开放）')
+def get_checklist_status(sheet_id: int, user: User = Depends(committee_required), db: Session = Depends(get_db)):
+    sheet = _load(db, sheet_id, user)
+    return {'id': sheet.id, 'archived': sheet.archived, 'revision': sheet.revision}
+
+
 @router.put('/{sheet_id}', summary='调整电子名单及共同管理人（创建人或管理员）')
 def update_checklist(sheet_id: int, data: ChecklistInput, user: User = Depends(committee_required), db: Session = Depends(get_db)):
     sheet = _load(db, sheet_id, user, owner=True)
