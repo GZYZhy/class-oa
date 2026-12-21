@@ -106,6 +106,7 @@
             sheet.archived ? '已归档' : '使用中'
           }}</el-tag
           ><RefreshTicker
+            v-if="!sheet.archived"
             :busy="refreshing"
             :paused="
               saving ||
@@ -716,6 +717,7 @@ import { getRoster } from '@/api/vote'
 import {
   listChecklists,
   getChecklist,
+  getChecklistStatus,
   createChecklist,
   configureChecklist,
   registerChecklist,
@@ -740,7 +742,7 @@ const lists = ref([]),
   listTotal = ref(0),
   listPage = ref(1),
   keyword = ref(''),
-  listState = ref('active'),
+  listState = ref('all'),
   listLoading = ref(false),
   listError = ref('')
 const refreshing = ref(false),
@@ -1248,17 +1250,63 @@ function copyPending(col) {
   if (!members.length) return ElMessage.info('该事项已全部完成或不涉及')
   copyText(members.map((m) => m.student_no + ' ' + m.student_name).join('\n'))
 }
+const ARCHIVE_WATCH_MS = 5000
+let archiveTimer = null,
+  archiveChecking = false
+function stopArchiveWatch() {
+  if (archiveTimer) {
+    clearInterval(archiveTimer)
+    archiveTimer = null
+  }
+}
+async function checkReopened() {
+  if (
+    archiveChecking ||
+    document.hidden ||
+    !sheet.value?.archived ||
+    saving.value ||
+    configVisible.value ||
+    cellVisible.value ||
+    historyVisible.value ||
+    shareVisible.value
+  )
+    return
+  archiveChecking = true
+  const id = sheet.value.id
+  try {
+    const state = await getChecklistStatus(id)
+    if (
+      sheet.value?.id === id &&
+      sheet.value.archived &&
+      (!state.archived || state.revision !== sheet.value.revision)
+    )
+      await refreshSheet(true)
+  } catch (e) {
+    if (e.response?.status === 404 || e.response?.status === 403)
+      await refreshSheet(true)
+  } finally {
+    archiveChecking = false
+  }
+}
+function startArchiveWatch() {
+  stopArchiveWatch()
+  if (sheet.value?.archived)
+    archiveTimer = setInterval(checkReopened, ARCHIVE_WATCH_MS)
+}
+watch([() => sheet.value?.id, () => sheet.value?.archived], startArchiveWatch)
 function autoRefresh() {
   if (
-    document.visibilityState === 'visible' &&
-    sheet.value &&
-    !saving.value &&
-    !configVisible.value &&
-    !cellVisible.value &&
-    !historyVisible.value &&
-    !shareVisible.value
+    document.visibilityState !== 'visible' ||
+    !sheet.value ||
+    saving.value ||
+    configVisible.value ||
+    cellVisible.value ||
+    historyVisible.value ||
+    shareVisible.value
   )
-    refreshSheet(true)
+    return
+  if (sheet.value.archived) checkReopened()
+  else refreshSheet(true)
 }
 watch(
   () => route.query.id,
@@ -1276,6 +1324,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   ++detailRequest
   ++listRequest
+  stopArchiveWatch()
   window.removeEventListener('focus', autoRefresh)
 })
 </script>

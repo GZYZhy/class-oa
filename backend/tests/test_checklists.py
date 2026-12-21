@@ -122,6 +122,7 @@ def test_archive_history_survives_system_log_clear_and_delete(cp):
     sid = sheet['id']
     archived = cp.b.client.post(f'/api/checklists/{sid}/archive', json={'archived': True, 'revision': current['revision']}).json()
     assert archived['archived']
+    assert cp.cm.get(f'/api/checklists/{sid}/status').json() == {'id': sid, 'archived': True, 'revision': archived['revision']}
     assert register(cp.cm, archived, [update(cell(archived), 'pending')]).status_code == 409
     assert cp.b.client.put(f'/api/checklists/{sid}', json=settings(archived)).status_code == 409
     assert cp.cm.get(f'/api/checklists/{sid}/export').status_code == 200
@@ -130,6 +131,7 @@ def test_archive_history_survives_system_log_clear_and_delete(cp):
     assert any('缺少签名' in e['detail'] for e in history['items'])
     opened = cp.b.client.post(f'/api/checklists/{sid}/archive', json={'archived': False, 'revision': archived['revision']}).json()
     assert not opened['archived']
+    assert cp.cm.get(f'/api/checklists/{sid}/status').json()['archived'] is False
     assert cp.b.client.delete(f'/api/checklists/{sid}', params={'revision': opened['revision']}).status_code == 200
     for table in ('checklists', 'checklist_cells', 'checklist_members', 'checklist_columns', 'checklist_events'):
         assert cp.b.rows(f'SELECT count(*) FROM {table}')[0][0] == 0

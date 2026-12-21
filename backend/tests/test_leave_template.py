@@ -281,6 +281,37 @@ def test_filled_values_are_on_the_page():
     assert "高铁" in text and "G123 次" in text
 
 
+
+def test_day_count_puts_midnight_on_previous_day():
+    """0 点算在上一天：12日9时到13日0时共 1 天，不是 2 天"""
+    student, leave = _sample()
+    leave.start_at = datetime(2026, 10, 12, 9)
+    leave.end_at = datetime(2026, 10, 13, 0)
+    text = _doc(student, leave)[0].get_text()
+    assert "2026年10月12日 9时 至 2026年10月13日 0时（共 1 天）" in text
+
+    leave.start_at = datetime(2026, 10, 12, 0)
+    leave.end_at = datetime(2026, 10, 13, 0)
+    assert "共 1 天" in _doc(student, leave)[0].get_text()
+
+    leave.end_at = datetime(2026, 10, 12, 23)
+    assert "共 1 天" in _doc(student, leave)[0].get_text()
+
+
+
+def test_same_day_non_noon_crossing_counts_half_day():
+    """同一天内不跨 12 点算半天；跨过 12 点仍按正常天数"""
+    student, leave = _sample()
+    for start_hour, end_hour in ((1, 12), (12, 18)):
+        leave.start_at = datetime(2026, 10, 12, start_hour)
+        leave.end_at = datetime(2026, 10, 12, end_hour)
+        assert "共 0.5 天" in _doc(student, leave)[0].get_text()
+
+    leave.start_at = datetime(2026, 10, 12, 9)
+    leave.end_at = datetime(2026, 10, 12, 13)
+    assert "共 1 天" in _doc(student, leave)[0].get_text()
+
+
 # ---------- 三处签名旁的日期 ----------
 
 def test_signature_dates_come_from_the_right_day():

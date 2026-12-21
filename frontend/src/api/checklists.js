@@ -2,6 +2,7 @@ import request from '@/utils/request'
 export const listChecklists = (params) =>
   request({ url: '/checklists', params })
 export const getChecklist = (id) => request({ url: `/checklists/${id}` })
+export const getChecklistStatus = (id) => request({ url: `/checklists/${id}/status` })
 export const createChecklist = (data) =>
   request({ url: '/checklists', method: 'post', data })
 export const configureChecklist = (id, data) =>

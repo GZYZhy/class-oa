@@ -381,13 +381,20 @@ function parseTime(text) {
   return new Date(y, m - 1, d, Number((time || '0:00').split(':')[0]))
 }
 
-// 跨几个日历天（含起止当天），与后端生成 Word 时的算法保持一致
+// 跨几个日历天（含起止当天），与后端生成审批表时的算法保持一致；
+// 同一天内不跨 12 点的算半天，结束在 0 点算上一天
 const days = computed(() => {
   const s = parseTime(form.start_at)
   const e = parseTime(form.end_at)
   if (!s || !e) return 0
+  const sameDay =
+    s.getFullYear() === e.getFullYear() &&
+    s.getMonth() === e.getMonth() &&
+    s.getDate() === e.getDate()
+  if (sameDay && (s.getHours() >= 12 || e.getHours() <= 12)) return 0.5
   const a = new Date(s.getFullYear(), s.getMonth(), s.getDate())
   const b = new Date(e.getFullYear(), e.getMonth(), e.getDate())
+  if (e.getHours() === 0) b.setDate(b.getDate() - 1)
   return Math.round((b - a) / 86400000) + 1
 })
 
