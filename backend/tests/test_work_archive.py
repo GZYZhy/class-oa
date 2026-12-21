@@ -418,6 +418,13 @@ def test_quantum_defaults_enable_clear_completed_queue():
     assert "access|quotas" in gateway
     assert "archive_top_level_document" in gateway
     assert "http://${ARCHIVE_QUANTUM_HOST}:8080" in gateway
+    assert config["http"]["trustProxyHeaders"] is True
+    assert config["http"]["trustedProxies"] == ["172.16.0.0/12"]
+    assert "set_real_ip_from 172.16.0.0/12;" in gateway
+    assert "real_ip_header X-Forwarded-For;" in gateway
+    assert "real_ip_recursive on;" in gateway
+    assert "proxy_set_header X-Real-IP $remote_addr;" in gateway
+    assert "proxy_set_header X-Forwarded-For $remote_addr;" in gateway
 
     main_compose = yaml.safe_load((root / "docker-compose.yml").read_text(encoding="utf-8"))
     gateway_env = main_compose["services"]["cloud-drive-gateway"]["environment"]
