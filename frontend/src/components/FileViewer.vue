@@ -199,6 +199,7 @@
           <!-- 慢网络下大文件传得久，把百分比写出来免得让人以为卡死了 -->
           {{ downloading && downloadPercent !== null ? downloadPercent + '%' : '下载' }}
         </el-button>
+        <el-button v-if="canShareFile" :loading="sharing" @click="handleShare">分享</el-button>
       </span>
       <el-button @click="emit('update:modelValue', false)">关闭</el-button>
     </template>
@@ -296,8 +297,41 @@ let pdfDoc = null
 const pdfScale = ref(1.2)
 
 const downloading = ref(false)
+const sharing = ref(false)
+// 预览时已经取回的 Blob，用于系统分享（避免点击后再 await 取文件丢失用户手势）
+const shareBlob = ref(null)
 // 当前这次取文件的进度 { loaded, total }（total 为 0 表示后端没给 Content-Length）
 const progress = ref(null)
+
+/** 记录可分享的 Blob；桌面端等不支持分享的环境不额外保留大文件 */
+function rememberShareBlob(blob) {
+  if (
+    typeof navigator !== 'undefined' &&
+    typeof navigator.share === 'function' &&
+    typeof navigator.canShare === 'function'
+  ) {
+    shareBlob.value = blob
+  }
+}
+
+function buildShareFile() {
+  if (!shareBlob.value) return null
+  const name = props.downloadName || props.fileName || '文件'
+  return new File([shareBlob.value], name, {
+    type: shareBlob.value.type || 'application/octet-stream'
+  })
+}
+
+const canShareFile = computed(() => {
+  if (!shareBlob.value || typeof navigator === 'undefined' || typeof File === 'undefined') return false
+  if (typeof navigator.share !== 'function' || typeof navigator.canShare !== 'function') return false
+  try {
+    const file = buildShareFile()
+    return Boolean(file && navigator.canShare({ files: [file] }))
+  } catch {
+    return false
+  }
+})
 
 // 下载按钮上的百分比。progress 是 { loaded, total }，别直接拼进模板 ——
 // 拼出来会是「[object Object]%」。拿不到总大小时返回 null，按钮只写「下载」
@@ -328,6 +362,7 @@ async function handleVisibilityChange(val) {
   currentPage.value = 1
   totalPages.value = 0
   pdfDoc = null
+  shareBlob.value = null
   imageUrl.value = ''
   wordParagraphs.value = []
   wordError.value = ''
@@ -365,6 +400,7 @@ async function loadImage() {
       },
       inFlight.signal
     )
+    rememberShareBlob(blob)
     imageUrl.value = URL.createObjectURL(blob)
   } catch (e) {
     if (!isCanceled(e)) {
@@ -391,6 +427,7 @@ async function loadPdf() {
       },
       inFlight.signal
     )
+    rememberShareBlob(blob)
     const arrayBuffer = await blob.arrayBuffer()
     const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer })
     pdfDoc = await loadingTask.promise
@@ -431,6 +468,7 @@ async function loadWord() {
       },
       inFlight.signal
     )
+    rememberShareBlob(blob)
     const paragraphs = await extractWordText(
       new Uint8Array(await blob.arrayBuffer()),
       props.fileName
@@ -477,6 +515,7 @@ async function loadPlain() {
       },
       inFlight.signal
     )
+    rememberShareBlob(blob)
     const text = decodeText(new Uint8Array(await blob.arrayBuffer()))
     if (!text.trim()) {
       plainError.value = '这个文件里没有内容'
@@ -587,9 +626,29 @@ async function handleDownload(item) {
   }
 }
 
+// ---- 分享 ----
+async function handleShare() {
+  if (sharing.value || !canShareFile.value) return
+  const file = buildShareFile()
+  if (!file) return
+  sharing.value = true
+  try {
+    // 必须在用户点击的同一轮同步调用，先不要在这里 await 网络请求
+    await navigator.share({
+      files: [file],
+      title: props.title || props.fileName || '文件'
+    })
+  } catch (e) {
+    if (e?.name !== 'AbortError') ElMessage.error('分享失败，请使用下载')
+  } finally {
+    sharing.value = false
+  }
+}
+
 // ---- 清理 ----
 function handleClosed() {
   abortInFlight()
+  shareBlob.value = null
   loadingImage.value = false
   if (imageUrl.value) {
     URL.revokeObjectURL(imageUrl.value)
@@ -614,6 +673,7 @@ function handleClosed() {
 
 onBeforeUnmount(() => {
   abortInFlight()
+  shareBlob.value = null
   if (imageUrl.value) URL.revokeObjectURL(imageUrl.value)
   if (pdfDoc) pdfDoc = null
 })

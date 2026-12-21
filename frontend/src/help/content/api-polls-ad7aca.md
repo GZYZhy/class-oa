@@ -1115,6 +1115,7 @@ file_title 里的「空白选票」区分）。
 | 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
 | --- | --- | --- | --- | --- |
 | `poll_id` | path | 是 | integer | — |
+| `download` | query | 否 | boolean | true=作为附件下载，false=浏览器内预览；默认：`false` |
 
 ### 响应
 
@@ -1230,6 +1231,7 @@ GET /api/polls/{poll_id}/ballot-report
 | 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
 | --- | --- | --- | --- | --- |
 | `poll_id` | path | 是 | integer | — |
+| `download` | query | 否 | boolean | true=作为附件下载，false=浏览器内预览；默认：`false` |
 
 ### 响应
 
@@ -1272,6 +1274,7 @@ data/tally_reports/{poll_id}.pdf，记录写进 polls.tally_report_at/by，之�
 | 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
 | --- | --- | --- | --- | --- |
 | `poll_id` | path | 是 | integer | — |
+| `deliver` | query | 否 | boolean | false=只生成并落盘，不返回 PDF 文件；默认：`true` |
 
 ### 请求体
 

@@ -293,13 +293,12 @@
                       v-else
                       size="small"
                       type="primary"
-                      :loading="reporting"
-                      title="下载已生成的计票报告"
-                      @click="handleDownloadReport"
+                      title="查看或下载已生成的计票报告"
+                      @click="openReportViewer"
                     >
                       计票报告
                     </el-button>
-                    <el-button size="small" :loading="blanking" @click="handleDownloadBlankBallot">
+                    <el-button size="small" @click="openBlankBallot">
                       空白票
                     </el-button>
                   </div>
@@ -559,7 +558,7 @@
       <template #footer>
         <el-button size="small" @click="reportDialog.open = false">取消</el-button>
         <el-button size="small" type="primary" :loading="reporting" @click="handleGenerateReport">
-          生成并下载
+          生成并查看
         </el-button>
       </template>
     </el-dialog>
@@ -574,6 +573,13 @@
     />
     <PollCreateDialog ref="createRef" @saved="handleSaved" />
     <VoteShareDialog v-model="shareVisible" :link="shareLink" :poll="sharePoll" />
+    <FileViewer
+      v-model="pdfViewer.visible"
+      :file-url="pdfViewer.url"
+      :download-url="pdfViewer.downloadUrl"
+      :file-name="pdfViewer.fileName"
+      :title="pdfViewer.title"
+    />
   </div>
 </template>
 
@@ -582,22 +588,21 @@ import ListFeedback from '@/components/ListFeedback.vue'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import { usePageState } from '@/composables/usePageState'
 import { renderQuestionStem } from '@/utils/markdown'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import PollCreateDialog from '@/components/PollCreateDialog.vue'
 import ManagerGrantDialog from '@/components/ManagerGrantDialog.vue'
 import BallotPaper from '@/components/BallotPaper.vue'
 import VoteShareDialog from '@/components/VoteShareDialog.vue'
+import FileViewer from '@/components/FileViewer.vue'
 import Watermark from '@/components/Watermark.vue'
 import CollectPanel from '@/views/CollectPanel.vue'
 import {
   closePoll,
-  createBallotReport,
   deletePoll,
   downloadBallotPdf,
-  downloadBallotReport,
-  downloadBlankBallotPdf,
+  prepareBallotReport,
   extendPoll,
   getBallotResult,
   getBallotReportSigners,
@@ -671,10 +676,9 @@ const resultPoll = ref({})
 const resultTab = ref('tally')
 const ballotResult = ref(null)
 const exportingBallot = ref(false)
-/** 空白票正在下载 */
-const blanking = ref(false)
-/** 计票报告正在生成/下载 */
+/** 计票报告正在生成 */
 const reporting = ref(false)
+const pdfViewer = reactive({ visible: false, url: '', downloadUrl: '', fileName: '', title: '' })
 const reportDialog = ref({
   open: false,
   title: '计票报告',
@@ -882,8 +886,8 @@ watch(pollLeft, (next, prev) => {
 
 /** 手上正有要花时间的活儿时不自动刷新（点圆圈手动刷还是照常响应） */
 function pollBusy() {
-  return exportingBallot.value || blanking.value || reporting.value ||
-    ballotViewer.value.visible || reportDialog.value.open
+  return exportingBallot.value || reporting.value ||
+    ballotViewer.value.visible || reportDialog.value.open || pdfViewer.visible
 }
 
 function startPolling() {
@@ -1175,18 +1179,14 @@ async function handleExportBallots() {
   }
 }
 
-/** 下载一张空白票：现场打印发下去手填，页脚不带「第x张/共y张」那行 */
-async function handleDownloadBlankBallot() {
-  blanking.value = true
-  try {
-    const blob = await downloadBlankBallotPdf(resultPoll.value.id)
-    saveBlob(blob, `${resultPoll.value.title || '选票'}_空白选票.pdf`)
-    ElMessage.success('已下载空白票')
-  } catch (e) {
-    ElMessage.error(errText(e, '下载空白票失败'))
-  } finally {
-    blanking.value = false
-  }
+/** 打开空白选票预览：现场打印发下去手填，页脚不带「第x张/共y张」那行 */
+function openBlankBallot() {
+  const base = `/api/polls/${resultPoll.value.id}/ballots/blank.pdf`
+  pdfViewer.url = base
+  pdfViewer.downloadUrl = `${base}?download=1`
+  pdfViewer.fileName = `${resultPoll.value.title || '选票'}_空白选票.pdf`
+  pdfViewer.title = '空白选票'
+  pdfViewer.visible = true
 }
 
 async function openReportDialog() {
@@ -1334,16 +1334,16 @@ async function handleGenerateReport() {
   }
   reporting.value = true
   try {
-    const blob = await createBallotReport(resultPoll.value.id, {
+    await prepareBallotReport(resultPoll.value.id, {
       title: (d.title || '').trim() || '计票报告',
       attendees_expected: d.expected,
       attendees_present: d.present,
       supervisor_no: d.supervisor || '',
       counter_no: d.counter || ''
     })
-    saveBlob(blob, reportFileName())
     d.open = false
-    ElMessage.success('计票报告已生成，之后在结果页直接下载')
+    openReportViewer()
+    ElMessage.success('计票报告已生成')
   } catch (e) {
     ElMessage.error(errText(e, '生成计票报告失败'))
   } finally {
@@ -1358,17 +1358,13 @@ async function handleGenerateReport() {
   }
 }
 
-async function handleDownloadReport() {
-  reporting.value = true
-  try {
-    const blob = await downloadBallotReport(resultPoll.value.id)
-    saveBlob(blob, reportFileName())
-    ElMessage.success('已下载计票报告')
-  } catch (e) {
-    ElMessage.error(errText(e, '下载计票报告失败'))
-  } finally {
-    reporting.value = false
-  }
+function openReportViewer() {
+  const base = `/api/polls/${resultPoll.value.id}/ballot-report`
+  pdfViewer.url = base
+  pdfViewer.downloadUrl = `${base}?download=1`
+  pdfViewer.fileName = reportFileName()
+  pdfViewer.title = '计票报告'
+  pdfViewer.visible = true
 }
 
 async function handleDelete(row) {

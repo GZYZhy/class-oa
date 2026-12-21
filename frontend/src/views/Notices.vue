@@ -119,12 +119,12 @@
                 v-for="(att, idx) in item.attachments"
                 :key="idx"
                 class="attach-item"
-                @click="downloadAttachment(item.id, idx, att.name)"
+                @click="openAttachmentViewer(item.id, idx, att.name)"
               >
                 <el-icon><Document /></el-icon>
                 <span class="attach-name">{{ att.name }}</span>
                 <span class="attach-size">{{ formatFileSize(att.size) }}</span>
-                <el-icon class="attach-download"><Download /></el-icon>
+                <el-icon class="attach-download" title="下载" @click.stop="downloadAttachment(item.id, idx, att.name)"><Download /></el-icon>
               </div>
             </div>
           </div>
@@ -360,6 +360,15 @@
       :subtitle="shareSubtitle"
       :link="shareLink"
     />
+
+    <!-- 通知附件预览：支持预览的在弹窗里看，不支持预览的退化为组件内下载 -->
+    <FileViewer
+      v-model="attachmentViewer.visible"
+      :file-url="attachmentViewer.url"
+      :download-url="attachmentViewer.downloadUrl"
+      :file-name="attachmentViewer.fileName"
+      title="通知附件"
+    />
   </div>
 </template>
 
@@ -386,6 +395,7 @@ import { copyText } from '@/utils/clipboard'
 import { noticeIdFromQuery } from '@/utils/notice'
 import { compressImage } from '@/utils/imageCompress'
 import ShareLinkDialog from '@/components/ShareLinkDialog.vue'
+import FileViewer from '@/components/FileViewer.vue'
 import { shareUrl } from '@/utils/share-url'
 
 // 正在压缩的图片附件：提交时等它们压完，不然传上去的还是原图
@@ -409,6 +419,7 @@ const loading = ref(false)
 const loadError = ref('')
 const listRequest = useLatestRequest()
 const activeNames = ref([])
+const attachmentViewer = reactive({ visible: false, url: '', downloadUrl: '', fileName: '' })
 
 // 分享弹窗：每条公告都有人人可见的「分享」入口，链接是稳定的真实路径
 const shareVisible = ref(false)
@@ -648,7 +659,16 @@ function removeNewAttachment(idx) {
   newAttachments.value.splice(idx, 1)
 }
 
-// 下载通知附件
+// 点击附件先预览；下载按钮在 FileViewer 里或右侧下载图标直接下
+function openAttachmentViewer(noticeId, index, name) {
+  const base = `/api/notices/${noticeId}/attachments/${index}`
+  attachmentViewer.url = base
+  attachmentViewer.downloadUrl = base
+  attachmentViewer.fileName = name
+  attachmentViewer.visible = true
+}
+
+// 下载通知附件（右侧下载图标）
 async function downloadAttachment(noticeId, index, name) {
   try {
     await downloadFile(`/api/notices/${noticeId}/attachments/${index}`, name)
@@ -979,6 +999,7 @@ watch(() => route.query.id, focusFromQuery)
   font-size: 14px;
   color: #409eff;
   flex-shrink: 0;
+  cursor: pointer;
 }
 
 /* 弹窗里的上传区 */

@@ -1155,7 +1155,7 @@ def get_ballot_result(
 
 def _log_poll_download(
     db: Session, user: User, poll: Poll, source: str, file_title: str,
-    request: Request | None,
+    request: Request | None, action: str = "download",
 ) -> None:
     """记一条文件访问日志（计票报告 / 选票压缩包）
 
@@ -1172,7 +1172,7 @@ def _log_poll_download(
         source=source,
         file_id=poll.id,
         file_title=file_title,
-        action="download",
+        action=action,
         ip=get_client_ip(request) if request else None,
     ))
     purge_file_access_logs(db)
@@ -1230,6 +1230,7 @@ def export_ballots_pdf(
 def export_blank_ballot_pdf(
     poll_id: int,
     request: Request,
+    download: bool = Query(False, description="true=作为附件下载，false=浏览器内预览"),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -1262,13 +1263,20 @@ def export_blank_ballot_pdf(
         show_footer=False,
     )
     filename = f"{poll.title or '选票'}_空白选票.pdf"
-    _log_poll_download(db, user, poll, "poll_ballot", filename, request)
+    _log_poll_download(
+        db, user, poll, "poll_ballot", filename, request,
+        action="download" if download else "view",
+    )
     return Response(
         content=content,
         media_type="application/pdf",
         headers={
-            "Content-Disposition": f"attachment; filename*=utf-8''{quote(filename, safe='')}",
+            "Content-Disposition": (
+                ("attachment" if download else "inline")
+                + "; filename*=utf-8''" + quote(filename, safe='')
+            ),
             "Content-Length": str(len(content)),
+            "Cache-Control": "no-store",
         },
     )
 
@@ -1438,6 +1446,7 @@ def create_tally_report(
     poll_id: int,
     data: PollTallyReportIn,
     request: Request,
+    deliver: bool = Query(True, description="false=只生成并落盘，不返回 PDF 文件"),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -1559,6 +1568,10 @@ def create_tally_report(
     )
     db.commit()
 
+    # 前端先只生成并落盘，随后走原生下载接口取 PDF（避免 Safari 把 blob 打开预览）
+    if not deliver:
+        return {"message": "计票报告已生成"}
+
     filename = f"{poll.title or '投票'}_计票报告.pdf"
     _log_poll_download(db, user, poll, "poll_tally", filename, request)
     # 这次下发也得带水印（生成人拿走的这一份）
@@ -1581,6 +1594,7 @@ def create_tally_report(
 def download_tally_report(
     poll_id: int,
     request: Request,
+    download: bool = Query(False, description="true=作为附件下载，false=浏览器内预览"),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -1605,7 +1619,7 @@ def download_tally_report(
     # 带签字的报告每下一次留一笔：这是敏感件，出过几份得说得清
     log_operation(
         db, user,
-        action="下载计票报告",
+        action="下载计票报告" if download else "查看计票报告",
         target=poll.title,
         detail=f"生成于 {poll.tally_report_at:%Y-%m-%d %H:%M}",
         ip=get_client_ip(request),
@@ -1613,7 +1627,10 @@ def download_tally_report(
     db.commit()
 
     filename = f"{poll.title or '投票'}_计票报告.pdf"
-    _log_poll_download(db, user, poll, "poll_tally", filename, request)
+    _log_poll_download(
+        db, user, poll, "poll_tally", filename, request,
+        action="download" if download else "view",
+    )
     # 每次下载现打水印：固化文件里那份是「生成时」的令牌（升级前生成的还是
     # 没有签名、写在 Keywords 里、属性面板能直接看到的旧格式）。这里清掉旧痕迹，
     # 换成**当前下载人**的令牌 —— 文件流出去之后要找的是把它拿出去的人
@@ -1628,7 +1645,10 @@ def download_tally_report(
         content=content,
         media_type="application/pdf",
         headers={
-            "Content-Disposition": f"attachment; filename*=utf-8''{quote(filename, safe='')}",
+            "Content-Disposition": (
+                ("attachment" if download else "inline")
+                + "; filename*=utf-8''" + quote(filename, safe='')
+            ),
             "Content-Length": str(len(content)),
             "Cache-Control": "no-store",
         },

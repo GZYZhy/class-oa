@@ -1025,13 +1025,10 @@
           <div class="attachment-title">附件</div>
           <div v-for="item in currentFeedback.attachments" :key="item.index" class="attachment-item">
             <el-icon><Paperclip /></el-icon>
-            <span class="attachment-name" @click="downloadAttachment(currentFeedback.id, item)">
+            <span class="attachment-name" @click="openFeedbackAttachment(item)">
               {{ item.name }}
             </span>
-            <span class="attachment-size">
-              {{ isDownloading(`feedback-${currentFeedback.id}-${item.index}`) && downloadPercent
-                ? `${downloadPercent}%` : formatFileSize(item.size) }}
-            </span>
+            <span class="attachment-size">{{ formatFileSize(item.size) }}</span>
           </div>
         </div>
 
@@ -1155,6 +1152,15 @@
       :file-name="certResultViewer.fileName"
       :download-name="certResultViewer.fileName"
       :title="certResultViewer.title"
+    />
+
+    <!-- 反馈附件预览：支持预览的在线看，不支持的在组件里下载 -->
+    <FileViewer
+      v-model="feedbackViewer.visible"
+      :file-url="feedbackViewer.url"
+      :download-url="feedbackViewer.downloadUrl"
+      :file-name="feedbackViewer.fileName"
+      title="反馈附件"
     />
 
     <!-- 导出申请详情：审批前核对被导出人和字段，和操作日志里的口径一致 -->
@@ -1729,7 +1735,7 @@ import { usePageState } from '@/composables/usePageState'
 import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { blobErrorDetail, canPreviewFile, saveBlob, downloadFile } from '@/utils/download'
+import { blobErrorDetail, canPreviewFile, saveBlob, downloadFile, isPdfFile } from '@/utils/download'
 import { Right, ChatDotRound, Paperclip, UploadFilled } from '@element-plus/icons-vue'
 import {
   getChangeRequests,
@@ -1762,8 +1768,7 @@ import {
   getFeedbackList,
   getFeedbackDetail,
   markFeedbackRead,
-  replyFeedback,
-  downloadFeedbackAttachment
+  replyFeedback
 } from '@/api/feedback'
 import {
   getEvPassList,
@@ -2858,11 +2863,16 @@ async function downloadCertAttachmentFile(row, index, original = false) {
         await downloadFile(`/api${documentTypeFor(row).api}/${row.id}/attachment/${index}/admin?download=1&original=1`, item.raw_name)
         return
       }
-      const blob = await documentApiFor(row).downloadCertificateAttachment(row.id, index, true)
       const ext = (item.name || '').match(/\.[^.]+$/)?.[0] || ''
       const dateStr = formatDate(row.created_at).replace(/-/g, '')
       const certPart = row.attachments.length > 1 ? `_${index + 1}` : ''
-      saveBlob(blob, `${row.student_name}_${documentTypeFor(row).noun}依据${certPart}_${dateStr}${ext}`)
+      const name = `${row.student_name}_${documentTypeFor(row).noun}依据${certPart}_${dateStr}${ext}`
+      if (isPdfFile(name)) {
+        await downloadFile(`/api${documentTypeFor(row).api}/${row.id}/attachment/${index}/admin?download=1`, name)
+        return
+      }
+      const blob = await documentApiFor(row).downloadCertificateAttachment(row.id, index, true)
+      saveBlob(blob, name)
     })
   } catch (e) {
     ElMessage.error(await blobErrorDetail(e, '下载失败'))
@@ -2896,10 +2906,15 @@ function openCertResultViewer(row, index = 0) {
 // 成品直接下载（管理员用，压缩包等不可预览时走这里）
 async function downloadCertResult(row, index = 0) {
   const item = row.results?.[index]
+  const name = item?.name || `${row.student_name}_${documentTypeFor(row).noun}.pdf`
   try {
     await runDownload(`cert-${row.id}`, async (onProgress) => {
+      if (isPdfFile(name)) {
+        await downloadFile(`/api${documentTypeFor(row).api}/${row.id}/result/${index}?download=1`, name)
+        return
+      }
       const blob = await documentApiFor(row).downloadCertificateResult(row.id, index, onProgress)
-      saveBlob(blob, item?.name || `${row.student_name}_${documentTypeFor(row).noun}.pdf`)
+      saveBlob(blob, name)
     })
   } catch (e) {
     ElMessage.error(await blobErrorDetail(e, '下载失败'))
@@ -3357,6 +3372,7 @@ const feedbackKeyword = ref('')
 const feedbackRange = ref(null)
 const feedbackDetailVisible = ref(false)
 const currentFeedback = ref(null)
+const feedbackViewer = reactive({ visible: false, url: '', downloadUrl: '', fileName: '' })
 const replyContent = ref('')
 const replying = ref(false)
 
@@ -3397,22 +3413,14 @@ async function viewFeedback(row) {
   }
 }
 
-/** index 用后端给的，不靠数组下标猜（班委和学生看到的是同一份下标） */
-async function downloadAttachment(feedbackId, item) {
-  try {
-    await runDownload(`feedback-${feedbackId}-${item.index}`, async (onProgress) => {
-      const blob = await downloadFeedbackAttachment(feedbackId, item.index, onProgress)
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      // blob: URL 上没有后端的 Content-Disposition，文件名只能自己给
-      a.download = item.name
-      a.click()
-      URL.revokeObjectURL(url)
-    })
-  } catch (e) {
-    ElMessage.error('附件下载失败')
-  }
+/** index 用后端给的，不靠数组下标猜；点击进 FileViewer 预览再由组件下载 */
+function openFeedbackAttachment(item) {
+  if (!currentFeedback.value?.id) return
+  const base = `/api/feedback/${currentFeedback.value.id}/attachments/${item.index}`
+  feedbackViewer.url = base
+  feedbackViewer.downloadUrl = base
+  feedbackViewer.fileName = item.name
+  feedbackViewer.visible = true
 }
 
 async function handleMarkRead(row) {

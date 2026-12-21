@@ -102,14 +102,10 @@
           <div class="attachment-title">附件</div>
           <div v-for="item in current.attachments" :key="item.index" class="attachment-item">
             <el-icon><Paperclip /></el-icon>
-            <span class="attachment-name" @click="downloadAttachment(current.id, item)">
+            <span class="attachment-name" @click="openAttachment(item)">
               {{ item.name }}
             </span>
-            <!-- 下载时把大小换成百分比，和班委端、其他下载按钮保持一致 -->
-            <span class="attachment-size">
-              {{ isDownloading(`feedback-${current.id}-${item.index}`) && downloadPercent
-                ? `${downloadPercent}%` : formatFileSize(item.size) }}
-            </span>
+            <span class="attachment-size">{{ formatFileSize(item.size) }}</span>
           </div>
         </div>
 
@@ -125,6 +121,14 @@
         </div>
       </div>
     </el-dialog>
+
+    <FileViewer
+      v-model="attachmentViewer.visible"
+      :file-url="attachmentViewer.url"
+      :download-url="attachmentViewer.downloadUrl"
+      :file-name="attachmentViewer.fileName"
+      title="反馈附件"
+    />
   </div>
 </template>
 
@@ -138,12 +142,11 @@ import { ChatDotRound, Paperclip } from '@element-plus/icons-vue'
 import {
   getMyFeedback,
   submitFeedback,
-  getMyFeedbackDetail,
-  downloadFeedbackAttachment
+  getMyFeedbackDetail
 } from '@/api/feedback'
 import { formatDateTime, formatFileSize } from '@/utils/format'
 import { compressImage } from '@/utils/imageCompress'
-import { useDownloadProgress } from '@/composables/useDownloadProgress'
+import FileViewer from '@/components/FileViewer.vue'
 
 // 与后端 ALLOWED_ATTACHMENT_EXTENSIONS 是同一份清单，改一边要跟着改另一边
 const allowedExts = [
@@ -163,8 +166,7 @@ syncRecordTab(activeTab, 'my')
 const submitting = ref(false)
 // 上传进度百分比（算不出总大小时为 0，就不显示数字）
 const uploadProgress = ref(0)
-// 附件下载进度（同一时间只跑一个）
-const { percent: downloadPercent, isDownloading, run: runDownload } = useDownloadProgress()
+const attachmentViewer = reactive({ visible: false, url: '', downloadUrl: '', fileName: '' })
 const loading = ref(false)
 const list = ref([])
 const formRef = ref(null)
@@ -289,23 +291,14 @@ async function viewDetail(row) {
   }
 }
 
-/** index 用后端给的，不靠数组下标猜；下载名也只能自己给（见下） */
-async function downloadAttachment(feedbackId, item) {
-  try {
-    await runDownload(`feedback-${feedbackId}-${item.index}`, async (onProgress) => {
-      const blob = await downloadFeedbackAttachment(feedbackId, item.index, onProgress)
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      // blob: URL 上没有后端的 Content-Disposition，不给 download 名的话
-      // 存下来是一串 UUID，看不出是什么文件
-      a.download = item.name
-      a.click()
-      URL.revokeObjectURL(url)
-    })
-  } catch (e) {
-    ElMessage.error('附件下载失败')
-  }
+/** 点击附件进 FileViewer 预览；不支持预览的类型在组件里退化为下载 */
+function openAttachment(item) {
+  if (!current.value?.id) return
+  const base = `/api/feedback/${current.value.id}/attachments/${item.index}`
+  attachmentViewer.url = base
+  attachmentViewer.downloadUrl = base
+  attachmentViewer.fileName = item.name
+  attachmentViewer.visible = true
 }
 
 onMounted(fetchList)

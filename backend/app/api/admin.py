@@ -1921,7 +1921,7 @@ async def extract_watermark_from_pdf(
     elif source_type in ("poll", "poll_tally"):
         what = "计票报告" if source_type == "poll_tally" else "选票"
         message = (
-            f"已核对到{what}的下载记录"
+            f"已核对到{what}的下发记录"
             if log_matched
             else f"{what}的下载记录从 3.0.12 起才写入文件访问日志，这份早于该版本，核不到动作和 IP"
         )
