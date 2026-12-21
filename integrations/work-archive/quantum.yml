@@ -2,6 +2,9 @@ http:
   port: 8080
   disableWebDAV: true
   baseURL: /work-files
+  trustProxyHeaders: true
+  trustedProxies:
+    - 172.16.0.0/12
 frontend:
   name: 班级云盘
   disableDefaultLinks: true

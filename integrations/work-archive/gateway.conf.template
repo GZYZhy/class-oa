@@ -35,6 +35,11 @@ server {
     server_name _;
     absolute_redirect off;
     client_max_body_size 50m;
+    # 信任前端容器的 X-Forwarded-For，拿到真实客户端 IP；
+    # 否则网关日志和转发给 Quantum 的来源地址都会是 Docker 内网 IP。
+    set_real_ip_from 172.16.0.0/12;
+    real_ip_header X-Forwarded-For;
+    real_ip_recursive on;
     # 网关会先于后端启动。变量形式配合 Docker 内置 DNS，避免启动时强制解析
     # backend 主机名；真正的身份校验仍由后端逐请求完成。
     resolver 127.0.0.11 valid=10s ipv6=off;
@@ -106,6 +111,8 @@ server {
         proxy_set_header Host $http_host;
         proxy_set_header X-Archive-User $archive_user;
         proxy_set_header X-Archive-Groups $archive_groups;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header Authorization "";
         proxy_set_header Cookie "";
         proxy_hide_header Set-Cookie;
