@@ -2478,8 +2478,7 @@ console.log('\n▶ 办件下载按钮：慢网络下显示百分比，与其他�
   // 页面层：key 区分「哪一行、哪个按钮」，按钮 loading 与百分比都用同一个 key
   const keys = {
     // 单份成品改成了预览；依据和成品的打包下载都在各自下拉菜单里
-    '/src/views/Certificate.vue': ['cert-zip', 'cert-zip-a'],
-    '/src/views/Feedback.vue': ['feedback']
+    '/src/views/Certificate.vue': ['cert-zip', 'cert-zip-a']
   }
   for (const [p, list] of Object.entries(keys)) {
     const src = reads(p)
@@ -2497,7 +2496,7 @@ console.log('\n▶ 办件下载按钮：慢网络下显示百分比，与其他�
     '学生端：申请表、承诺书、请假表不再直接下载，改走 FileViewer 预览')
 
   const review = reads('/src/views/Review.vue')
-  for (const k of ['leave-zip', 'cert-zip', 'feedback']) {
+  for (const k of ['leave-zip', 'cert-zip']) {
     check(review.includes(`isDownloading(\`${k}-\${`) && review.includes(`runDownload(\`${k}-\${`),
       `审核页：「${k}」这个下载入口接了进度`)
   }
@@ -4003,12 +4002,16 @@ console.log('\n▶ 投票能暂停：暂停不是结束')
   const voteApi = src('/src/api/vote.js')
   // 计票报告：生成过（report_generated_at）就只剩「下载」，不给第二次「生成」
   check(/report_generated_at/.test(voteSrc)
-    && /生成计票报告/.test(voteSrc) && /下载计票报告/.test(voteSrc)
-    && /createBallotReport/.test(voteApi) && /downloadBallotReport/.test(voteApi),
+    && /openReportViewer/.test(voteSrc) && /openBlankBallot/.test(voteSrc)
+    && /createBallotReport/.test(voteApi) && /prepareBallotReport/.test(voteApi)
+    && /downloadBallotReport/.test(voteApi),
   '计票报告按钮按 report_generated_at 在「生成 / 下载」之间切换')
-  // 首次生成和后续下载的文件名必须一致，否则同一份报告存两次像两份
-  check((voteSrc.match(/saveBlob\(blob, reportFileName\(\)\)/g) || []).length === 2
-    && /function reportFileName\(\)/.test(voteSrc),
+  check(/function openReportViewer[\s\S]{0,400}?download=1/.test(voteSrc) &&
+    /function openBlankBallot[\s\S]{0,300}?download=1/.test(voteSrc) &&
+    /<FileViewer[\s\S]{0,200}pdfViewer\.visible/.test(voteSrc),
+  '空白票和计票报告先预览，下载由 FileViewer 接管')
+  check(voteSrc.includes('pdfViewer.fileName = reportFileName()') &&
+    /function reportFileName\(\)/.test(voteSrc),
   '计票报告首次生成与后续下载用同一个文件名')
 
   // 到会率不到五分之四只提醒不拦：硬拦会把「报告必须出」的现场堵死
@@ -5067,6 +5070,9 @@ console.log('\n▶ 材料预览小窗：慢网络下要看得见在加载，关�
   // 「[object Object]%」。慢网络下用户看到的就是这一串乱码
   check(src.includes('const downloadPercent = computed'),
     '下载按钮的百分比从 { loaded, total } 算出来')
+  check(src.includes('navigator.canShare') && src.includes('navigator.share') &&
+    src.includes('>分享</el-button>') && src.includes('AbortError'),
+  'FileViewer 下载按钮旁有系统分享入口，取消分享静默处理')
   check(!/progress \+ '%'/.test(src),
     '按钮上不再直接把 progress 对象拼成 [object Object]%')
 
@@ -5186,6 +5192,12 @@ console.log('\n▶ 成品是压缩包：不弹「不支持预览」，直接下�
 
   const dl = readFileSync(`${ROOT}/src/utils/download.js`, 'utf8')
   check(/export function canPreviewFile/.test(dl), '能不能预览由 canPreviewFile 统一判')
+  check(/export function isPdfFile/.test(dl) && /export function nativeDownload/.test(dl) &&
+    /if \(isPdfFile\(filename\) && nativeDownload\(url, filename\)\) return/.test(dl),
+  'PDF 下载统一交给浏览器原生附件下载，避开 Safari blob 预览')
+  const downloadUtil = await server.ssrLoadModule('/src/utils/download.js')
+  check(downloadUtil.isPdfFile('证明.PDF') && !downloadUtil.isPdfFile('材料.zip'),
+    'PDF 判定按 .pdf 后缀且大小写不敏感')
 
   const { canPreviewFile } = await server.ssrLoadModule('/src/utils/download.js')
   check(canPreviewFile('证明.pdf') && canPreviewFile('扫描件.zip') === false,
@@ -8270,6 +8282,34 @@ console.log('\n▶ 选举模式：创建、填写、统计与导出')
   check(checklistSrc.includes('v-if="!sheet.archived"') && checklistSrc.includes('getChecklistStatus') &&
     checklistSrc.includes('checkReopened'),
   '已归档电子名单停止五秒刷新，但通过状态接口监听重新开放')
+}
+
+console.log('\n▶ 附件预览统一收进 FileViewer')
+{
+  const read = (p) => readFileSync(`${ROOT}${p}`, 'utf8')
+  const notices = read('/src/views/Notices.vue')
+  check(notices.includes('openAttachmentViewer(item.id, idx, att.name)') &&
+    notices.includes('@click.stop="downloadAttachment(item.id, idx, att.name)"') &&
+    notices.includes('<FileViewer') && notices.includes(':download-url="attachmentViewer.downloadUrl"'),
+  '站内通知附件：点击行预览，右侧下载图标直接下载')
+  const shareNotice = read('/src/views/share/ShareNotice.vue')
+  check(shareNotice.includes('openAttachmentViewer(idx, att.name)') &&
+    shareNotice.includes('@click.stop="downloadAttachment(idx, att.name)"') &&
+    shareNotice.includes('<FileViewer') && shareNotice.includes(':download-url="attachmentViewer.downloadUrl"'),
+  '分享通知附件：同上，所有附件类型都走 FileViewer')
+  const feedback = read('/src/views/Feedback.vue')
+  check(feedback.includes('openAttachment(item)') && feedback.includes('<FileViewer') &&
+    !feedback.includes('downloadFeedbackAttachment') && !feedback.includes('useDownloadProgress'),
+  '学生端反馈附件点击进 FileViewer 预览，不再直接拼 blob 下载')
+  const review = read('/src/views/Review.vue')
+  check(review.includes('openFeedbackAttachment(item)') &&
+    review.includes(':file-url="feedbackViewer.url"') && !review.includes('downloadFeedbackAttachment'),
+  '管理端反馈附件点击进 FileViewer 预览')
+  const studentList = read('/src/views/StudentList.vue')
+  check(studentList.includes('@click="openRemarkViewer(att, idx)"') &&
+    studentList.includes('@click.stop="downloadRemarkAttachment(currentStudent.id, idx, att.name)"') &&
+    studentList.includes('<FileViewer'),
+  '学生备注附件：点击材料预览，点下载按钮直接下载')
 }
 
 await server.close()

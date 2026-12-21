@@ -51,6 +51,41 @@ export function fetchBlob(url, onProgress, signal) {
   })
 }
 
+/** 文件名是不是 PDF（用于走浏览器原生下载，避开 Safari 把 blob 当预览打开） */
+export function isPdfFile(name) {
+  return /\.pdf$/i.test(String(name || '').trim())
+}
+
+/**
+ * 交给浏览器原生下载一个同源地址
+ *
+ * PDF 等由后端带 Content-Disposition: attachment 下发的文件不要先 fetch 成 blob：
+ * Safari（尤其 iOS）会把 blob URL 当普通导航打开预览，看起来像「下载不下来」。
+ * 直接用服务端地址点击隐藏 a 标签，让浏览器自己处理附件。非同源 / blob: 返回 false，
+ * 调用方回退到原来的 blob 下载路径。
+ */
+export function nativeDownload(url, filename) {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false
+  if (!url || /^(blob:|data:)/i.test(url)) return false
+  let href
+  try {
+    const resolved = new URL(url, window.location.href)
+    if (!/^https?:$/.test(resolved.protocol)) return false
+    if (resolved.origin !== window.location.origin) return false
+    href = resolved.href
+  } catch {
+    return false
+  }
+  const a = document.createElement('a')
+  a.href = href
+  if (filename) a.download = filename
+  a.style.display = 'none'
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  return true
+}
+
 /**
  * 从失败响应里取出后端给的 detail
  *
@@ -88,6 +123,8 @@ export function saveBlob(blob, filename) {
  * onProgress 透传给 fetchBlob，按钮上显示百分比用（大文件下得慢，得让人看见在动）
  */
 export async function downloadFile(url, filename, onProgress) {
+  // PDF 一律走服务端原生下载（所有调用点的 PDF 地址都带 download 参数或默认附件头）
+  if (isPdfFile(filename) && nativeDownload(url, filename)) return
   saveBlob(await fetchBlob(url, onProgress), filename)
 }
 

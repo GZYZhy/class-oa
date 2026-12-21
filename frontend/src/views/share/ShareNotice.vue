@@ -42,12 +42,12 @@
             v-for="(att, idx) in notice.attachments"
             :key="idx"
             class="sn-attach-item"
-            @click="downloadAttachment(idx, att.name)"
+            @click="openAttachmentViewer(idx, att.name)"
           >
             <el-icon><Document /></el-icon>
             <span class="sn-attach-name">{{ att.name }}</span>
             <span class="sn-attach-size">{{ formatFileSize(att.size) }}</span>
-            <el-icon class="sn-attach-download"><Download /></el-icon>
+            <el-icon class="sn-attach-download" title="下载" @click.stop="downloadAttachment(idx, att.name)"><Download /></el-icon>
           </div>
         </div>
       </div>
@@ -56,15 +56,23 @@
         <el-button type="primary" @click="router.push('/notices')">更多通知</el-button>
       </div>
     </template>
+    <FileViewer
+      v-model="attachmentViewer.visible"
+      :file-url="attachmentViewer.url"
+      :download-url="attachmentViewer.downloadUrl"
+      :file-name="attachmentViewer.fileName"
+      title="通知附件"
+    />
   </ShareLayout>
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import ShareLayout from '@/components/share/ShareLayout.vue'
 import ShareState from '@/components/share/ShareState.vue'
+import FileViewer from '@/components/FileViewer.vue'
 import { getNotice, markNoticeRead } from '@/api/notice'
 import { downloadFile } from '@/utils/download'
 import { formatDateTime } from '@/utils/format'
@@ -82,6 +90,7 @@ const loading = ref(true)
 const error = ref('')
 const notFound = ref(false)
 const notice = ref(null)
+const attachmentViewer = reactive({ visible: false, url: '', downloadUrl: '', fileName: '' })
 
 /** 正文 → 单行摘要。前端只做粗略去符号，真正的卡片摘要以后端 meta 为准 */
 function preview(content) {
@@ -141,6 +150,14 @@ async function markReadIfLogin(id) {
   } catch (e) {
     /* 已读是附加行为，失败不影响阅读 */
   }
+}
+
+function openAttachmentViewer(index, name) {
+  const base = `/api/notices/${notice.value.id}/attachments/${index}`
+  attachmentViewer.url = base
+  attachmentViewer.downloadUrl = base
+  attachmentViewer.fileName = name
+  attachmentViewer.visible = true
 }
 
 async function downloadAttachment(index, name) {
@@ -233,6 +250,7 @@ onUnmounted(() => {
 
 .sn-attach-download {
   color: var(--el-color-primary);
+  cursor: pointer;
 }
 
 .sn-actions {

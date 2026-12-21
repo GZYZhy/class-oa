@@ -341,7 +341,7 @@ def test_tally_report_pdf(b, tmp_path):
 
     # 下载拿到的还是当初生成的那一份（不是重新排版出来的），但水印是**下载时**
     # 现打的：字节必然和生成那一刻不同，内容和页面结构必须一致
-    r = b.client.get(url)
+    r = b.client.get(url, params={"download": 1})
     assert r.status_code == 200
     assert r.headers["content-type"] == "application/pdf"
     assert r.content[:5] == b"%PDF-"
@@ -369,6 +369,35 @@ def test_tally_report_pdf(b, tmp_path):
         "SELECT detail FROM operation_logs WHERE action = '生成计票报告' ORDER BY id DESC LIMIT 1"
     )[0][0]
     assert "监票人" in detail and "计票人" in detail
+
+
+def test_tally_report_store_only_for_native_download(b, tmp_path):
+    """deliver=0 只生成落盘；预览记查看、带 download=1 下载记下载"""
+    poll = _create(b)
+    assert b.client.post(f"/api/polls/{poll['id']}/close").status_code == 200
+    url = f"/api/polls/{poll['id']}/ballot-report"
+    body = {"title": "计票报告", "attendees_expected": 6, "attendees_present": 5}
+    r = b.client.post(url, params={"deliver": 0}, json=body)
+    assert r.status_code == 200, r.text
+    assert r.json()["message"] == "计票报告已生成"
+    assert (tmp_path / "tally_reports" / f"{poll['id']}.pdf").is_file()
+    preview = b.client.get(url)
+    assert preview.status_code == 200
+    assert preview.content[:4] == b"%PDF"
+    assert preview.headers["content-disposition"].startswith("inline")
+    r = b.client.get(url, params={"download": 1})
+    assert r.status_code == 200
+    assert r.content[:4] == b"%PDF"
+    assert r.headers["content-disposition"].startswith("attachment")
+    logs = b.rows(
+        "SELECT action FROM file_access_logs WHERE source = 'poll_tally' AND file_id = ? ORDER BY id",
+        poll["id"],
+    )
+    assert [row[0] for row in logs] == ["view", "download"]
+    ops = {a for (a,) in b.rows(
+        "SELECT action FROM operation_logs WHERE action LIKE '%计票报告'"
+    )}
+    assert {"生成计票报告", "查看计票报告", "下载计票报告"} <= ops
 
 
 def test_tally_report_paginates():
@@ -756,9 +785,14 @@ def test_ballot_blank_pdf_download(b):
     """
     poll = _create(b)
     # 一张票都没投也能下：会前印空白票是最常见的用法
-    r = b.client.get(f"/api/polls/{poll['id']}/ballots/blank.pdf")
+    blank_url = f"/api/polls/{poll['id']}/ballots/blank.pdf"
+    preview = b.client.get(blank_url)
+    assert preview.status_code == 200, preview.text
+    assert preview.headers["content-disposition"].startswith("inline")
+    r = b.client.get(blank_url, params={"download": 1})
     assert r.status_code == 200, r.text
     assert r.headers["content-type"].startswith("application/pdf")
+    assert r.headers["content-disposition"].startswith("attachment")
 
     import pymupdf
     doc = pymupdf.open(stream=r.content, filetype="pdf")
@@ -783,11 +817,12 @@ def test_ballot_blank_pdf_download(b):
     assert parsed and parsed["source"] == TOKEN_SOURCE_POLL_BALLOT
     assert parsed["user_no"] == ADMIN
 
-    # 一样记文件访问日志：靠标题里的「空白选票」和导出选票区分
+    # 一样记文件访问日志：预览记查看、下载记下载；靠标题里的「空白选票」区分
     rows = b.rows(
-        "SELECT source, file_title FROM file_access_logs WHERE file_id = ?", poll["id"],
+        "SELECT source, file_title, action FROM file_access_logs WHERE file_id = ?", poll["id"],
     )
-    assert ("poll_ballot", "支部委员选举_空白选票.pdf") in rows
+    assert ("poll_ballot", "支部委员选举_空白选票.pdf", "view") in rows
+    assert ("poll_ballot", "支部委员选举_空白选票.pdf", "download") in rows
 
     # 不记名场次的空白票连名字位都不印：印了就是要求署名
     anonymous = _create(b, anonymous=True)

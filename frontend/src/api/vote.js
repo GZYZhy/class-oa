@@ -183,6 +183,16 @@ export function createBallotReport(id, data) {
   })
 }
 
+/** 选举模式：只生成计票报告并落盘，PDF 另行走原生下载接口 */
+export function prepareBallotReport(id, data) {
+  return request({
+    url: `/polls/${id}/ballot-report`,
+    method: 'post',
+    data,
+    params: { deliver: 0 }
+  })
+}
+
 /**
  * 选举模式：能当监票人/计票人的域外账号
  *
