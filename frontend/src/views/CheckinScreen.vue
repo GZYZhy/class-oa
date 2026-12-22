@@ -9,7 +9,6 @@
         <h2 class="screen-title">{{ info?.title || '签到' }}</h2>
         <section v-if="info" class="screen-info" aria-label="签到信息">
           <div class="screen-deadline"><span>截止时间</span><strong>{{ formatDateTime(info.end_at) }}</strong></div>
-          <p v-if="info.close_at !== info.end_at" class="screen-phases">到 {{ formatDateTime(info.present_until) }} 记到；{{ formatDateTime(info.close_at) }} 关闭新签到</p>
           <div v-if="info.remark" class="screen-description">
             <!-- 说明默认完整显示，只有内容真的超出「一屏」才折叠；点按钮原地展开，不弹窗 -->
             <div
@@ -170,7 +169,6 @@ onBeforeUnmount(() => { disposed = true; generation++; clearInterval(timer); doc
 .screen-deadline { display: flex; flex-direction: column; gap: 6px; }
 .screen-deadline span { color: var(--el-text-color-secondary); font-size: 13px; }
 .screen-deadline strong { font-size: 20px; }
-.screen-phases { margin: 8px 0; color: var(--el-text-color-secondary); font-size: 13px; line-height: 1.6; }
 .screen-description { margin-top: 16px; }
 /* 高度由 measureRemark 按视口算出来，不再按固定行数折 */
 .screen-remark { overflow-wrap: anywhere; overflow: hidden; transition: max-height .25s ease; }
@@ -206,7 +204,6 @@ onBeforeUnmount(() => { disposed = true; generation++; clearInterval(timer); doc
   .screen-info { padding: 0; background: transparent; font-size: 13px; }
   .screen-deadline { flex-direction: row; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
   .screen-deadline strong { font-size: 16px; }
-  .screen-phases { margin: 4px 0; font-size: 12px; }
   .screen-description { margin-top: 6px; }
   .screen-requirements { margin: 6px 0 0; line-height: 1.5; }
   .screen-countdown { padding: 6px; font-size: 13px; }
@@ -225,7 +222,6 @@ onBeforeUnmount(() => { disposed = true; generation++; clearInterval(timer); doc
   .screen-info { padding: 10px 14px; font-size: 12px; }
   .screen-deadline { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
   .screen-deadline strong { font-size: 16px; }
-  .screen-phases { margin: 4px 0; font-size: 12px; line-height: 1.4; }
   .screen-description { margin-top: 6px; }
   .screen-requirements { margin-top: 6px; line-height: 1.4; }
   .screen-countdown { padding: 4px; font-size: 12px; }

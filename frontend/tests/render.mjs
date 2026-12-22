@@ -7155,7 +7155,7 @@ console.log('\n▶ 签到：公开链接页（不登录也能看，登录后才�
   )
   const pendingText = stripComments(pending)
   check(pendingText.includes('未开始'), '没到开始时间时标「未开始」')
-  check(pendingText.includes('签到将于 2026-10-18 19:00 开始'), '没到开始时写明几时开始')
+  check(pendingText.includes('将于 2026-10-18 19:00 开始，到时刷新本页即可'), '没到开始时写明几时开始')
   check(!pendingText.includes('确认签到'), '没到开始时不给签到按钮')
 
   // 已签到
@@ -7180,6 +7180,12 @@ console.log('\n▶ 签到：公开链接页（不登录也能看，登录后才�
     '「已签到」的 400 按成功处理并刷新状态')
   check(/class="ck-tip ck-center">这次签到已经结束/.test(checkinSrc),
     '已结束的提示语居中')
+  const createCheckinSrc = readFileSync(`${ROOT}/src/components/CheckinCreateDialog.vue`, 'utf8')
+  const checkinScreenSrc = readFileSync(`${ROOT}/src/views/CheckinScreen.vue`, 'utf8')
+  check(!checkinSrc.includes('关闭新签到') && !createCheckinSrc.includes('关闭新签到') &&
+    !createCheckinSrc.includes('迟到期 {{ created.late_minutes') &&
+    !checkinScreenSrc.includes('关闭新签到') && !checkinScreenSrc.includes('screen-phases'),
+  '签到分享、发布结果与投屏页不显示宽限/迟到期/关闭新签到说明')
 
   // 已结束 + 有有效请假 → 记为请假
   const { html: ended } = await renderPatched(

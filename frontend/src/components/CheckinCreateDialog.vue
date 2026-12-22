@@ -36,12 +36,7 @@
       </div>
       <p class="cc-tip">
         {{ created.start_at ? `${formatDateTime(created.start_at)} 开始，` : '' }}截止
-        {{ formatDateTime(created.end_at) }}；
-        <template v-if="created.grace_minutes || created.late_minutes">
-          宽限 {{ created.grace_minutes || 0 }} 分钟，迟到期 {{ created.late_minutes || 0 }} 分钟，
-          {{ formatDateTime(created.close_at || created.end_at) }} 关闭新签到。
-        </template>
-        <template v-else>到点关闭新签到。</template>
+        {{ formatDateTime(created.end_at) }}。
         已有效进入的同学仍享有原有弱网保护，也可以在考勤记录里手动结束。
         {{ created.notify_on_start ? '开始时会提醒范围内的同学。' : '不发送开始提醒。' }}
       </p>
