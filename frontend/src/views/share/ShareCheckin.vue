@@ -213,7 +213,7 @@
         <div v-else class="ck-actions">
           <div v-if="info.signed_at" class="ck-center">
             <p class="ck-tip ck-ok">
-              你已于 {{ formatDateTime(info.signed_at) }} 签到，记为「{{ attendanceLabel(info.my_status) }}」
+              你已于 {{ formatDateTime(info.signed_at).slice(5) }} 签到，记为「{{ attendanceLabel(info.my_status) }}」
             </p>
             <a href="#/my-info?tab=attendance">
               <el-button size="large">查看考勤情况</el-button>
