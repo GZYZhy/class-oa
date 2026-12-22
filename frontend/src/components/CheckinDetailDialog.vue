@@ -125,7 +125,7 @@
           <template #default="{ row }">
             {{ row.signed_at ? formatDateTime(row.signed_at) : '—' }}
             <div v-if="row.arrival_at && formatDateTime(row.arrival_at) !== formatDateTime(row.signed_at)" class="cd-sub">
-              进入 {{ formatDateTime(row.arrival_at) }}
+              进入于 {{ formatDateTime(row.arrival_at).slice(11, 16) }}
             </div>
           </template>
         </el-table-column>
@@ -154,8 +154,7 @@
       </el-table>
       <p class="cd-tip">
         结算后「请假」指截止时刻持有已批准的请假；既没签到又没请假的算无应答。
-        请假同学如果也签了到，按「已签到」算。结算后可以在「出勤状态」里直接改，
-        和点名记录的明细一致
+        请假同学如果也签了到，按「已签到」算。
       </p>
     </div>
     <template #footer>
