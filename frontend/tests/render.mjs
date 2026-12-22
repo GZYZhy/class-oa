@@ -2537,6 +2537,9 @@ console.log('\n▶ 扫描弹窗按叉退出＝取消选图，不保留原图')
   check(dialog.includes('@close="cancelScan"') && !dialog.includes('@close="useOriginal"'),
     '按叉关掉弹窗走取消，不再当成「使用原图」')
   check(dialog.includes('cancelDocumentScan(props.job.id)'), '取消调用 cancelDocumentScan')
+  check(dialog.includes('v-if="job.options.crop && !resultUrl" class="scan-note"') &&
+    dialog.includes('v-if="job.options.crop && !resultUrl" :disabled="busy" @click="selectFullPage"'),
+  '预览效果页隐藏全页按钮与说明，只保留调整选区')
   check(/export function cancelDocumentScan\(id\)[\s\S]{0,300}finish\(current, null\)/.test(scan),
     '取消交回 null（原图交回 job.file）')
   check(scan.includes('finish(current, current?.file)'), '「使用原图」交回原图文件')
