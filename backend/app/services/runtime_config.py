@@ -146,7 +146,7 @@ FIELDS: tuple[Field, ...] = (
     ),
     Field(
         "pat_ip_rate_limit", "同 IP 令牌调用每分钟上限", "登录安全", kind="int", min=0, max=6000,
-        help="同一个来源 IP 每分钟所有令牌合计最多调用多少次；0 = 不限",
+        help="同一个来源 IP 每分钟令牌接口调用上限，包含无效令牌和各种响应状态；0 = 不限",
     ),
     Field(
         "password_help_markdown", "忘记密码补充说明", "登录安全", kind="markdown",

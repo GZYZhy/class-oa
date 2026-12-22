@@ -2993,6 +2993,21 @@ console.log('\n▶ 页面铺满工作区：不套定宽的壳，宽屏不留空'
     '办事中心：手机上定死一列，不挤成两列')
 }
 
+console.log('\n▶ 系统管理：令牌限流展板可吊销令牌、拉黑 IP')
+{
+  const src = readFileSync(`${ROOT}/src/views/AdminSecurity.vue`, 'utf8')
+  const api = readFileSync(`${ROOT}/src/api/admin.js`, 'utf8')
+  check(src.includes('token_active') && src.includes('handleRevokeRateToken') &&
+    src.includes('revokeUserToken(row.user_no, Number(row.key))'),
+  '令牌行按状态显示吊销操作，调管理员吊销接口')
+  check(src.includes('row.banned') && src.includes('row.is_self') &&
+    src.includes('handleBlacklistRateIp') && src.includes('minutes: null') &&
+    src.includes('fetchIpBans()'),
+  'IP 行可一键拉黑进持久封禁区，并刷新上方封禁列表')
+  check(api.includes("url: '/admin/rate-limits'") && api.includes("url: '/admin/ip-bans'"),
+    '限流展板与 IP 封禁接口均已接入')
+}
+
 console.log('\n▶ 系统管理：水印溯源认得电动车申请表与承诺书')
 {
   // 同上一节：这块在 tab 正文里，SSR 下不渲染，走源码断言

@@ -4,9 +4,9 @@
 「人点鼠标的速度」天然限住了，令牌没有这个约束 —— 一个写错的循环、一个失控的
 定时任务就能把接口打满，而本站是 SQLite + 小机器，全班会跟着一起变慢。
 
-**按令牌 id 计数，不按 IP**：同一把令牌可能从多个地址调（换网络、挂代理）；
-反过来同一个出口 IP（同一间机房、同一个宿舍路由）下可能有好几把正常令牌，
-按 IP 会把它们连坐。
+两个维度：**有效令牌**按令牌 id 计数；**来源 IP**按所有带本站令牌格式的请求计数，
+不管令牌是否有效、最终返回 401/403 还是 200（无效令牌刷 401 也占 IP 额度）。
+同一出口 IP 下可能有好几把正常令牌，IP 额度是它们共用的。
 
 用内存字典，和登录失败计数（login_guard）同一套理由：量级很小、重启清空无所谓、
 窗口过了自己就失效。
@@ -75,20 +75,26 @@ def _limit() -> int:
         return MAX_PER_MINUTE
 
 
-def hit(token_id: int, ip: str | None = None) -> int | None:
-    """记一次令牌调用
+def hit_ip(ip: str | None) -> int | None:
+    """记一次来源 IP 的令牌接口调用（不论令牌是否有效、最终响应什么状态）。
 
-    两个维度：这把令牌自己的分钟额度，以及**同一来源 IP 的合计额度**（防止
-    「换一把令牌接着刷」）。没超限返回 None；超限返回还要等多少秒，调用方据此 429。
-
-    用固定窗口而不是滑动窗口：实现简单，代价是窗口边界上可能短时到 2 倍，
-    对这个场景无所谓。
+    没超限返回 None；超限返回还要等多少秒。无效/过期/被吊销令牌的 401 也记进来，
+    防止同一 IP 靠刷坏令牌绕过额度。固定窗口实现，代价是边界上可能短时到 2 倍。
     """
-    now = datetime.now()
-    # 两个维度都记一笔：超限的那一层要如实反映，另一层照记不误 ——
-    # 只在没超时才计数的话，刷子只要踩中边界就能白拿额度
-    wait_ip = _bump(_ip_hits, ip, _ip_limit(), now) if ip else None
-    wait_token = _bump(_hits, token_id, _limit(), now)
+    if not ip:
+        return None
+    return _bump(_ip_hits, ip, _ip_limit(), datetime.now())
+
+
+def hit_token(token_id: int) -> int | None:
+    """记一次有效令牌的调用，返回还需等待秒数；没超限返回 None。"""
+    return _bump(_hits, token_id, _limit(), datetime.now())
+
+
+def hit(token_id: int, ip: str | None = None) -> int | None:
+    """同时记令牌与 IP 两个维度（兼容旧调用方；鉴权路径分别调用上面两个函数）。"""
+    wait_ip = hit_ip(ip)
+    wait_token = hit_token(token_id)
     if wait_ip and wait_token:
         return max(wait_ip, wait_token)
     return wait_ip or wait_token

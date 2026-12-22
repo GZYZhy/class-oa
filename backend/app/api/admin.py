@@ -77,6 +77,7 @@ from ..services import (
     add_resource,
     ban_ip,
     clear_failures,
+    get_active_ban,
     default_password,
     delete_resource,
     reorder_categories,
@@ -1044,14 +1045,16 @@ def list_ip_bans(
 def read_rate_limits(
     _: User = Depends(admin_required),
     db: Session = Depends(get_db),
+    ip: str = Depends(get_client_ip),
 ):
     """当前这一分钟内，哪些令牌 / 哪些来源 IP 已经被限流计数占了多少
 
     **这不是封禁**：令牌限速是 60 秒固定窗口，过窗自动恢复，没有「解除」这个动作，
     也不进 ip_bans 表。后台把它和封禁分开显示，免得有人以为需要手动解封。
 
-    令牌条目在这里补上「谁的、什么权限」—— 限流计数只认 id，光看一串数字
-    没法判断该找谁。
+    令牌条目在这里补上「谁的、什么权限」以及当前有效/已吊销/已过期状态，
+    后台据此提供直接吊销；IP 条目标注是否已进持久封禁区（含网段命中）以及
+    是否当前管理员自己的 IP。IP 维度统计全部令牌请求，包含无效令牌的 401 等状态。
     """
     data = token_guard.snapshot()
     token_ids = [
@@ -1068,6 +1071,7 @@ def read_rate_limits(
     )
     by_user = {user.id: user for user in users}
 
+    now = datetime.now()
     for row in data["tokens"]:
         key = str(row["key"])
         token = by_id.get(int(key)) if key.isdigit() else None
@@ -1076,6 +1080,20 @@ def read_rate_limits(
         row["scope"] = (token.scope or "student") if token else ""
         row["user_no"] = owner.student_no if owner else ""
         row["user_name"] = account_name(db, owner) if owner else ""
+        if token is None:
+            status_name = "missing"
+        elif token.revoked_at is not None:
+            status_name = "revoked"
+        elif token.expires_at is not None and token.expires_at <= now:
+            status_name = "expired"
+        else:
+            status_name = "active"
+        row["token_status"] = status_name
+        row["token_active"] = status_name == "active"
+    for row in data["ips"]:
+        key = str(row["key"])
+        row["banned"] = get_active_ban(db, key) is not None
+        row["is_self"] = key == ip
     return data
 
 
