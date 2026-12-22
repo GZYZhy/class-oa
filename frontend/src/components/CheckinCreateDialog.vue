@@ -311,9 +311,8 @@ const createdRequirements = computed(() => {
   const items = []
   const loc = created.value?.location
   if (loc) items.push(`在「${loc.name || '指定地点'}」${loc.radius_m} 米范围内`)
-  if (created.value?.require_photo) {
-    items.push(created.value.camera_only ? '现场拍一张照片（不能选相册）' : '上传一张照片')
-  }
+  // 学生端不暴露照片来源，结果页与分享页保持同一口径
+  if (created.value?.require_photo) items.push('上传一张照片')
   return items
 })
 
