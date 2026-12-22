@@ -149,6 +149,84 @@ def test_rate_limit_snapshot_needs_admin(b):
     )
 
 
+def test_ip_rate_limit_counts_invalid_token_responses(b):
+    """同 IP 每钟上限统计所有响应状态：无效令牌的 401 也占额度，第三下就 429"""
+    assert b.client.put(
+        "/api/admin/ops/config", json={"values": {"pat_ip_rate_limit": 2}},
+    ).status_code == 200
+    c = httpx.Client(
+        base_url=str(b.client.base_url), timeout=10,
+        headers={"Authorization": "Bearer oa_pat_invalid"},
+    )
+    assert c.get("/api/auth/me").status_code == 401
+    assert c.get("/api/auth/me").status_code == 401
+    third = c.get("/api/auth/me")
+    assert third.status_code == 429, third.text
+    c.close()
+
+    data = b.client.get("/api/admin/rate-limits").json()
+    row = next(item for item in data["ips"] if item["key"] == "127.0.0.1")
+    assert row["count"] == 3, row
+    assert row["banned"] is False and row["is_self"] is True
+    assert b.client.put(
+        "/api/admin/ops/config", json={"values": {"pat_ip_rate_limit": 300}},
+    ).status_code == 200
+
+
+def test_persistent_ip_ban_blocks_access_tokens(b):
+    """持久封禁区里的 IP 对接口令牌也生效，解封后立刻恢复"""
+    token = issue(b, ADMIN[2], "admin").json()["token"]
+    created = b.client.post(
+        "/api/admin/ip-bans",
+        json={"target": "203.0.113.9", "minutes": None, "reason": "测试封禁"},
+    )
+    assert created.status_code == 200, created.text
+    ban_id = next(
+        item["id"] for item in b.client.get("/api/admin/ip-bans").json()["items"]
+        if item["target"] == "203.0.113.9"
+    )
+    banned_client = httpx.Client(
+        base_url=str(b.client.base_url), timeout=10,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "X-Forwarded-For": "203.0.113.9",
+        },
+    )
+    hit = banned_client.get("/api/auth/me")
+    assert hit.status_code == 403, hit.text
+    assert "封禁" in hit.json()["detail"]
+
+    other = with_token(b, token)
+    assert other.get("/api/auth/me").status_code == 200
+    other.close()
+
+    assert b.client.delete(f"/api/admin/ip-bans/{ban_id}").status_code == 200
+    assert banned_client.get("/api/auth/me").status_code == 200
+    banned_client.close()
+
+
+def test_rate_limit_rows_expose_token_status_and_actions(b):
+    """令牌展板返回令牌状态，吊销后变为 revoked；IP 行带是否已拉黑与是否当前 IP"""
+    created = issue(b, ADMIN[2], "committee").json()
+    token_id, token = created["id"], created["token"]
+    c = with_token(b, token)
+    assert c.get("/api/auth/me").status_code == 200
+    c.close()
+
+    data = b.client.get("/api/admin/rate-limits").json()
+    row = next(item for item in data["tokens"] if item["key"] == str(token_id))
+    assert row["token_status"] == "active" and row["token_active"] is True
+    assert row["user_no"] == ADMIN[0] and row["token_name"] == "脚本"
+    assert all("banned" in item and "is_self" in item for item in data["ips"])
+
+    assert b.client.delete(
+        f"/api/admin/users/{ADMIN[0]}/tokens/{token_id}"
+    ).status_code == 200
+    data = b.client.get("/api/admin/rate-limits").json()
+    row = next(item for item in data["tokens"] if item["key"] == str(token_id))
+    assert row["token_status"] == "revoked" and row["token_active"] is False
+
+
 def test_admin_lists_and_revokes_one_token(b):
     """管理员能看某个学生的令牌、能只吊销那一把
 

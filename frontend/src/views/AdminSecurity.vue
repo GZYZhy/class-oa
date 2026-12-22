@@ -536,20 +536,20 @@
             <div>
               <div class="extract-label">按令牌</div>
               <el-table :data="rateLimits.tokens || []" size="small" border style="width: 100%;">
-                <el-table-column label="令牌" min-width="140">
+                <el-table-column label="令牌" min-width="120">
                   <template #default="{ row }">
-                    <span>{{ row.token_name || '（已吊销）' }}</span>
+                    <span>{{ row.token_name || '（未知）' }}</span>
                     <span class="rate-dim">#{{ row.key }}</span>
                   </template>
                 </el-table-column>
-                <el-table-column label="所属人" width="140">
+                <el-table-column label="所属人" width="110">
                   <template #default="{ row }">
                     <span v-if="row.user_name">{{ row.user_name }}</span>
                     <span v-else class="rate-dim">—</span>
                     <div v-if="row.user_no" class="rate-dim">{{ row.user_no }}</div>
                   </template>
                 </el-table-column>
-                <el-table-column label="权限" width="90" align="center">
+                <el-table-column label="权限" width="80" align="center">
                   <template #default="{ row }">
                     <el-tag v-if="row.scope" size="small" :type="scopeTagOf(row.scope).type">
                       {{ scopeTagOf(row.scope).text }}
@@ -557,11 +557,26 @@
                     <span v-else class="rate-dim">—</span>
                   </template>
                 </el-table-column>
-                <el-table-column label="占用" width="110" align="center">
+                <el-table-column label="占用" width="90" align="center">
                   <template #default="{ row }">{{ row.count }} / {{ row.limit }}</template>
                 </el-table-column>
-                <el-table-column label="恢复" width="80" align="center">
+                <el-table-column label="恢复" width="70" align="center">
                   <template #default="{ row }">{{ row.reset_in }}s</template>
+                </el-table-column>
+                <el-table-column label="操作" width="80" align="center">
+                  <template #default="{ row }">
+                    <el-button
+                      v-if="row.token_active && row.user_no"
+                      link
+                      type="danger"
+                      size="small"
+                      :loading="revokingRateToken === row.key"
+                      @click="handleRevokeRateToken(row)"
+                    >吊销</el-button>
+                    <span v-else-if="row.token_status === 'revoked'" class="rate-dim">已吊销</span>
+                    <span v-else-if="row.token_status === 'expired'" class="rate-dim">已过期</span>
+                    <span v-else class="rate-dim">—</span>
+                  </template>
                 </el-table-column>
               </el-table>
             </div>
@@ -572,8 +587,22 @@
                 <el-table-column label="占用" align="center">
                   <template #default="{ row }">{{ row.count }} / {{ row.limit }}</template>
                 </el-table-column>
-                <el-table-column label="恢复" width="80" align="center">
+                <el-table-column label="恢复" width="70" align="center">
                   <template #default="{ row }">{{ row.reset_in }}s</template>
+                </el-table-column>
+                <el-table-column label="操作" width="80" align="center">
+                  <template #default="{ row }">
+                    <el-button
+                      v-if="!row.banned && !row.is_self"
+                      link
+                      type="danger"
+                      size="small"
+                      :loading="blacklistingRateIp === row.key"
+                      @click="handleBlacklistRateIp(row)"
+                    >拉黑</el-button>
+                    <span v-else-if="row.banned" class="rate-dim">已拉黑</span>
+                    <span v-else class="rate-dim">当前 IP</span>
+                  </template>
                 </el-table-column>
               </el-table>
             </div>
@@ -613,7 +642,8 @@ import {
   extractWatermark,
   getCodeLookup,
   getRateLimits,
-  resetRateLimits
+  resetRateLimits,
+  revokeUserToken
 } from '@/api/admin'
 import { formatDate, formatDateTime } from '@/utils/format'
 import { useIsMobile } from '@/composables/useIsMobile'
@@ -974,6 +1004,59 @@ async function handleResetRateLimits() {
     fetchRateLimits()
   } catch (e) {
     ElMessage.error(e?.response?.data?.detail || '清零失败')
+  }
+}
+
+const revokingRateToken = ref('')
+const blacklistingRateIp = ref('')
+
+async function handleRevokeRateToken(row) {
+  try {
+    await ElMessageBox.confirm(
+      `吊销「${row.token_name || '#' + row.key}」之后，用它的脚本立刻失效。确定吊销？`,
+      '吊销令牌',
+      { type: 'warning', confirmButtonText: '吊销' }
+    )
+  } catch {
+    return
+  }
+  revokingRateToken.value = String(row.key)
+  try {
+    await revokeUserToken(row.user_no, Number(row.key))
+    ElMessage.success('已吊销')
+    fetchRateLimits()
+  } catch (e) {
+    ElMessage.error(e?.response?.data?.detail || '吊销失败')
+  } finally {
+    revokingRateToken.value = ''
+  }
+}
+
+async function handleBlacklistRateIp(row) {
+  try {
+    await ElMessageBox.confirm(
+      `确定将 ${row.key} 加入持久封禁吗？该地址将无法登录，也无法使用访问令牌。`,
+      '拉黑 IP',
+      { type: 'warning', confirmButtonText: '拉黑' }
+    )
+  } catch {
+    return
+  }
+  blacklistingRateIp.value = String(row.key)
+  try {
+    const res = await createIpBan({
+      target: String(row.key),
+      minutes: null,
+      reason: '令牌接口调用异常，手动拉黑'
+    })
+    ElMessage.success(res?.message || '已加入封禁列表')
+    banPage.value = 1
+    fetchIpBans()
+    fetchRateLimits()
+  } catch (e) {
+    ElMessage.error(e?.response?.data?.detail || '拉黑失败')
+  } finally {
+    blacklistingRateIp.value = ''
   }
 }
 

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..database import get_db
 from ..models import AccessToken, User, Student
-from ..services import token_guard
+from ..services import get_active_ban, token_guard
 from ..utils.ip import ip_in_cidrs, normalize_ip, parse_cidrs, pick_client_ip
 from ..utils.roles import ROLE_RANK
 from ..utils.security import TOKEN_PREFIX, hash_token
@@ -95,6 +95,29 @@ def _user_from_pat(request: Request, db: Session) -> Optional[User]:
     if not raw.startswith(TOKEN_PREFIX):
         return None
 
+    # IP 维度计入所有令牌请求，不管令牌是否有效、最终是 401/403 还是 200；超限立即 429
+    ip = get_client_ip(request)
+    wait = token_guard.hit_ip(ip)
+    if wait is not None:
+        request.state.pat_rejected = True
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"访问令牌调用过于频繁，请 {wait} 秒后再试",
+        )
+
+    # 持久封禁区的 IP 同样拦住接口令牌（包括手动拉黑的地址）
+    ban = get_active_ban(db, ip)
+    if ban is not None:
+        request.state.pat_rejected = True
+        if ban.expires_at is None:
+            detail = f"此 IP（{ip}）已被封禁，无法使用访问令牌。如有疑问，请联系管理员。"
+        else:
+            detail = (
+                f"此 IP（{ip}）已被封禁，将在 "
+                f"{ban.expires_at.strftime('%Y-%m-%d %H:%M')} 后解封，期间无法使用访问令牌。"
+            )
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
+
     row = (
         db.query(AccessToken)
         .filter(AccessToken.token_hash == hash_token(raw))
@@ -129,10 +152,10 @@ def _user_from_pat(request: Request, db: Session) -> Optional[User]:
             detail="账号已被冻结",
         )
 
-    # 限流。放在所有校验之后：只限**成功**的调用，坏令牌本来就 401，不用占额度。
+    # 令牌维度只计有效令牌的调用；IP 维度已在进入时计过，避免重复记一次。
     # 429 也要置 pat_rejected —— 否则脚本打公开接口时会被 get_optional_user
     # 吞成「游客 200」，它根本不知道自己被限流了
-    wait = token_guard.hit(row.id, get_client_ip(request))
+    wait = token_guard.hit_token(row.id)
     if wait is not None:
         request.state.pat_rejected = True
         raise HTTPException(
