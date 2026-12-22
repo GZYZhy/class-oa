@@ -2,9 +2,9 @@
   <button
     type="button"
     class="refresh-ticker"
-    :class="{ busy }"
-    :disabled="busy"
-    :title="busy ? '正在刷新' : `${left} 秒后自动刷新，点击立即刷新`"
+    :class="{ busy: busy || disabled }"
+    :disabled="busy || disabled"
+    :title="busy ? '正在刷新' : disabled ? '当前操作中，暂不能刷新' : `${left} 秒后自动刷新，点击立即刷新`"
     aria-label="立即刷新"
     @click="refresh"
   >
@@ -23,25 +23,25 @@
 </template>
 <script setup>
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
-const props = defineProps({ busy: Boolean, paused: Boolean })
+const props = defineProps({ busy: Boolean, paused: Boolean, disabled: Boolean })
 const emit = defineEmits(['refresh'])
 const circumference = 2 * Math.PI * 9.5,
   left = ref(5)
 let timer
 function refresh() {
-  if (props.busy) return
+  if (props.busy || props.disabled) return
   left.value = 5
   emit('refresh')
 }
 watch(
-  () => props.busy,
-  (value) => {
-    if (!value) left.value = 5
+  () => [props.busy, props.disabled],
+  ([busy, disabled]) => {
+    if (!busy && !disabled) left.value = 5
   },
 )
 onMounted(() => {
   timer = setInterval(() => {
-    if (document.hidden || props.paused || props.busy) {
+    if (document.hidden || props.paused || props.busy || props.disabled) {
       left.value = 5
       return
     }
