@@ -35,10 +35,6 @@
           <span v-if="info.signed_at && info.arrival_at">有效进入 {{ formatDateTime(info.arrival_at) }}</span>
         </div>
 
-        <p v-if="info.grace_minutes || info.late_minutes" class="ck-tip">
-          宽限 {{ info.grace_minutes || 0 }} 分钟，迟到期 {{ info.late_minutes || 0 }} 分钟；
-          {{ formatDateTime(info.close_at) }} 关闭新签到。
-        </p>
         <!-- 签到要求逐条编号列出：地点和照片各是一条 -->
         <ol v-if="requirements.length" class="ck-req">
           <li v-for="(item, i) in requirements" :key="i">{{ item }}</li>
@@ -59,7 +55,7 @@
         <div v-if="info.status === 'pending'" class="ck-actions">
           <div class="ck-center">
             <p class="ck-tip">
-              签到将于 {{ formatDateTime(info.start_at) }} 开始，到时间后刷新本页即可签到
+              将于 {{ formatDateTime(info.start_at) }} 开始，到时刷新本页即可
             </p>
           </div>
         </div>
