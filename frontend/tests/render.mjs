@@ -2660,6 +2660,28 @@ console.log('\n▶ 扫描处理：新增「仅矫正」，只做四角透视裁�
     '仅矫正提前返回，不进入彩色/灰度/黑白增强管线')
 }
 
+console.log('\n▶ 签到明细：活跃期间每 5 秒自动刷新，操作中不能强刷')
+{
+  const dialog = readFileSync(`${ROOT}/src/components/CheckinDetailDialog.vue`, 'utf8')
+  const ticker = readFileSync(`${ROOT}/src/components/RefreshTicker.vue`, 'utf8')
+  check(dialog.includes("from '@/components/RefreshTicker.vue'") &&
+    /<RefreshTicker[\s\S]{0,160}@refresh="refreshDetail"/.test(dialog) &&
+    dialog.includes('pollingActive'),
+  '活跃期间在标题旁显示 RefreshTicker 并调用 refreshDetail')
+  check(/status === 'ongoing' \|\| detail\.value\.status === 'paused'/.test(dialog),
+    '正常时段、宽限期、迟到期及暂停窗口内轮询，未开始和已结束不轮询')
+  for (const field of ['loading', 'savingStatus', 'removingBusy', 'extending', 'reminding',
+    'downloadingPhotos', 'exportingDetail', 'titleEditing', 'photoViewer.value.visible', 'recordPdf.visible']) {
+    check(dialog.includes(field), `刷新阻塞条件包含 ${field}`)
+  }
+  check(dialog.includes('if (!pollingActive.value || refreshing.value || refreshBlocked.value) return') &&
+    dialog.includes('if (!visible.value || detail.value.id !== id || refreshBlocked.value) return'),
+  '自动/手动刷新有前置拦截，过期响应也丢弃')
+  check(ticker.includes('disabled: Boolean') &&
+    ticker.includes('if (props.busy || props.disabled) return'),
+  'RefreshTicker 禁用时手动强刷也会被拦截')
+}
+
 console.log('\n▶ 请假与电动车：材料入口收进详情窗')
 {
   const src = readFileSync(`${ROOT}/src/views/Review.vue`, 'utf8')

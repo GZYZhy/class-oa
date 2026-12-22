@@ -5,6 +5,13 @@
       <div class="cd-header">
         <span class="cd-header-title">{{ detail.title || '签到明细' }}</span>
         <el-button link type="primary" size="small" @click="editTitle">修改</el-button>
+        <!-- 活跃期间每 5 秒自动刷新：操作或弹窗进行中时暂停，且不能手动强刷 -->
+        <RefreshTicker
+          v-if="pollingActive"
+          :busy="refreshing"
+          :disabled="refreshBlocked"
+          @refresh="refreshDetail"
+        />
       </div>
     </template>
     <div v-loading="loading" class="cd-body">
@@ -185,6 +192,7 @@ import { computed, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import MapPicker from '@/components/MapPicker.vue'
 import FileViewer from '@/components/FileViewer.vue'
+import RefreshTicker from '@/components/RefreshTicker.vue'
 import {
   checkinPhotosExportUrl,
   extendCheckin,
@@ -211,10 +219,13 @@ function previewRecordPdf() {
 }
 const visible = ref(false)
 const loading = ref(false)
+const refreshing = ref(false)
 const savingStatus = ref(false)
 const removingNo = ref('')
+const removingBusy = ref(false)
 const extending = ref(false)
 const reminding = ref(false)
+const titleEditing = ref(false)
 const detail = ref({ targets: [] })
 
 // 照片预览框的状态。只是交给 FileViewer 用，不改签到数据
@@ -238,6 +249,36 @@ const canManage = computed(() => {
 const photoCount = computed(
   () => (detail.value.targets || []).filter((row) => row.photo_url).length
 )
+
+/** 活跃期间（正常时段、宽限期、迟到期）才自动刷新；未开始和已结束不轮询 */
+const pollingActive = computed(() =>
+  visible.value && !!detail.value.id &&
+  (detail.value.status === 'ongoing' || detail.value.status === 'paused')
+)
+
+/** 这些操作/弹窗进行中时，自动刷新和手动强刷都暂停，避免覆盖手上的数据 */
+const refreshBlocked = computed(() =>
+  loading.value || savingStatus.value || removingBusy.value || !!removingNo.value ||
+  extending.value || reminding.value || downloadingPhotos.value || exportingDetail.value ||
+  titleEditing.value || photoViewer.value.visible || recordPdf.visible
+)
+
+/** 拉一次最新明细；自动和手动都走这里，失败静默等下一轮 */
+async function refreshDetail() {
+  if (!pollingActive.value || refreshing.value || refreshBlocked.value) return
+  const id = detail.value.id
+  refreshing.value = true
+  try {
+    const updated = await getCheckin(id)
+    // 回来时弹窗已关、切换了签到，或期间开始了写操作/弹窗：丢弃过期结果
+    if (!visible.value || detail.value.id !== id || refreshBlocked.value) return
+    detail.value = updated
+  } catch {
+    /* 轮询失败静默，等下一轮 */
+  } finally {
+    refreshing.value = false
+  }
+}
 
 /** 打包下载全部签到照片（zip，文件名用签到标题） */
 async function downloadPhotos() {
@@ -313,28 +354,34 @@ function openPhoto(row) {
  * 结束后也能改；标题不能为空，否则列表里认不出是哪次签到
  */
 async function editTitle() {
-  let value
+  if (titleEditing.value) return
+  titleEditing.value = true
   try {
-    const res = await ElMessageBox.prompt('改签到标题', '标题', {
-      confirmButtonText: '保存',
-      cancelButtonText: '取消',
-      inputValue: detail.value.title || '',
-      inputPlaceholder: '例如：周六晚点名',
-      inputPattern: /\S/,
-      inputErrorMessage: '标题不能为空'
-    })
-    value = res.value
-  } catch {
-    return
-  }
-  const title = (value || '').trim()
-  try {
-    const updated = await updateCheckinTitle(detail.value.id, title)
-    detail.value.title = updated.title
-    ElMessage.success('标题已修改')
-    emit('updated')
-  } catch (e) {
-    ElMessage.error(errText(e, '修改标题失败'))
+    let value
+    try {
+      const res = await ElMessageBox.prompt('改签到标题', '标题', {
+        confirmButtonText: '保存',
+        cancelButtonText: '取消',
+        inputValue: detail.value.title || '',
+        inputPlaceholder: '例如：周六晚点名',
+        inputPattern: /\S/,
+        inputErrorMessage: '标题不能为空'
+      })
+      value = res.value
+    } catch {
+      return
+    }
+    const title = (value || '').trim()
+    try {
+      const updated = await updateCheckinTitle(detail.value.id, title)
+      detail.value.title = updated.title
+      ElMessage.success('标题已修改')
+      emit('updated')
+    } catch (e) {
+      ElMessage.error(errText(e, '修改标题失败'))
+    }
+  } finally {
+    titleEditing.value = false
   }
 }
 
@@ -425,24 +472,30 @@ async function removeTarget(row) {
   }
   const remaining = Math.max(0, (detail.value.targets?.length || 0) - 1)
   parts.push(`范围标记会改为「${remaining}人」`)
+  if (removingBusy.value) return
+  removingBusy.value = true
   try {
-    await ElMessageBox.confirm(
-      `确定把「${name}」从本次签到范围中移除吗？${parts.join('，')}。此操作不可修改、不可恢复。`,
-      '移出签到范围',
-      { confirmButtonText: '确定删除', cancelButtonText: '取消', type: 'warning' }
-    )
-  } catch {
-    return
-  }
-  removingNo.value = row.student_no
-  try {
-    detail.value = await removeCheckinTarget(detail.value.id, row.student_no)
-    ElMessage.success('已移出签到范围')
-    emit('updated')
-  } catch (e) {
-    ElMessage.error(errText(e, '移出范围失败'))
+    try {
+      await ElMessageBox.confirm(
+        `确定把「${name}」从本次签到范围中移除吗？${parts.join('，')}。此操作不可修改、不可恢复。`,
+        '移出签到范围',
+        { confirmButtonText: '确定删除', cancelButtonText: '取消', type: 'warning' }
+      )
+    } catch {
+      return
+    }
+    removingNo.value = row.student_no
+    try {
+      detail.value = await removeCheckinTarget(detail.value.id, row.student_no)
+      ElMessage.success('已移出签到范围')
+      emit('updated')
+    } catch (e) {
+      ElMessage.error(errText(e, '移出范围失败'))
+    } finally {
+      removingNo.value = ''
+    }
   } finally {
-    removingNo.value = ''
+    removingBusy.value = false
   }
 }
 
