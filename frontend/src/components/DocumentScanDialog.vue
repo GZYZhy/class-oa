@@ -30,13 +30,13 @@
           <el-radio-button value="bw">黑白</el-radio-button>
           <el-radio-button value="rectify">仅矫正</el-radio-button>
         </el-radio-group>
-        <p class="scan-note">证件、印章建议保留彩色；仅矫正只按四角裁边，不改色彩。</p>
+        <p class="scan-note">证件等建议保留彩色；仅矫正只按四角裁边。</p>
         <div class="scan-rotate">
           <el-button :disabled="busy" @click="rotate(false)">左转90°</el-button>
           <el-button :disabled="busy" @click="rotate(true)">右转90°</el-button>
         </div>
-        <p v-if="job.options.crop" class="scan-note">可拖动四角调整；选择全页可保留整张照片，不裁边、不矫正。</p>
-        <el-button v-if="job.options.crop" :disabled="busy" @click="selectFullPage">全页</el-button>
+        <p v-if="job.options.crop && !resultUrl" class="scan-note">可拖动四角调整；选择全页可保留整张照片，不裁边、不矫正。</p>
+        <el-button v-if="job.options.crop && !resultUrl" :disabled="busy" @click="selectFullPage">全页</el-button>
         <el-button v-if="resultUrl && job.options.crop" :disabled="busy" @click="clearResult">调整选区</el-button>
         <div v-if="busy" class="scan-progress" role="status" aria-live="polite">
           <span>{{ progressText }}</span>

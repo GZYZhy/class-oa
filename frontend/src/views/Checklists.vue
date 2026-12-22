@@ -166,13 +166,13 @@
       </p>
       <el-alert
         v-if="!sheet.can_write && !sheet.archived"
-        title="只读名单，创建人、共同管理人及管理员可以登记。"
+        title="只读名单，创建人、共同管理人可写。"
         type="info"
         :closable="false"
       />
       <el-alert
         v-if="sheet.archived"
-        title="本名单已归档，只能查看和导出。负责人或管理员可重新开放。"
+        title="本名单已归档，只能查看和导出。负责人可重新开放。"
         type="info"
         :closable="false"
       />
