@@ -56,6 +56,7 @@ from ..schemas import (
 from ..services import display_name, log_operation, notify, recipients, settle_topic
 from ..services.attendance_permission import ensure_manage_checkin
 from ..services.checkin_service import (
+    can_extend_checkin,
     CHECKIN_DIR,
     CHECKIN_ENDED,
     CHECKIN_ONGOING,
@@ -248,6 +249,7 @@ def _detail(db: Session, request: Request, checkin: Checkin) -> CheckinDetailRes
         created_by_no=checkin.created_by_no or "",
         closed_at=checkin.closed_at,
         finalized_at=checkin.finalized_at,
+        can_extend=can_extend_checkin(checkin),
         attendance_record_id=checkin.attendance_record_id,
         targets=[
             CheckinTargetResponse(
@@ -889,19 +891,17 @@ def extend_checkin(
     user: User = Depends(committee_required),
     db: Session = Depends(get_db),
 ):
-    """截止前可反复延长，每次 5 分钟，不设上限。
+    """正常截止前可反复延长，每次 5 分钟，不设上限；宽限期和迟到期内不允许。
 
-    只能在本来的截止时间到之前操作：已经到点（哪怕还没懒结算）就不算了，
-    否则会把一次已经结束的签到重新拉回进行中，和结算结果对不上。
+    三个边界由 end_at 推导，正常时段延长后记到、迟到和关闭时间整体顺延 5 分钟。
     """
     checkin = _get_checkin(db, checkin_id)
     ensure_manage_checkin(checkin, user, "延长这次签到")
     if checkin.finalized_at is not None:
         raise HTTPException(status_code=400, detail="这次签到已经结束")
-    now = datetime.now()
-    if checkin_status(checkin, now) == CHECKIN_ENDED:
+    if not can_extend_checkin(checkin):
         raise HTTPException(
-            status_code=400, detail="已经过了截止时间，不能再延长"
+            status_code=400, detail="正常截止时间已过，不能再延长"
         )
 
     before = checkin.end_at

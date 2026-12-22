@@ -89,6 +89,13 @@ def qualify(checkin: Checkin, arrived: datetime, now: datetime) -> Qualification
     return None
 
 
+def can_extend_checkin(checkin: Checkin, now: datetime | None = None) -> bool:
+    """只有正常时段（正常截止时间之前）允许延长；宽限期和迟到期内不再允许。"""
+    if checkin.finalized_at is not None or checkin.closed_at is not None:
+        return False
+    return (now or datetime.now()) < checkin.end_at
+
+
 def checkin_status(checkin: Checkin, now: datetime | None = None) -> str:
     """未开始 / 进行中 / 已暂停 / 已结束
 

@@ -1061,6 +1061,36 @@ def test_extend_deadline_by_five_minutes(cb):
     assert cb.client.post(f"/api/checkins/{closed['id']}/extend").status_code == 403
 
 
+def test_extend_only_in_normal_period_and_shifts_all_phases(cb):
+    """正常时段延长会把记到、迟到和关闭边界一起顺延；宽限期和迟到期内不允许。"""
+    checkin = _create(cb, [PEOPLE[0][0]], grace_minutes=10, late_minutes=10)
+    cid = checkin["id"]
+    old_end = datetime.fromisoformat(checkin["end_at"])
+    old_present = datetime.fromisoformat(checkin["present_until"])
+    old_close = datetime.fromisoformat(checkin["close_at"])
+
+    r = cb.client.post(f"/api/checkins/{cid}/extend")
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert datetime.fromisoformat(data["end_at"]) - old_end == timedelta(minutes=5)
+    assert datetime.fromisoformat(data["present_until"]) - old_present == timedelta(minutes=5)
+    assert datetime.fromisoformat(data["close_at"]) - old_close == timedelta(minutes=5)
+    assert data["can_extend"] is True
+
+    # 拨进宽限期（宽限 10 分钟）：不能延长
+    _force_end(cb, cid, past_minutes=2)
+    assert cb.client.get(f"/api/checkins/{cid}").json()["can_extend"] is False
+    r = cb.client.post(f"/api/checkins/{cid}/extend")
+    assert r.status_code == 400
+    assert "不能再延长" in r.json()["detail"]
+
+    # 拨进迟到期（宽限 10 + 迟到 10，截止在 15 分钟前）：仍不能延长
+    _force_end(cb, cid, past_minutes=15)
+    r = cb.client.post(f"/api/checkins/{cid}/extend")
+    assert r.status_code == 400
+    assert "不能再延长" in r.json()["detail"]
+
+
 def test_remind_only_unsigned_targets(cb):
     """提醒只发给还没签到的人，可以反复提醒；结束后不能提醒"""
     checkin = _create(cb, [PEOPLE[0][0], PEOPLE[1][0]])

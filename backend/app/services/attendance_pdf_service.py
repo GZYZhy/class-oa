@@ -2,7 +2,7 @@
 import hashlib
 import io
 import math
-from datetime import date, datetime, time
+from datetime import datetime, time
 from pathlib import Path
 from urllib.parse import quote
 from xml.sax.saxutils import escape
@@ -10,7 +10,7 @@ from xml.sax.saxutils import escape
 from fastapi import HTTPException
 from fastapi.responses import Response
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
+from reportlab.lib.enums import TA_CENTER, TA_LEFT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.utils import ImageReader
@@ -35,7 +35,7 @@ SHEET_SOURCES = {KIND_ATTENDANCE_SHEET: 'att', KIND_CHECKIN_SHEET: 'chk'}
 STATUS_NAMES = {'present': '到', 'late': '迟到', 'leave': '请假', 'absent': '无应答'}
 
 
-def load_sheet(db, kind, record_id, export_day=None):
+def load_sheet(db, kind, record_id):
     """结算后以考勤明细为准；未结束签到按当前已签事实生成快照，不提前结算。"""
     finalize_due(db)
     model = AttendanceRecord if kind == KIND_ATTENDANCE_SHEET else Checkin
@@ -86,7 +86,7 @@ def load_sheet(db, kind, record_id, export_day=None):
         items.append({'student_no': no, 'student_name': name or '', 'status': status,
                       'mark': mark, 'sign_digest': digest})
     snapshot = {'schema': 1, 'title': title.strip(), 'activity_date': activity_day.isoformat(),
-                'export_date': (export_day or date.today()).isoformat(), 'items': items}
+                'items': items}
     return {'kind': kind, 'record': record, 'anchor': anchor, 'snapshot': snapshot, 'paths': paths}
 
 
@@ -110,7 +110,7 @@ def render_sheet(snapshot, paths, code):
     title_style = ParagraphStyle('attendance-title', fontName=title_font, fontSize=20, leading=28, alignment=TA_CENTER)
     body = ParagraphStyle('attendance-cell', fontName=font, fontSize=11, leading=15, alignment=TA_CENTER)
     text = ParagraphStyle('attendance-date', parent=body, fontSize=13, leading=20, alignment=TA_LEFT)
-    right = ParagraphStyle('attendance-export-date', parent=body, alignment=TA_RIGHT)
+    summary_title = ParagraphStyle('attendance-summary-title', fontName=title_font, fontSize=16, leading=22, alignment=TA_LEFT)
     heading = Paragraph(escape(snapshot['title']) + '签到记录', title_style)
     _, title_height = heading.wrap(width, 1000)
     items, story = snapshot['items'], []
@@ -147,8 +147,25 @@ def render_sheet(snapshot, paths, code):
             ('TOPPADDING', (0, 0), (-1, -1), 2), ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
         ]))
         story += [Paragraph(escape(snapshot['title']) + '签到记录', title_style), Spacer(1, 12),
-                  Paragraph('时间：' + snapshot['activity_date'], text), Spacer(1, 16), table,
-                  Spacer(1, 24), Paragraph(snapshot['export_date'], right)]
+                  Paragraph('时间：' + snapshot['activity_date'], text), Spacer(1, 16), table]
+    # 尾部出勤统计：实到含迟到，出勤率按实到/应到；备注留空供手写
+    expected = len(items)
+    attended = sum(1 for item in items if item.get('status') in ('present', 'late'))
+    leave = sum(1 for item in items if item.get('status') == 'leave')
+    rate = f'{attended / expected * 100:.1f}%' if expected else '—'
+    summary = Table(
+        [['应到人数', '实到人数', '请假人数', '出勤率', '备注'],
+         [str(expected), str(attended), str(leave), rate, '']],
+        colWidths=[width / 5] * 5, rowHeights=[30, 32],
+    )
+    summary.setStyle(TableStyle([
+        ('FONTNAME', (0, 0), (-1, -1), font), ('FONTSIZE', (0, 0), (-1, -1), 11),
+        ('GRID', (0, 0), (-1, -1), .7, colors.black),
+        ('ALIGN', (0, 0), (-1, -1), 'CENTER'), ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 3), ('RIGHTPADDING', (0, 0), (-1, -1), 3),
+        ('TOPPADDING', (0, 0), (-1, -1), 2), ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
+    ]))
+    story += [Spacer(1, 22), Paragraph('出勤情况统计', summary_title), Spacer(1, 10), summary]
     output = io.BytesIO()
     SimpleDocTemplate(output, pagesize=A4, leftMargin=36, rightMargin=36, topMargin=36, bottomMargin=36).build(story, canvasmaker=material_canvasmaker(code))
     return output.getvalue()
@@ -175,7 +192,7 @@ def sheet_changes(old, current):
     if not old:
         return []
     changes = []
-    for field, label in [('title', '活动标题'), ('activity_date', '考勤日期'), ('export_date', '导出日期')]:
+    for field, label in [('title', '活动标题'), ('activity_date', '考勤日期')]:
         if old.get(field) != current.get(field):
             changes.append(label + '有更新')
     before = {row['student_no']: row for row in old.get('items', [])}
@@ -214,4 +231,4 @@ def sheet_lookup_payload(info, code):
             'record_id': info['record'].id, 'title': info['snapshot']['title'],
             'status': 'generated', 'status_label': '已生成', 'outdated': info['version'] != info['current_version'],
             'changes': info['changes'], 'pdf_available': True,
-            'activity_date': info['snapshot']['activity_date'], 'export_date': info['snapshot']['export_date']}
+            'activity_date': info['snapshot']['activity_date']}

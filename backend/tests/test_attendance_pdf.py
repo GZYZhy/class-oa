@@ -1,6 +1,5 @@
 """管理员考勤签字 PDF：权限、当前状态、签字、版本和既有水印接入。"""
 import re
-from datetime import date
 
 import fitz
 
@@ -36,8 +35,11 @@ def test_admin_only_preview_download_lookup_and_status_versions(cp):
         for suffix in ('', '?download=1'):
             assert client.get('/api/attendance/1/pdf' + suffix).status_code == 403
     doc, text, code = pdf_info(b.client.get('/api/attendance/1/pdf'))
-    assert '2026-01-02' in text and date.today().isoformat() in text
+    assert '2026-01-02' in text
     assert '志愿服务活动签到记录' in text and '病假' in text and '-' in text
+    assert '出勤情况统计' in text
+    for part in ('应到人数', '实到人数', '请假人数', '出勤率', '备注', '4', '2', '1', '50.0%'):
+        assert part in text, part
     # 两个出勤状态各印一次，缺席和请假即便有签字也不能印。
     assert len(doc[0].get_image_info()) == 2
     for client in (cp.cm, cp.applicant):
@@ -100,10 +102,12 @@ def test_checkin_uses_deadline_and_current_corrected_attendance(cp):
 def test_many_students_and_long_names_stay_inside_pages():
     from app.services.attendance_pdf_service import render_sheet
     items = [{'student_no': f'26102030{i:03}', 'student_name': '阿依古丽麦麦提', 'mark': '（病假）', 'status': 'leave', 'sign_digest': ''} for i in range(65)]
-    snapshot = {'title': '长名单活动', 'activity_date': '2026-12-20', 'export_date': '2026-12-20', 'items': items}
+    snapshot = {'title': '长名单活动', 'activity_date': '2026-12-20', 'export_date': '2099-12-31', 'items': items}
     doc = fitz.open(stream=render_sheet(snapshot, {}, 'R000-1234-5678'), filetype='pdf')
     assert len(doc) >= 2
     text = ''.join(p.get_text() for p in doc)
+    assert '2099-12-31' not in text, '页面不再显示导出日期'
+    assert '出勤情况统计' in text
     for item in items:
         assert text.count(item['student_no']) == 1
     for page in doc:
