@@ -148,6 +148,9 @@ def test_old_database_migration_is_idempotent(monkeypatch):
         assert conn.execute(text('SELECT grace_minutes,late_minutes,mode,qr_interval,qr_version FROM checkins')).one() == (0,0,'fixed',30,1)
         assert conn.execute(text('SELECT arrival_at,attendance_status FROM checkin_targets')).one() == (None,'present')
         assert conn.execute(text('SELECT class_size_at_import FROM attendance_records')).scalar() is None
+        # 老签到升级后标记为已通知，避免后台巡检补发历史结果通知
+        notified = conn.execute(text('SELECT arrived_notified_at, ended_notified_at FROM checkins WHERE id=1')).one()
+        assert notified[0] is not None and notified[1] is not None
     engine.dispose()
 
 

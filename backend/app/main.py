@@ -43,6 +43,7 @@ from .services.scheduler import start as start_birthday_scheduler
 from .services.file_gc_service import start as start_file_gc_scheduler
 from .services.schedule_notify_service import start as start_schedule_notifier
 from .services.start_notify_service import start as start_poll_start_notifier
+from .services.checkin_result_notify_service import start as start_checkin_result_notifier
 from .utils.ip import parse_cidrs
 
 # 确保数据目录存在
@@ -389,6 +390,9 @@ start_schedule_notifier()
 # 投票 / 收集的开始提醒：到 start_at 才发一次；创建时不发。
 # 巡检依赖 start_notified_at 去重，重启/重复巡检不会补发。
 start_poll_start_notifier()
+
+# 签到结果通知：自然结束或应到人员到齐时通知发起人。
+start_checkin_result_notifier()
 
 
 @asynccontextmanager

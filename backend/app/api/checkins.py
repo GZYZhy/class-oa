@@ -55,6 +55,7 @@ from ..schemas import (
 )
 from ..services import display_name, log_operation, notify, recipients, settle_topic
 from ..services.attendance_permission import ensure_manage_checkin
+from ..services.checkin_result_notify_service import notify_all_arrived_if_ready
 from ..services.checkin_service import (
     can_extend_checkin,
     CHECKIN_DIR,
@@ -1311,6 +1312,7 @@ async def upload_checkin_photo(
 def sign_checkin(
     code: str,
     request: Request,
+    background: BackgroundTasks,
     lat: float | None = Form(None, description="GCJ-02 纬度"),
     lng: float | None = Form(None, description="GCJ-02 经度"),
     photo_token: str | None = Form(None, description="先上传照片拿到的令牌"),
@@ -1434,6 +1436,9 @@ def sign_checkin(
             checkin.closed_at = datetime.now()
             db.commit()
             finalize_checkin(db, checkin)
+
+    # 应到人员（不含有效请假）到齐时另发结果通知；只通知发起人，不影响上面的结算。
+    notify_all_arrived_if_ready(db, checkin, background)
 
     return _public_response(
         db,
