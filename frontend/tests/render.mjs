@@ -7170,7 +7170,7 @@ console.log('\n▶ 签到：公开链接页（不登录也能看，登录后才�
     'onMounted(load)',
     inject({ status: 'ended', is_login: true, is_target: true, signed_at: '2026-10-18T19:05:00', my_status: 'present' })
   )
-  check(stripComments(endedSigned).includes('你已于 10-18 19:05 签到，记为「到」'), '已结束时的签到时间不带年份')
+  check(stripComments(endedSigned).includes('于 10-18 19:05 签到，记「到」'), '已结束时的签到时间不带年份')
   check(stripComments(signed).includes('查看考勤情况'), '签完后给一个去考勤情况的按钮')
   check(signed.includes('#/my-info?tab=attendance'), '「查看考勤情况」跳自己的考勤页')
 
