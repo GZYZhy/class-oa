@@ -97,7 +97,8 @@ const requirements = computed(() => {
   if (!value) return []
   const items = []
   if (value.location) items.push(`在「${value.location.name || '指定地点'}」${value.location.radius_m}米范围内签到`)
-  if (value.require_photo) items.push(value.camera_only ? '需要现场拍摄照片，不能从相册选择' : '需要上传一张照片')
+  // 不暴露照片来源，只能现场拍与允许选图显示一致
+  if (value.require_photo) items.push('上传一张照片')
   if (!value.location && !value.require_photo) items.push('无需定位和照片，扫码后确认到场')
   return items
 })
