@@ -265,6 +265,7 @@ POST /api/checkins
 | `created_by_no` | string | 否 | 默认：`""` |
 | `closed_at` | string (date-time) / null | 否 | — |
 | `finalized_at` | string (date-time) / null | 否 | — |
+| `can_extend` | boolean | 否 | 正常时段内是否允许延长；默认：`false` |
 | `attendance_record_id` | integer / null | 否 | — |
 | `targets` | CheckinTargetResponse[] | 否 | — |
 | `targets[].student_no` | string | 是 | — |
@@ -396,6 +397,7 @@ POST /api/checkins/{checkin_id}/pause
 | `created_by_no` | string | 否 | 默认：`""` |
 | `closed_at` | string (date-time) / null | 否 | — |
 | `finalized_at` | string (date-time) / null | 否 | — |
+| `can_extend` | boolean | 否 | 正常时段内是否允许延长；默认：`false` |
 | `attendance_record_id` | integer / null | 否 | — |
 | `targets` | CheckinTargetResponse[] | 否 | — |
 | `targets[].student_no` | string | 是 | — |
@@ -469,6 +471,7 @@ POST /api/checkins/{checkin_id}/resume
 | `created_by_no` | string | 否 | 默认：`""` |
 | `closed_at` | string (date-time) / null | 否 | — |
 | `finalized_at` | string (date-time) / null | 否 | — |
+| `can_extend` | boolean | 否 | 正常时段内是否允许延长；默认：`false` |
 | `attendance_record_id` | integer / null | 否 | — |
 | `targets` | CheckinTargetResponse[] | 否 | — |
 | `targets[].student_no` | string | 是 | — |
@@ -537,6 +540,7 @@ POST /api/checkins/{checkin_id}/close
 | `created_by_no` | string | 否 | 默认：`""` |
 | `closed_at` | string (date-time) / null | 否 | — |
 | `finalized_at` | string (date-time) / null | 否 | — |
+| `can_extend` | boolean | 否 | 正常时段内是否允许延长；默认：`false` |
 | `attendance_record_id` | integer / null | 否 | — |
 | `targets` | CheckinTargetResponse[] | 否 | — |
 | `targets[].student_no` | string | 是 | — |
@@ -560,10 +564,9 @@ POST /api/checkins/{checkin_id}/extend
 
 **访问条件：** 班委及以上
 
-截止前可反复延长，每次 5 分钟，不设上限。
+正常截止前可反复延长，每次 5 分钟，不设上限；宽限期和迟到期内不允许。
 
-只能在本来的截止时间到之前操作：已经到点（哪怕还没懒结算）就不算了，
-否则会把一次已经结束的签到重新拉回进行中，和结算结果对不上。
+三个边界由 end_at 推导，正常时段延长后记到、迟到和关闭时间整体顺延 5 分钟。
 
 ### 路径与查询参数
 
@@ -610,6 +613,7 @@ POST /api/checkins/{checkin_id}/extend
 | `created_by_no` | string | 否 | 默认：`""` |
 | `closed_at` | string (date-time) / null | 否 | — |
 | `finalized_at` | string (date-time) / null | 否 | — |
+| `can_extend` | boolean | 否 | 正常时段内是否允许延长；默认：`false` |
 | `attendance_record_id` | integer / null | 否 | — |
 | `targets` | CheckinTargetResponse[] | 否 | — |
 | `targets[].student_no` | string | 是 | — |
@@ -708,6 +712,7 @@ GET /api/checkins/{checkin_id}
 | `created_by_no` | string | 否 | 默认：`""` |
 | `closed_at` | string (date-time) / null | 否 | — |
 | `finalized_at` | string (date-time) / null | 否 | — |
+| `can_extend` | boolean | 否 | 正常时段内是否允许延长；默认：`false` |
 | `attendance_record_id` | integer / null | 否 | — |
 | `targets` | CheckinTargetResponse[] | 否 | — |
 | `targets[].student_no` | string | 是 | — |
@@ -790,6 +795,7 @@ PATCH /api/checkins/{checkin_id}
 | `created_by_no` | string | 否 | 默认：`""` |
 | `closed_at` | string (date-time) / null | 否 | — |
 | `finalized_at` | string (date-time) / null | 否 | — |
+| `can_extend` | boolean | 否 | 正常时段内是否允许延长；默认：`false` |
 | `attendance_record_id` | integer / null | 否 | — |
 | `targets` | CheckinTargetResponse[] | 否 | — |
 | `targets[].student_no` | string | 是 | — |
@@ -900,6 +906,7 @@ DELETE /api/checkins/{checkin_id}/targets/{student_no}
 | `created_by_no` | string | 否 | 默认：`""` |
 | `closed_at` | string (date-time) / null | 否 | — |
 | `finalized_at` | string (date-time) / null | 否 | — |
+| `can_extend` | boolean | 否 | 正常时段内是否允许延长；默认：`false` |
 | `attendance_record_id` | integer / null | 否 | — |
 | `targets` | CheckinTargetResponse[] | 否 | — |
 | `targets[].student_no` | string | 是 | — |

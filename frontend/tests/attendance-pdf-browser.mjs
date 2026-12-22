@@ -17,7 +17,7 @@ const pdfPath = process.env.ATTENDANCE_PDF_SAMPLE
 const pdf = pdfPath ? readFileSync(pdfPath) : execFileSync(process.env.PYTHON || 'python3', ['-c', `
 import sys
 from app.services.attendance_pdf_service import render_sheet
-snapshot = {'title':'测试活动','activity_date':'2026-12-20','export_date':'2026-12-20','items':[{'student_no':'20260001','student_name':'演示同学','mark':'-'}]}
+snapshot = {'title':'测试活动','activity_date':'2026-12-20','items':[{'student_no':'20260001','student_name':'演示同学','mark':'-','status':'absent'}]}
 sys.stdout.buffer.write(render_sheet(snapshot, {}, 'R000-1234-5678'))
 `], { env: { ...process.env, PYTHONPATH: path.resolve(root, '../backend'), PYTHONWARNINGS: 'ignore' } })
 const server = await createServer({ root, mode: 'test', logLevel: 'error', server: { host: '127.0.0.1', port: 0 } })

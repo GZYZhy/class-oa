@@ -7036,8 +7036,8 @@ console.log('\n▶ 签到：点名与签到合成一张列表')
   check(/function rowOps\(row\)[\s\S]{0,900}?label: '标题'/.test(pageSrc),
     '改标题不受管理权限制')
   check(checkinDialogSrc.includes('const canManage = computed') &&
-    /v-if="canManage"[\s\S]{0,120}?@click="extend"/.test(checkinDialogSrc),
-  '签到明细里只有管理员/发起者能延长')
+    /v-if="canManage && detail\.can_extend"[\s\S]{0,120}?@click="extend"/.test(checkinDialogSrc),
+  '签到明细里只有管理员/发起者在正常时段能延长')
   check(!/v-if="canManage"[\s\S]{0,120}?@click="remind"/.test(checkinDialogSrc),
     '提醒未签到不受管理权限制')
   check(checkinDialogSrc.includes(':disabled="savingStatus || !canManage"'),
@@ -7308,8 +7308,9 @@ console.log('\n▶ 签到：公开链接页（不登录也能看，登录后才�
     && apiSrc.includes('url: `/checkins/${id}/remind`'),
     '延长截止时间与提醒未签到都有接口')
   check(detailSrc.includes('延长5分钟') && detailSrc.includes('提醒未签到')
-    && /v-if="detail\.status === 'ongoing'"/.test(detailSrc),
-    '只有进行中的签到才显示「延长5分钟」和「提醒未签到」')
+    && /v-if="detail\.status === 'ongoing'"/.test(detailSrc)
+    && detailSrc.includes('detail.can_extend'),
+    '只有进行中且在正常时段才显示「延长5分钟」，提醒进行中即可')
   check(/@click="extend"/.test(detailSrc)
     && detailSrc.includes("emit('updated')")
     && detailSrc.includes('已延长5分钟'),

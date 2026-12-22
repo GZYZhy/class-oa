@@ -115,6 +115,7 @@ class CheckinDetailResponse(CheckinListItem):
     created_by_no: str = ""
     closed_at: datetime | None = None
     finalized_at: datetime | None = None
+    can_extend: bool = Field(False, description="正常时段内是否允许延长")
     # 结算生成的考勤记录；详情里改状态走考勤明细的接口
     attendance_record_id: int | None = None
     targets: list[CheckinTargetResponse] = Field(default_factory=list)

@@ -42,10 +42,10 @@
         <span v-if="detail.closed_at" class="cd-sub">
           （已于 {{ formatDateTime(detail.closed_at) }} 结束）
         </span>
-        <!-- 只有进行中才能延长 / 提醒；到点后再点，后端也会拒 -->
+        <!-- 只有进行中才能提醒；延长只在正常时段（宽限期、迟到期内后端也会拒） -->
         <template v-if="detail.status === 'ongoing'">
           <!-- 延长是写操作，只给管理员/发起者；催一催不动结果，所有班委都能点 -->
-          <el-button v-if="canManage" link type="primary" size="small" :loading="extending"
+          <el-button v-if="canManage && detail.can_extend" link type="primary" size="small" :loading="extending"
             @click="extend">
             延长5分钟
           </el-button>
