@@ -26,6 +26,8 @@ CHECKIN_PERIOD_COLUMNS = [
     ("attendance_items", "manually_edited", "BOOLEAN NOT NULL DEFAULT 0"),
     ("checkins", "grace_minutes", "INTEGER NOT NULL DEFAULT 0"),
     ("checkins", "late_minutes", "INTEGER NOT NULL DEFAULT 0"),
+    ("checkins", "arrived_notified_at", "DATETIME"),
+    ("checkins", "ended_notified_at", "DATETIME"),
     ("checkin_targets", "arrival_at", "DATETIME"),
     ("checkin_targets", "attendance_status", "VARCHAR(20) NOT NULL DEFAULT 'present'"),
 ]
@@ -555,13 +557,23 @@ def _migrate_checkin_periods() -> None:
     with engine.begin() as conn:
         inspector = inspect(conn)
         columns = {}
+        added_notify = set()
         for table, column, ddl in CHECKIN_PERIOD_COLUMNS:
             if table not in columns:
                 columns[table] = {item["name"] for item in inspector.get_columns(table)} if inspector.has_table(table) else set()
             if columns[table] and column not in columns[table]:
                 conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
                 columns[table].add(column)
+                if table == "checkins" and column in ("arrived_notified_at", "ended_notified_at"):
+                    added_notify.add(column)
                 print(f"[迁移] 已补列 {table}.{column}", flush=True)
+        # 老签到升级后不能补发结果通知：补列时统一标成已通知。
+        if added_notify:
+            conn.execute(text(
+                "UPDATE checkins SET "
+                "arrived_notified_at = COALESCE(arrived_notified_at, finalized_at, closed_at, created_at, CURRENT_TIMESTAMP), "
+                "ended_notified_at = COALESCE(ended_notified_at, finalized_at, closed_at, created_at, CURRENT_TIMESTAMP)"
+            ))
 
 
 def _backfill_attendance_scopes() -> None:

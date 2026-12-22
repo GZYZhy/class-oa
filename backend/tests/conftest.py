@@ -204,6 +204,7 @@ def backend(tmp_path):
                 "WEATHER_LON": "",
                 "WEATHER_SITE_URL": "",
                 "WEATHER_NOTIFY_SCHEDULER": "0",
+                "CHECKIN_RESULT_NOTIFY_SCHEDULER": "0",
                 # 校园坐标名属于部署私有数据，测试用一条虚构映射验证反查逻辑
                 "SCHEDULE_GEO_TITLES": (
                     '[{"lat":12.34,"lng":56.78,"name":"教学楼 A"}]'

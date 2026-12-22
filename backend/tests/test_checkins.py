@@ -576,6 +576,97 @@ def test_future_checkin_without_reminder_stays_silent(cb):
                 if m["title"].endswith("安静签到")]
 
 
+# ---------- 签到结果通知 ----------
+
+def _result_tick(b, now=None):
+    """在测试进程里跑一轮签到结果通知（后台线程在测试里关掉了）"""
+    from app.services import checkin_result_notify_service as crs
+
+    engine = create_engine(f"sqlite:///{b.db}")
+    Session = sessionmaker(bind=engine)
+    db = Session()
+    try:
+        return crs.tick(now=now or datetime.now(), db=db)
+    finally:
+        db.close()
+
+
+def _inbox_titles(b, title):
+    return b.rows("SELECT student_no, body FROM inbox_messages WHERE title = ?", title)
+
+
+def test_natural_end_notifies_initiator_with_attendance_and_absent_names(cb):
+    """宽限和迟到期都结束后通知发起人：实到人数 + 无应答名单（只写名字），不发起人无需重复。"""
+    checkin = _create(cb, [PEOPLE[0][0], PEOPLE[1][0], PEOPLE[2][0]], title="自然结束通知",
+                      grace_minutes=5, late_minutes=5)
+    cid = checkin["id"]
+    now = datetime.now()
+    close = datetime.fromisoformat(checkin["close_at"])
+    _add_leave(cb, PEOPLE[1][0], now - timedelta(hours=1), close + timedelta(hours=1))
+    _login(cb, PEOPLE[0][0])
+    assert _sign(cb, checkin["code"]).status_code == 200
+    _as_admin(cb)
+
+    # 宽限期/迟到期尚未走完不通知
+    assert _result_tick(cb, now=now) == 0
+    assert not _inbox_titles(cb, "签到结束：自然结束通知")
+
+    # 结束通知只读数据：不触发结算（该签到仍未结算）
+    assert _result_tick(cb, now=close + timedelta(seconds=1)) == 1
+    rows = _inbox_titles(cb, "签到结束：自然结束通知")
+    assert len(rows) == 1 and rows[0][0] == ADMIN
+    assert "实到 1 人" in rows[0][1]
+    assert "无应答：学生04" in rows[0][1]
+    assert PEOPLE[2][0] not in rows[0][1], "名单只写名字，不写学号"
+    assert cb.rows("SELECT finalized_at FROM checkins WHERE id = ?", cid)[0][0] is None
+    assert _result_tick(cb, now=close + timedelta(seconds=2)) == 0, "不能重复通知"
+
+
+def test_manual_end_does_not_notify(cb):
+    checkin = _create(cb, [PEOPLE[0][0], PEOPLE[1][0]], title="手动结束不通知")
+    assert cb.client.post(f"/api/checkins/{checkin['id']}/close").status_code == 200
+    close = datetime.fromisoformat(checkin["close_at"])
+    _result_tick(cb, now=close + timedelta(minutes=1))
+    assert not _inbox_titles(cb, "签到结束：手动结束不通知")
+
+
+def test_all_arrived_notifies_with_leave_names_and_keeps_settlement(cb):
+    """应到人员（排除有效请假）到齐立即通知，正文写请假名单，但不提前结算。"""
+    checkin = _create(cb, [PEOPLE[0][0], PEOPLE[1][0], PEOPLE[2][0]], title="到齐通知",
+                      grace_minutes=5, late_minutes=5)
+    cid = checkin["id"]
+    now = datetime.now()
+    close = datetime.fromisoformat(checkin["close_at"])
+    _add_leave(cb, PEOPLE[2][0], now - timedelta(hours=1), close + timedelta(hours=1))
+
+    _login(cb, PEOPLE[0][0])
+    assert _sign(cb, checkin["code"]).status_code == 200
+    assert not _inbox_titles(cb, "签到到齐：到齐通知")
+    _login(cb, PEOPLE[1][0])
+    assert _sign(cb, checkin["code"]).status_code == 200
+
+    rows = _inbox_titles(cb, "签到到齐：到齐通知")
+    assert len(rows) == 1 and rows[0][0] == ADMIN
+    assert "请假：学生04" in rows[0][1]
+    assert PEOPLE[2][0] not in rows[0][1]
+    assert cb.rows("SELECT finalized_at FROM checkins WHERE id = ?", cid)[0][0] is None, "通知不提前结算"
+    assert _result_tick(cb, now=datetime.now()) == 0, "到齐通知不能重复"
+
+
+def test_all_arrived_without_leave_still_notifies_once(cb):
+    checkin = _create(cb, [PEOPLE[0][0], PEOPLE[1][0]], title="全员到齐")
+    for no in (PEOPLE[0][0], PEOPLE[1][0]):
+        _login(cb, no)
+        assert _sign(cb, checkin["code"]).status_code == 200
+    rows = _inbox_titles(cb, "签到到齐：全员到齐")
+    assert len(rows) == 1 and rows[0][0] == ADMIN
+    assert "请假：" not in rows[0][1]
+    # 全员到齐后现有逻辑会提前结束；手动/提前结束都不再补发自然结束通知
+    assert cb.rows("SELECT finalized_at FROM checkins WHERE id = ?", checkin["id"])[0][0] is not None
+    _result_tick(cb, now=datetime.now() + timedelta(hours=1))
+    assert not _inbox_titles(cb, "签到结束：全员到齐")
+
+
 # ---------- 公开信息 ----------
 
 def test_public_info_works_anonymously(cb):

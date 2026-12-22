@@ -58,7 +58,7 @@
       <div v-if="detail.grace_minutes || detail.late_minutes" class="cd-line">
         <span class="cd-label">时间规则</span>
         <span>宽限 {{ detail.grace_minutes || 0 }} 分钟 · 迟到期 {{ detail.late_minutes || 0 }} 分钟</span>
-        <span class="cd-sub">到 {{ formatDateTime(detail.present_until) }} 记到，{{ formatDateTime(detail.close_at) }} 关闭新签到；有效进入后保留弱网保护</span>
+        <span class="cd-sub">到 {{ formatDateTime(detail.present_until) }} 记到，{{ formatDateTime(detail.close_at) }} 关闭新签到</span>
       </div>
       <div class="cd-line">
         <span class="cd-label">签到情况</span>

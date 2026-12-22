@@ -79,6 +79,8 @@ class Checkin(Base):
     location_name = Column(String(200), default="", comment="地点名称（可手填）")
 
     finalized_at = Column(DateTime, index=True, comment="结算时刻，可空")
+    arrived_notified_at = Column(DateTime, nullable=True, comment="应到人员到齐通知已发送时刻，空=未发")
+    ended_notified_at = Column(DateTime, nullable=True, comment="自然结束通知已发送时刻，空=未发")
     # 结算生成的考勤记录。删除考勤时要靠它拦住「删了记录、签到还指着它」的情况
     attendance_record_id = Column(Integer, index=True, comment="结算生成的考勤记录 ID")
 
