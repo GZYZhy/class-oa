@@ -8,7 +8,7 @@
   题目、选项、作答和票数只在登录且在范围内时由后端下发。
 -->
 <template>
-  <ShareLayout kind-label="投票" :back-to="poll?.is_login ? '/vote' : ''">
+  <ShareLayout kind-label="投票" :back-to="poll?.is_login ? '/vote?tab=vote' : ''">
     <ShareState v-if="loading" type="loading" title="正在读取投票…" />
 
     <ShareState
@@ -92,7 +92,7 @@
                 :readonly="!poll.can_vote"
                 :submitting="submitting"
                 @submit="handleBallotSubmit"
-                @close="router.push('/vote')"
+                @close="router.push('/vote?tab=vote')"
               />
             </template>
             <VoteBallot
@@ -100,7 +100,7 @@
               :poll="poll"
               :submitting="submitting"
               @submit="handleSubmit"
-              @close="router.push('/vote')"
+              @close="router.push('/vote?tab=vote')"
             />
           </template>
         </template>

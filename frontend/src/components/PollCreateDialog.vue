@@ -247,10 +247,10 @@
       </div>
 
       <el-button
-        :disabled="startedLocked || form.questions.length >= 30"
+        :disabled="startedLocked || form.questions.length >= 50"
         @click="addQuestion"
       >
-        添加题目（最多 30 题）
+        添加题目（最多 50 题）
       </el-button>
       </template>
 
@@ -645,7 +645,7 @@ function selectLeague() {
 }
 
 function addQuestion() {
-  if (form.questions.length >= 30) return
+  if (form.questions.length >= 50) return
   form.questions.push(blankQuestion())
 }
 

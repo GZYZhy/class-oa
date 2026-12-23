@@ -281,7 +281,7 @@
         <div v-else class="cc-tip">{{ typeHint(question) }}</div>
       </div>
       <el-button
-        :disabled="structuralLocked || form.questions.length >= 30"
+        :disabled="structuralLocked || form.questions.length >= 50"
         @click="form.questions.push(blankQuestion())"
       >
         添加题目

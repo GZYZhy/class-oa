@@ -47,7 +47,7 @@ class CollectionCreate(BaseModel):
     )
     targets: list[str] = Field(..., min_length=1, description="可填写人员的学号")
     questions: list[CollectionQuestionIn] = Field(
-        ..., min_length=1, max_length=30, description="题目"
+        ..., min_length=1, max_length=50, description="题目"
     )
 
 
@@ -70,7 +70,7 @@ class CollectionUpdate(BaseModel):
         None, ge=0, description="全局上限，0=不限；不传=不改；有答卷后锁定"
     )
     questions: list[CollectionQuestionIn] | None = Field(
-        None, min_length=1, max_length=30,
+        None, min_length=1, max_length=50,
         description="传了=整卷替换；有答卷后锁定",
     )
 

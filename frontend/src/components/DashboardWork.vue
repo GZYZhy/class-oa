@@ -116,7 +116,7 @@ async function load() {
   } else {
     const votes = (polls.value.items || []).filter((row) => row.can_vote).map((row) => ({
       key: `vote-${row.id}`, kind: '投票', title: row.title, action: '去投票',
-      path: row.share_token ? sharePath('vote', row.share_token) : '/#/vote',
+      path: row.share_token ? sharePath('vote', row.share_token) : '/#/vote?tab=vote',
       share: true, hint: `${formatDateTime(row.end_at)} 截止`, deadline: row.end_at
     }))
     const fills = (collections.value.items || []).filter((row) => row.can_submit).map((row) => ({

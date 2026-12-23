@@ -660,9 +660,9 @@ const status = ref('')
 const keyword = ref('')
 const createRef = ref(null)
 const collectRef = ref(null)
-/** 当前 Tab；?tab=collect 刷新后仍停在收集 */
-const activeTab = ref(route.query.tab === 'collect' ? 'collect' : 'vote')
-usePageState('Vote', { currentPage, pageSize, status, keyword, activeTab }, loading)
+/** 默认进入收集页；?tab=vote / ?tab=collect 显式指定时按地址切换 */
+const activeTab = ref(route.query.tab === 'vote' ? 'vote' : 'collect')
+usePageState('Vote', { currentPage, pageSize, status, keyword }, loading)
 if (['vote', 'collect'].includes(route.query.tab)) activeTab.value = route.query.tab
 
 const reminding = ref(false)
@@ -1396,7 +1396,7 @@ async function handleDelete(row) {
 async function openFromQuery() {
   const manageId = Number(route.query.manage)
   if (manageId) {
-    if (route.query.tab === 'collect') {
+    if (route.query.tab !== 'vote') {
       await collectRef.value?.openManagement(manageId)
     } else {
       try {
@@ -1440,7 +1440,7 @@ onMounted(async () => {
 // Tab 写进地址；切回投票时顺手刷新，收集面板自己管自己的数据
 watch(activeTab, (tab) => {
   const query = { ...route.query }
-  if (tab === 'collect') query.tab = 'collect'
+  if (tab === 'vote') query.tab = 'vote'
   else delete query.tab
   router.replace({ query })
   if (tab === 'vote') fetchList()

@@ -132,6 +132,11 @@ function openFile(question, file, fileIndex) {
 </script>
 
 <style scoped>
+.ca {
+  /* 展开行里的作答跟题干一样左对齐，不继承表格列的居中 */
+  text-align: left;
+}
+
 .ca-q {
   padding: 8px 0;
   border-bottom: 1px dashed var(--el-border-color-lighter);
