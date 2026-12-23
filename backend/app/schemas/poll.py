@@ -62,7 +62,7 @@ class PollCreate(BaseModel):
     )
     targets: list[str] = Field(..., min_length=1, description="有权表决的学号（接口会核对是否真存在）")
     questions: list[PollQuestionIn] = Field(
-        default_factory=list, max_length=30, description="问卷模式的一道道题"
+        default_factory=list, max_length=50, description="问卷模式的一道道题"
     )
     ballot: PollBallotIn | None = Field(None, description="选票模式的配置")
 
@@ -98,7 +98,7 @@ class PollUpdate(BaseModel):
         description="开始时间是否提醒，不传=不改。只有还没开始、还没发过提醒时能改",
     )
     questions: list[PollQuestionIn] | None = Field(
-        None, max_length=30,
+        None, max_length=50,
         description="传了就把题目整卷换掉，只对还没开始的投票有效",
     )
     ballot: PollBallotIn | None = Field(

@@ -22,9 +22,6 @@
 
     <template v-else-if="info">
       <div class="sc-wrap">
-        <!-- 题目、作答和「我的答卷」都要带「谁在看」的水印 -->
-        <Watermark :text="watermarkText" />
-
         <div class="sc-title-row">
           <h2 class="sc-title">{{ info.title }}</h2>
           <el-tag :type="statusTag(info.status)" size="small">{{ statusLabel(info.status) }}</el-tag>
@@ -150,13 +147,11 @@ import CollectBallot from '@/components/CollectBallot.vue'
 import CollectionAnswers from '@/components/CollectionAnswers.vue'
 import ShareLayout from '@/components/share/ShareLayout.vue'
 import ShareState from '@/components/share/ShareState.vue'
-import Watermark from '@/components/Watermark.vue'
 import {
   getCollectionShareInfo,
   submitCollectionResponse,
   withdrawCollectionResponse
 } from '@/api/collection'
-import { useWatermark } from '@/composables/useWatermark'
 import { statusLabel, statusTag, markdownPreview } from '@/utils/collection'
 import { formatDateTime, formatDuration } from '@/utils/format'
 import { renderMarkdown } from '@/utils/markdown'
@@ -165,7 +160,6 @@ import { applyShareMeta, resetShareMeta } from '@/utils/share-meta'
 import { attachSharePath, detachSharePath, sharePath, shareUrl } from '@/utils/share-url'
 
 const route = useRoute()
-const watermarkText = useWatermark()
 
 /**
  * 起止时间写成一段：同年时后一段省掉年份（「2026-11-26 17:20 至 11-28 23:59」）
@@ -382,11 +376,6 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.sc-wrap {
-  /* 水印的定位基准 */
-  position: relative;
-}
-
 .sc-title-row {
   display: flex;
   align-items: center;

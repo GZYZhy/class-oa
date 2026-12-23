@@ -3015,6 +3015,16 @@ console.log('\n▶ 页面铺满工作区：不套定宽的壳，宽屏不留空'
     '办事中心：手机上定死一列，不挤成两列')
 }
 
+console.log('\n▶ 投票与收集：题目数量上限放宽到 50 题')
+{
+  const pollSrc = readFileSync(`${ROOT}/src/components/PollCreateDialog.vue`, 'utf8')
+  const collectSrc = readFileSync(`${ROOT}/src/components/CollectionCreateDialog.vue`, 'utf8')
+  check(pollSrc.includes('form.questions.length >= 50') && pollSrc.includes('最多 50 题') &&
+    !pollSrc.includes('最多 30 题'), '投票出卷允许最多 50 题')
+  check(collectSrc.includes('form.questions.length >= 50') &&
+    !collectSrc.includes('form.questions.length >= 30'), '收集出卷允许最多 50 题')
+}
+
 console.log('\n▶ 系统管理：令牌限流展板可吊销令牌、拉黑 IP')
 {
   const src = readFileSync(`${ROOT}/src/views/AdminSecurity.vue`, 'utf8')
@@ -6331,18 +6341,22 @@ console.log('\n▶ 投票收集：双 Tab、七种题型、本人答卷与撤回
   check(voteHtml.includes('搜索投票标题'), '投票 Tab 的搜索还在')
   check(voteHtml.includes('搜索收集标题'), '收集 Tab 有自己的一份搜索')
   // 按钮带 v-if="userStore.isCommittee"，SSR 里没有登录态，渲染结果里不会有它 ——
-  // 所以这条钉在源码的按钮文案上（默认 Tab 是 vote 时才显示「发起投票」）
+  // 所以这条钉在源码的按钮文案上（切到投票 Tab 时才显示「发起投票」）
   check(/activeTab === 'vote' \? '发起投票' : '发起收集'/.test(src('/src/views/Vote.vue')),
-    '默认投票 Tab 的按钮是发起投票')
+    '投票 Tab 的按钮是发起投票')
 
   const voteSrc = src('/src/views/Vote.vue')
   check(/<el-tabs v-model="activeTab"/.test(voteSrc), '两个 Tab 绑同一个 activeTab')
   check(/<CollectPanel ref="collectRef" \/>/.test(voteSrc),
     '收集面板和投票一起常驻（v-show 切换），切走搜索条件不丢')
-  check(/const activeTab = ref\(route\.query\.tab === 'collect'/.test(voteSrc),
-    '?tab=collect 刷新后仍停在收集')
-  check(/query\.tab = 'collect'/.test(voteSrc) && /delete query\.tab/.test(voteSrc),
-    'Tab 状态写回地址')
+  check(voteSrc.includes("const activeTab = ref(route.query.tab === 'vote' ? 'vote' : 'collect')") &&
+    !voteSrc.includes("usePageState('Vote', { currentPage, pageSize, status, keyword, activeTab }"),
+  '进入投票收集默认停在收集页，页签不随旧页面状态恢复')
+  check(/if \(tab === 'vote'\) query\.tab = 'vote'/.test(voteSrc) && /delete query\.tab/.test(voteSrc),
+    '切到投票时写 ?tab=vote，切回收集清掉参数')
+  check(src('/src/components/DashboardWork.vue').includes("'/#/vote?tab=vote'") &&
+    src('/src/views/share/ShareVote.vue').includes('/vote?tab=vote'),
+  '去投票、投票分享页返回仍指向投票页签')
   check(/command="extend"[\s\S]{0,120}?延长5分钟/.test(voteSrc) && /extendPoll/.test(voteSrc),
     '投票管理里也能延长5分钟')
 
@@ -6682,7 +6696,10 @@ console.log('\n▶ 投票收集：双 Tab、七种题型、本人答卷与撤回
     '每人一份且已交过：打开就是查看自己的答卷')
   check(shareText.includes('撤回答卷'), '允许撤回时给撤回按钮')
   check(!shareText.includes('提交这份答卷'), '已经填满 / 已交过时不再出空表单')
-  check(shareText.includes('class="watermark"'), '自己的答卷也盖水印')
+  check(!shareText.includes('class="watermark"'), '收集分享页（填写页）不再盖水印')
+  check(!src('/src/views/share/ShareCollect.vue').includes('Watermark'), '分享页不再引用水印组件')
+  check(/\.ca\s*\{[^}]*text-align:\s*left/.test(src('/src/components/CollectionAnswers.vue')),
+    '答卷展开行里的作答文字左对齐')
 
   const shareSrc = src('/src/views/share/ShareCollect.vue')
   check(/my_responses/.test(shareSrc) && /withdrawCollectionResponse/.test(shareSrc),
