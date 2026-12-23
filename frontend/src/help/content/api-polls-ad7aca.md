@@ -101,7 +101,7 @@ POST /api/polls
 | `end_at` | string (date-time) | 是 | 截止时间 |
 | `notify_on_start` | boolean | 否 | 到开始时间是否提醒范围内的人；创建时立即发的是旧行为，已取消；默认：`true` |
 | `targets` | string[] | 是 | 有权表决的学号（接口会核对是否真存在）；最少项数：`1` |
-| `questions` | PollQuestionIn[] | 否 | 问卷模式的一道道题；最多项数：`30` |
+| `questions` | PollQuestionIn[] | 否 | 问卷模式的一道道题；最多项数：`50` |
 | `questions[].title` | string | 是 | 题干；最长长度：`500` |
 | `questions[].qtype` | string / null | 否 | single/multiple/confirm；不传按 multiple 兼容旧客户端 |
 | `questions[].required` | boolean | 否 | 确认题是否必答；其他题型恒为必答；默认：`true` |
