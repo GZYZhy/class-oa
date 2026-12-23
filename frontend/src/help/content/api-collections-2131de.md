@@ -183,7 +183,7 @@ POST /api/collections
 | `submit_quota` | integer | 否 | 每人最多可填几份；默认：`1`；最小值：`1.0`；最大值：`50.0` |
 | `max_responses` | integer | 否 | 全局只收前几份；0=不限；默认：`0`；最小值：`0.0` |
 | `targets` | string[] | 是 | 可填写人员的学号；最少项数：`1` |
-| `questions` | CollectionQuestionIn[] | 是 | 题目；最少项数：`1`；最多项数：`30` |
+| `questions` | CollectionQuestionIn[] | 是 | 题目；最少项数：`1`；最多项数：`50` |
 | `questions[].title` | string | 是 | 题干；最长长度：`500` |
 | `questions[].qtype` | string | 是 | single/multiple/confirm/short_text/long_text/image/file/rating |
 | `questions[].required` | boolean | 否 | 是否必答；默认：`true` |
