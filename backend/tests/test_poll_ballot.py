@@ -316,7 +316,9 @@ def test_tally_report_pdf(b, tmp_path):
     assert "收回选票数占发出总数的20%" in flat
     assert "符合规定" not in flat, "结论句已改成「本次选举有效」，别再带回旧措辞"
     # 3 名候选人应选 2 名 → 差额，差额率 = 1/2 = 50%
-    assert "本次为差额选举（差额率50%）。" in flat
+    assert "本次应选2名，为差额选举（差额率50%）。" in flat
+    # 同意率按一位小数（报告里 1 位同意 / 6 位表决范围 = 16.7%）
+    assert "16.7%" in flat
 
     # 落款处带校验码：码就是这一场在库里的号，印在签字下面、日期上面
     from app.services.ballot_pdf_service import parse_check_code
