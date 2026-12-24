@@ -983,11 +983,12 @@ class _VoteTable(Table):
         return out
 
 
-def _vote_table(rows: list[dict], styles: dict, usable: float) -> Table:
+def _vote_table(rows: list[dict], styles: dict, usable: float, target_count: int = 0) -> Table:
     """得票情况表：和页面上的票数表同一份数据、同样的列
 
     另选他人的行没有 candidate_id，名字后标「（另选）」区分 —— 纸面上没法像网页那样
-    挂个 tag，只能写进名字里。
+    挂个 tag，只能写进名字里。同意率按一位小数显示：纸面要能看出和 50% 这类门槛
+    的差距，整数四舍五入会把它抹掉。
     """
     data = [[
         Paragraph(text, styles["head"])
@@ -997,12 +998,16 @@ def _vote_table(rows: list[dict], styles: dict, usable: float) -> Table:
         name = row.get("name") or ""
         if row.get("is_writein"):
             name = f"{name}（另选）"
+        if target_count > 0:
+            rate = f'{row.get("agree", 0) * 100 / target_count:.1f}%'
+        else:
+            rate = f'{float(row.get("percent", 0) or 0):.1f}%'
         data.append([
             Paragraph(name, styles["cell"]),
             Paragraph(str(row.get("agree", 0)), styles["cell"]),
             Paragraph(str(row.get("disagree", 0)), styles["cell"]),
             Paragraph(str(row.get("abstain", 0)), styles["cell"]),
-            Paragraph(f'{row.get("percent", 0)}%', styles["cell"]),
+            Paragraph(rate, styles["cell"]),
         ])
     table = _VoteTable(
         data,
@@ -1039,8 +1044,8 @@ def _election_note(candidate_total: int, seats: int) -> str:
     if candidate_total <= 0 or seats <= 0:
         return ""
     if candidate_total <= seats:
-        return "本次为等额选举。"
-    return f"本次为差额选举（差额率{_pct(candidate_total - seats, seats)}%）。"
+        return f"本次应选{seats}名，为等额选举。"
+    return f"本次应选{seats}名，为差额选举（差额率{_pct(candidate_total - seats, seats)}%）。"
 
 
 def _sign_flowable(sign: Path | None) -> Image | None:
@@ -1273,7 +1278,10 @@ def _render_tally_report(
             styles["body"],
         ),
         Spacer(1, 8),
-        _vote_table(list(result.get("candidates") or []), styles, usable),
+        _vote_table(
+            list(result.get("candidates") or []), styles, usable,
+            int(result.get("target_count") or 0),
+        ),
         Spacer(1, 14),
         # 收尾这几行是一整块：结语、落款、日期被表格挤散到两页，纸上就成了
         # 「特此报告」在上一页、签字在下一页。整块挪到下一页比拆开体面
