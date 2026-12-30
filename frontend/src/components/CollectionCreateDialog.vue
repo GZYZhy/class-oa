@@ -349,6 +349,22 @@
                 />
               </el-select>
             </template>
+            <template v-else-if="isRatingSource(question)">
+              <el-select
+                :model-value="question.visible_if.values[0]"
+                size="small"
+                :disabled="structuralLocked"
+                class="cc-logic-rating"
+                @update:model-value="(value) => (question.visible_if.values = [value])"
+              >
+                <el-option
+                  v-for="value in ratingChoices"
+                  :key="value"
+                  :label="`${value} 分`"
+                  :value="value"
+                />
+              </el-select>
+            </template>
             <span class="cc-inline-tip">时，才显示本题</span>
           </template>
           <span v-else class="cc-inline-tip">不设置则始终显示</span>
@@ -391,6 +407,8 @@ import {
   CHOICE_TYPES,
   UPLOAD_TYPES,
   QUESTION_TYPES,
+  RATING_MAX,
+  RATING_MIN,
   VISIBLE_IF_OPS,
   blankForm,
   blankQuestion,
@@ -623,6 +641,16 @@ function isChoiceSource(question) {
   return !!source && CHOICE_TYPES.has(source.qtype)
 }
 
+function isRatingSource(question) {
+  const source = sourceQuestion(question)
+  return !!source && source.qtype === 'rating'
+}
+
+const ratingChoices = Array.from(
+  { length: RATING_MAX - RATING_MIN + 1 },
+  (_, index) => RATING_MIN + index
+)
+
 function onVisibleSourceChange(question, index, sourceIndex) {
   if (sourceIndex === null || sourceIndex === undefined || sourceIndex === '') {
     question.visible_if = null
@@ -634,7 +662,9 @@ function onVisibleSourceChange(question, index, sourceIndex) {
   }
   const source = form.questions[sourceIndex]
   const op = (VISIBLE_IF_OPS[source?.qtype] || [])[0] || 'filled'
-  const values = CHOICE_TYPES.has(source?.qtype) ? [0] : []
+  let values = []
+  if (CHOICE_TYPES.has(source?.qtype)) values = [0]
+  else if (source?.qtype === 'rating') values = [3]
   question.visible_if = { question_index: sourceIndex, op, values }
 }
 
@@ -749,6 +779,13 @@ function firstError() {
         }
         if (values.some((value) => !Number.isInteger(value) || value < 0 || value >= source.options.length)) {
           return `第 ${i + 1} 题的显示条件引用了不存在的选项`
+        }
+      }
+      if (source.qtype === 'rating') {
+        const values = cond.values || []
+        if (values.length !== 1 || !Number.isInteger(values[0]) ||
+          values[0] < RATING_MIN || values[0] > RATING_MAX) {
+          return `第 ${i + 1} 题的显示条件要选一个 ${RATING_MIN}–${RATING_MAX} 的分数`
         }
       }
     }
@@ -974,5 +1011,9 @@ defineExpose({ open, openForEdit })
 .cc-logic-values {
   width: 150px;
   max-width: 180px;
+}
+
+.cc-logic-rating {
+  width: 88px;
 }
 </style>

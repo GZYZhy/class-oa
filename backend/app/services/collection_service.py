@@ -302,7 +302,8 @@ VISIBLE_IF_OPS = {
     QTYPE_LONG_TEXT: ("filled", "empty"),
     QTYPE_IMAGE: ("filled", "empty"),
     QTYPE_FILE: ("filled", "empty"),
-    QTYPE_RATING: ("filled", "empty"),
+    # 评分题按分数门槛：values[0] 是 1–5 的分数
+    QTYPE_RATING: ("gte", "lte"),
 }
 
 
@@ -401,14 +402,20 @@ def evaluate_visible_if(cond: dict, source_question: CollectionQuestion, source_
         if op == "unchecked":
             return not checked
         return True
+    if qtype == QTYPE_RATING:
+        rating = getattr(source_answer, "rating", None) if source_answer is not None else None
+        threshold = values[0] if values else None
+        if op == "gte":
+            return rating is not None and threshold is not None and rating >= threshold
+        if op == "lte":
+            return rating is not None and threshold is not None and rating <= threshold
+        return True
     if op not in ("filled", "empty"):
         return True
     if qtype in TEXT_TYPES:
         filled = bool(_answer_text_value(source_answer).strip())
     elif qtype in UPLOAD_TYPES:
         filled = _answer_has_files(source_answer)
-    elif qtype == QTYPE_RATING:
-        filled = source_answer is not None and getattr(source_answer, "rating", None) is not None
     else:
         filled = False
     return filled if op == "filled" else not filled

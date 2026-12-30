@@ -39,7 +39,7 @@ export const VISIBLE_IF_OPS = {
   long_text: ['filled', 'empty'],
   image: ['filled', 'empty'],
   file: ['filled', 'empty'],
-  rating: ['filled', 'empty']
+  rating: ['gte', 'lte']
 }
 
 /** 出题页条件下拉的文案；文本/上传题按题型说人话（有字/无字空白、有附件） */
@@ -51,9 +51,10 @@ export function visibleIfOpLabel(qtype, op) {
   if (op === 'none') return '一项都没选中'
   if (op === 'checked') return '已勾选'
   if (op === 'unchecked') return '未勾选'
+  if (op === 'gte') return '得分 ≥'
+  if (op === 'lte') return '得分 ≤'
   if (qtype === 'image') return op === 'filled' ? '有图片上传' : '没有图片上传'
   if (qtype === 'file') return op === 'filled' ? '有附件上传' : '没有附件上传'
-  if (qtype === 'rating') return op === 'filled' ? '已评分' : '未评分'
   return op === 'filled' ? '有文字' : '无字空白'
 }
 
@@ -82,6 +83,15 @@ export function evaluateVisibleIf(cond, sourceQuestion, sourceValue) {
     const checked = sourceValue === true
     return op === 'checked' ? checked : op === 'unchecked' ? !checked : true
   }
+  if (qtype === 'rating') {
+    const rating = sourceValue === null || sourceValue === undefined || sourceValue === ''
+      ? null
+      : Number(sourceValue)
+    const threshold = values[0]
+    if (op === 'gte') return rating !== null && threshold != null && rating >= threshold
+    if (op === 'lte') return rating !== null && threshold != null && rating <= threshold
+    return true
+  }
   let filled = false
   if (TEXT_TYPES.has(qtype)) {
     filled = String(sourceValue ?? '').trim() !== ''
@@ -89,8 +99,6 @@ export function evaluateVisibleIf(cond, sourceQuestion, sourceValue) {
     filled = Array.isArray(sourceValue) && sourceValue.some((item) =>
       typeof item === 'string' ? item.length > 0 : !!item?.token
     )
-  } else if (qtype === 'rating') {
-    filled = sourceValue !== null && sourceValue !== undefined && sourceValue !== ''
   }
   if (op === 'filled') return filled
   if (op === 'empty') return !filled

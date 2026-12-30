@@ -22,6 +22,7 @@ import uuid
 from datetime import datetime, timedelta
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import quote
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -329,6 +330,12 @@ def _check_questions(items: list[CollectionQuestionIn]) -> list[dict]:
                         detail=f"第 {index} 题的显示条件引用了不存在的选项",
                     )
                 values = sorted(values)
+            elif source["qtype"] == QTYPE_RATING:
+                if len(values) != 1 or not RATING_MIN <= values[0] <= RATING_MAX:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"第 {index} 题的显示条件要选一个 {RATING_MIN}–{RATING_MAX} 的分数",
+                    )
             elif values:
                 raise HTTPException(
                     status_code=400,
@@ -2034,6 +2041,17 @@ def export_responses(
     upload_entries: list[tuple[str, Path]] = []
     for row_index, response in enumerate(responses, start=1):
         answers = {answer["question_id"]: answer for answer in response["answers"]}
+        # 按条件被隐藏的题在表里写明，和「看得到但没填」的空白区分开
+        answer_objects = {
+            answer["question_id"]: SimpleNamespace(
+                choices=answer.get("choices") or [],
+                text_value=answer.get("text") or "",
+                rating=answer.get("rating"),
+                files=answer.get("files") or [],
+            )
+            for answer in response["answers"]
+        }
+        visible = visible_flags(questions, answer_objects)
         values = [
             row_index,
             response["submitted_at"].strftime("%Y-%m-%d %H:%M:%S"),
@@ -2045,6 +2063,9 @@ def export_responses(
                 _excel_text(response.get("student_no") or ""),
             ]
         for question_index, question in enumerate(questions, start=1):
+            if visible[question_index - 1] is False:
+                values.append("（按条件被隐藏）")
+                continue
             if (question.qtype or QTYPE_SINGLE) in UPLOAD_TYPES:
                 cell_text, entries = _export_upload_answer(
                     collection, question, question_index, row_index, response,

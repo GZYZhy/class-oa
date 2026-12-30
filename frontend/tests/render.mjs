@@ -6462,15 +6462,23 @@ console.log('\n▶ 投票收集：双 Tab、七种题型、本人答卷与撤回
     evaluateVisibleIf({ question_index: 0, op: 'empty' }, logicQuestions[1], '   ') &&
     evaluateVisibleIf({ question_index: 0, op: 'filled' }, logicQuestions[2], [{ token: 'x' }]) &&
     evaluateVisibleIf({ question_index: 0, op: 'empty' }, logicQuestions[2], [{ token: '' }]) &&
-    evaluateVisibleIf({ question_index: 0, op: 'empty' }, logicQuestions[3], []) &&
-    evaluateVisibleIf({ question_index: 0, op: 'filled' }, logicQuestions[4], 4) &&
-    evaluateVisibleIf({ question_index: 0, op: 'empty' }, logicQuestions[4], null),
-  '文本/图片/附件/评分只做二元的「有内容 / 空」判断')
+    evaluateVisibleIf({ question_index: 0, op: 'empty' }, logicQuestions[3], []),
+  '文本/图片/附件只做二元的「有内容 / 空」判断')
+  check(evaluateVisibleIf({ question_index: 0, op: 'gte', values: [4] }, logicQuestions[4], 4) &&
+    evaluateVisibleIf({ question_index: 0, op: 'gte', values: [4] }, logicQuestions[4], 5) &&
+    !evaluateVisibleIf({ question_index: 0, op: 'gte', values: [4] }, logicQuestions[4], 3) &&
+    evaluateVisibleIf({ question_index: 0, op: 'lte', values: [2] }, logicQuestions[4], 2) &&
+    evaluateVisibleIf({ question_index: 0, op: 'lte', values: [2] }, logicQuestions[4], 1) &&
+    !evaluateVisibleIf({ question_index: 0, op: 'lte', values: [2] }, logicQuestions[4], 3) &&
+    !evaluateVisibleIf({ question_index: 0, op: 'gte', values: [4] }, logicQuestions[4], null),
+  '评分题条件：x 分及以上 / x 分及以下')
   check(visibleIfOpLabel('short_text', 'filled') === '有文字' &&
     visibleIfOpLabel('short_text', 'empty') === '无字空白' &&
     visibleIfOpLabel('image', 'filled') === '有图片上传' &&
-    visibleIfOpLabel('file', 'filled') === '有附件上传',
-  '文本/上传题的条件下拉文案区分有字、空白、有附件')
+    visibleIfOpLabel('file', 'filled') === '有附件上传' &&
+    visibleIfOpLabel('rating', 'gte') === '得分 ≥' &&
+    visibleIfOpLabel('rating', 'lte') === '得分 ≤',
+  '文本/上传/评分题的条件下拉文案清楚')
   const chainQuestions = [
     { id: 1, qtype: 'single', options: ['A', 'B'] },
     {
@@ -6510,6 +6518,9 @@ console.log('\n▶ 投票收集：双 Tab、七种题型、本人答卷与撤回
     dlgSrc.includes('visible_if: question.visible_if') &&
     dlgSrc.includes('function removeQuestion') && dlgSrc.includes('function removeOption'),
   '出题弹窗可配置显示条件，删题/删选项会同步清理引用')
+  check(dlgSrc.includes('isRatingSource') && dlgSrc.includes('ratingChoices') &&
+    dlgSrc.includes('cc-logic-rating'),
+  '评分题作为条件时可选 1–5 分阈值')
   const logicTemplate = dlgSrc.slice(dlgSrc.indexOf('当该题'), dlgSrc.indexOf('不设置则始终显示'))
   check(logicTemplate.indexOf('当该题') >= 0 &&
     logicTemplate.indexOf('question.visible_if.op') > logicTemplate.indexOf('当该题') &&

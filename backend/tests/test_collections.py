@@ -1359,6 +1359,14 @@ def test_visible_if_validation_and_detail(cb):
             _q("confirm", "确认"),
             {**_q("short_text", "后题"), "visible_if": _cond(0, "checked", [0])},
         ],
+        [
+            _q("rating", "评分"),
+            {**_q("short_text", "后题"), "visible_if": _cond(0, "gte", [6])},
+        ],
+        [
+            _q("rating", "评分"),
+            {**_q("short_text", "后题"), "visible_if": _cond(0, "filled", [])},
+        ],
     ]
     for questions in bad_cases:
         r = cb.client.post("/api/collections", json=_body(questions=questions))
@@ -1506,11 +1514,97 @@ def test_visible_if_condition_matrix():
     assert evaluate_visible_if(cond("checked"), q("confirm"), a([0]))
     assert not evaluate_visible_if(cond("checked"), q("confirm"), a([]))
     assert evaluate_visible_if(cond("unchecked"), q("confirm"), None)
-    # 文本 / 图片 / 附件 / 评分：二元「有内容 / 空」
+    # 文本 / 图片 / 附件：二元「有内容 / 空」
     assert evaluate_visible_if(cond("filled"), q("short_text"), a(text="有字"))
     assert not evaluate_visible_if(cond("filled"), q("short_text"), a(text="  "))
     assert evaluate_visible_if(cond("empty"), q("short_text"), a(text=" "))
     assert evaluate_visible_if(cond("filled"), q("image"), a(files=["t1"]))
     assert evaluate_visible_if(cond("empty"), q("file"), None)
-    assert evaluate_visible_if(cond("filled"), q("rating"), a(rating=3))
-    assert evaluate_visible_if(cond("empty"), q("rating"), a(rating=None))
+    # 评分题：x 分及以上 / 及以下
+    assert evaluate_visible_if(cond("gte", [4]), q("rating"), a(rating=4))
+    assert evaluate_visible_if(cond("gte", [4]), q("rating"), a(rating=5))
+    assert not evaluate_visible_if(cond("gte", [4]), q("rating"), a(rating=3))
+    assert evaluate_visible_if(cond("lte", [2]), q("rating"), a(rating=2))
+    assert evaluate_visible_if(cond("lte", [2]), q("rating"), a(rating=1))
+    assert not evaluate_visible_if(cond("lte", [2]), q("rating"), a(rating=3))
+    assert not evaluate_visible_if(cond("gte", [4]), q("rating"), a(rating=None))
+
+
+
+def test_visible_if_rating_threshold(cb):
+    """评分题作为条件：x 分及以上 / x 分及以下"""
+    from openpyxl import load_workbook
+    from io import BytesIO
+
+    collection = _create(
+        cb,
+        submit_quota=5,
+        questions=[
+            _q("rating", "满意度"),
+            {
+                **_q("short_text", "高分说明", required=True),
+                "visible_if": _cond(0, "gte", [4]),
+            },
+            {
+                **_q("short_text", "低分说明", required=False),
+                "visible_if": _cond(0, "lte", [2]),
+            },
+        ],
+    )
+    cid = collection["id"]
+    q0, q1, q2 = [item["id"] for item in collection["questions"]]
+    detail = cb.client.get(f"/api/collections/{cid}").json()
+    assert detail["questions"][1]["visible_if"] == _cond(0, "gte", [4])
+    assert detail["questions"][2]["visible_if"] == _cond(0, "lte", [2])
+
+    _login(cb, VOTER, VOTER_PW)
+    # 3 分：高分题隐藏、低分题也隐藏（不在 ≤2 范围）
+    r = _submit(cb, cid, [{"question_id": q0, "rating": 3}])
+    assert r.status_code == 200, r.text
+    # 5 分：高分说明显示且必答
+    r = _submit(cb, cid, [{"question_id": q0, "rating": 5}])
+    assert r.status_code == 400 and "第 2 题是必答题" in r.json()["detail"]
+    r = _submit(cb, cid, [
+        {"question_id": q0, "rating": 5},
+        {"question_id": q1, "text": "很满意"},
+    ])
+    assert r.status_code == 200, r.text
+    # 1 分：低分说明显示（选答不填也行）；高分说明隐藏
+    r = _submit(cb, cid, [{"question_id": q0, "rating": 1}])
+    assert r.status_code == 200, r.text
+
+
+def test_export_marks_hidden_questions(cb):
+    """导出的 Excel 里被显示条件隐藏的题写「（按条件被隐藏）」"""
+    from io import BytesIO
+    from openpyxl import load_workbook
+
+    collection = _create(
+        cb,
+        questions=[
+            _q("single", "选择", options=["A", "B"]),
+            {
+                **_q("short_text", "隐藏题", required=False),
+                "visible_if": _cond(0, "selected", [0]),
+            },
+            {
+                **_q("short_text", "可见但没填", required=False),
+                "visible_if": _cond(0, "selected", [1]),
+            },
+        ],
+    )
+    cid = collection["id"]
+    q0 = collection["questions"][0]["id"]
+    _login(cb, VOTER, VOTER_PW)
+    assert _submit(cb, cid, [{"question_id": q0, "choices": [1]}]).status_code == 200
+
+    _login(cb, CREATOR, CREATOR_PW)
+    r = cb.client.get(f"/api/collections/{cid}/responses/export")
+    assert r.status_code == 200, r.text
+    sheet = load_workbook(BytesIO(r.content))["答卷"]
+    header = [cell.value for cell in sheet[1]]
+    row = [cell.value for cell in sheet[2]]
+    hidden_col = header.index("隐藏题")
+    visible_col = header.index("可见但没填")
+    assert row[hidden_col] == "（按条件被隐藏）"
+    assert row[visible_col] in (None, "")
