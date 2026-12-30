@@ -55,6 +55,8 @@ const committee = computed(() =>
   roster.value.filter((student) => student.committee)
 )
 
+// immediate 必须带：父组件是先用 v-if 把弹窗挂出来、再传 modelValue=true，
+// 首次打开时 watcher 不会因 false→true 变化触发，不加就会一直显示「没有其他班委」
 watch(() => props.modelValue, async (open) => {
   if (!open) return
   selected.value = [...props.managerNos]
@@ -68,7 +70,7 @@ watch(() => props.modelValue, async (open) => {
   } finally {
     loading.value = false
   }
-})
+}, { immediate: true })
 
 async function save() {
   saving.value = true

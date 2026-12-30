@@ -289,6 +289,10 @@ class CollectionPendingItem(BaseModel):
     is_self: bool = Field(
         False, description="是不是当前操作人；提醒时会跳过本人"
     )
+    unfilled: bool = Field(
+        False,
+        description="是不是一份都没交（未填）；交过但没填满为 False，匿名收集也返回",
+    )
 
 
 class CollectionPendingResponse(BaseModel):

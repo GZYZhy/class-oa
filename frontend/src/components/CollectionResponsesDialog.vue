@@ -66,6 +66,13 @@
           </el-button>
           <el-button
             size="small"
+            :disabled="!unfilledRows.length"
+            @click="copyUnfilled"
+          >
+            复制未填名单（{{ unfilledRows.length }}）
+          </el-button>
+          <el-button
+            size="small"
             :loading="reminding === 'unfilled'"
             :disabled="!canRemind || pending.unfilled_count === 0"
             @click="handleRemind('unfilled')"
@@ -207,6 +214,7 @@
             <el-table-column label="状态" min-width="100">
               <template #default="{ row }">
                 <el-tag v-if="row.frozen" type="info" size="small">已冻结</el-tag>
+                <el-tag v-else-if="row.unfilled" type="danger" size="small">未填</el-tag>
                 <el-tag v-else type="warning" size="small">未填满</el-tag>
               </template>
             </el-table-column>
@@ -375,6 +383,7 @@ import { POLL_LETTERS as letters } from '@/utils/poll'
 import { renderQuestionStem } from '@/utils/markdown'
 import { blobErrorDetail, fetchBlob, saveBlob } from '@/utils/download'
 import { errText } from '@/utils/request'
+import { copyText } from '@/utils/clipboard'
 import { useUserStore } from '@/store/user'
 
 /** 自动刷新的间隔秒数：标题右边的小圆圈每秒减一，数到 1 刷一轮再回到 5，
@@ -464,6 +473,14 @@ const pending = reactive({
   partial_count: 0
 })
 const pendingLoading = ref(false)
+/** 一份都没交且未冻结的人；交过但没填满的不算，冻结账号也不算 */
+const unfilledRows = computed(() =>
+  pending.items.filter((row) => row.unfilled && !row.frozen)
+)
+function copyUnfilled() {
+  if (!unfilledRows.value.length) return ElMessage.info('没有未填人员')
+  copyText(unfilledRows.value.map((row) => `${row.student_no} ${row.name}`).join('\n'))
+}
 const statistics = ref({ items: [], duration: {} })
 const statsLoading = ref(false)
 

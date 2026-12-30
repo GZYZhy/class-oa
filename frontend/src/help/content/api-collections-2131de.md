@@ -1019,6 +1019,7 @@ GET /api/collections/{collection_id}/pending
 | `items[].remaining` | integer / null | 否 | — |
 | `items[].frozen` | boolean | 否 | 默认：`false` |
 | `items[].is_self` | boolean | 否 | 是不是当前操作人；提醒时会跳过本人；默认：`false` |
+| `items[].unfilled` | boolean | 否 | 是不是一份都没交（未填）；交过但没填满为 False，匿名收集也返回；默认：`false` |
 | `unfilled_count` | integer | 否 | 一份都没交、且可催的人数（不含本人和冻结账号）；默认：`0` |
 | `partial_count` | integer | 否 | 交过但没填满、且可催的人数（不含本人和冻结账号）；默认：`0` |
 

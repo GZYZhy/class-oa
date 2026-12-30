@@ -1438,6 +1438,8 @@ def get_pending(
                 "remaining": None if collection.anonymous else row["remaining"],
                 "frozen": row["frozen"],
                 "is_self": row["student_no"] == user.student_no,
+                # 匿名时也不隐藏「一份都没交」这个布尔值：前端复制未填名单要用
+                "unfilled": row["submitted_count"] == 0,
             }
         )
     return {

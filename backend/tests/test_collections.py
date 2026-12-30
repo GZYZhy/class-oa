@@ -670,6 +670,9 @@ def test_remind_unfilled_and_partial_are_separate(cb):
     assert pending["total"] == 2
     assert pending["unfilled_count"] == 1  # OTHER
     assert pending["partial_count"] == 1  # VOTER
+    by_no = {row["student_no"]: row for row in pending["items"]}
+    assert by_no[OTHER]["unfilled"] is True
+    assert by_no[VOTER]["unfilled"] is False
 
     r = cb.client.post(f"/api/collections/{cid}/remind", params={"scope": "unfilled"})
     assert r.status_code == 200, r.text
@@ -699,6 +702,10 @@ def test_remind_unfilled_and_partial_are_separate(cb):
     rows = cb.client.get(f"/api/collections/{anonymous['id']}/pending").json()
     assert rows["unfilled_count"] == 1 and rows["partial_count"] == 1
     assert all(row["submitted_count"] is None for row in rows["items"])
+    # 匿名不返回份数，但仍要给出「是否一份都没交」，前端复制未填名单靠它
+    anon_by_no = {row["student_no"]: row for row in rows["items"]}
+    assert anon_by_no[OTHER]["unfilled"] is True
+    assert anon_by_no[VOTER]["unfilled"] is False
 
 
 def test_collection_targets_only_for_managers(cb):

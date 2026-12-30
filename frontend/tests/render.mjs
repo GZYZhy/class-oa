@@ -6499,6 +6499,7 @@ console.log('\n▶ 投票收集：双 Tab、七种题型、本人答卷与撤回
     '自定义头部把「收集名 · 答卷详情」渲染出来，标题取列表里那条的 name')
   check(respText.includes('提醒未填（0）') && respText.includes('提醒未填满（0）'),
     '未填和未填满是两个独立入口')
+  check(respText.includes('复制未填名单（0）'), '未填名单旁有复制入口')
   check(respText.includes('答卷（0）') && respText.includes('未填满（0）') &&
     respText.includes('统计'), '三个页签都在')
   const respSrc = src('/src/components/CollectionResponsesDialog.vue')
@@ -6552,6 +6553,12 @@ console.log('\n▶ 投票收集：双 Tab、七种题型、本人答卷与撤回
   check(/row\.is_self/.test(respSrc) &&
     /pending\.unfilled_count/.test(respSrc) && /pending\.partial_count/.test(respSrc),
   '未填名单包含本人并标出来；两个催填入口分别用后端的可催人数')
+  check(respSrc.includes('复制未填名单') && respSrc.includes('copyText(') &&
+    /const unfilledRows = computed\(\(\) =>[\s\S]{0,120}?row\.unfilled && !row\.frozen/.test(respSrc) &&
+    /function copyUnfilled\(\)[\s\S]{0,300}?copyText\(unfilledRows\.value\.map\([\s\S]{0,120}?\.join\('\\n'\)\)/.test(respSrc),
+  '收集表复制只取未填人员（不含未填满和冻结账号），一行一个')
+  check(/v-else-if="row\.unfilled"[\s\S]{0,60}>未填</.test(respSrc),
+    '未填名单里的「未填」和「未填满」标签分得开')
   check(respSrc.includes('应填 {{ detail.target_count ?? 0 }} 人') &&
     respSrc.includes('未填 {{ pending.total }} 人'),
   '头部同时给出应填 / 已填 / 未填人数')
@@ -6579,6 +6586,10 @@ console.log('\n▶ 投票收集：双 Tab、七种题型、本人答卷与撤回
     !/command="tally"/.test(voteListSrc) && !/command="roster"/.test(voteListSrc),
   '实时票数 / 投票名单合并在「状态与导出」一个入口里')
   check(/command="openSharePage"/.test(voteListSrc), '管理下拉仍保留去投票页的入口')
+  check(voteListSrc.includes('复制未投名单') &&
+    /const unvotedRows = computed\(\s*\(\) => ballots\.value\.rows\.filter\(\(r\) => !r\.voted && !r\.frozen\)\s*\)/.test(voteListSrc) &&
+    /function copyUnvoted\(\)[\s\S]{0,260}?copyText\(rows\.map\([\s\S]{0,120}?\.join\('\\n'\)\)/.test(voteListSrc),
+  '投票名单可复制未投人员（不含已投和冻结账号），一行一个')
   check(/row\.can_manage \? '答卷详情' : collectionActionText\(row\)/.test(panelSrc) &&
     /function openMainAction/.test(panelSrc),
   '收集：管理员/发起人主按钮打开答卷详情（弹窗本身实时轮询）')
@@ -8186,6 +8197,8 @@ console.log('\n▶ 投票/收集：共同管理人、投满通知、结果发布
   '投票和收集都能指定/撤回共同管理人')
   check(voteSrc.includes("command=\"managers\"") && collectSrc.includes("command=\"managers\""),
     '管理授权入口在管理菜单里')
+  check(/watch\(\(\) => props\.modelValue,[\s\S]{0,500}?\},\s*\{\s*immediate:\s*true\s*\}\)/.test(managerSrc),
+    '共同管理弹窗首次打开就加载班委名单，不会先显示「没有其他班委」')
   check(voteSrc.includes('publishPollResults') && voteSrc.includes('results_pending') &&
     voteSrc.includes('发布结果'), '投票结果结束后待发布，可由管理者点击发布')
   const voteApiSrc = readFileSync(`${ROOT}src/api/vote.js`, 'utf8')

@@ -360,15 +360,24 @@
                 <span class="vt-sub">（冻结的账号投不了票，催票也会跳过）</span>
               </span>
               <!-- 这个数字必须和后端催票跳过的口径一致，所以直接用名单里的行算 -->
-              <el-button
-                size="small"
-                type="primary"
-                :loading="reminding"
-                :disabled="unvotedCount === 0 || resultPoll.status !== 'open'"
-                @click="handleRemind"
-              >
-                催还没投的人（{{ unvotedCount }}）
-              </el-button>
+              <div class="vt-roster-actions">
+                <el-button
+                  size="small"
+                  :disabled="unvotedRows.length === 0"
+                  @click="copyUnvoted"
+                >
+                  复制未投名单（{{ unvotedRows.length }}）
+                </el-button>
+                <el-button
+                  size="small"
+                  type="primary"
+                  :loading="reminding"
+                  :disabled="unvotedCount === 0 || resultPoll.status !== 'open'"
+                  @click="handleRemind"
+                >
+                  催还没投的人（{{ unvotedCount }}）
+                </el-button>
+              </div>
             </div>
             <el-table :data="ballots.rows" max-height="380" stripe style="width: 100%;">
               <el-table-column label="姓名" width="100">
@@ -618,6 +627,7 @@ import {
 import { useWatermark } from '@/composables/useWatermark'
 import { SITE } from '@/utils/site'
 import { errText } from '@/utils/request'
+import { copyText } from '@/utils/clipboard'
 import { formatDateTime } from '@/utils/format'
 import { saveBlob } from '@/utils/download'
 import {
@@ -931,11 +941,19 @@ function stopPolling() {
   pollLeft.value = 0
 }
 
-/** 未投的人数。冻结的账号投不了票、催票也会跳过，所以这里也要排除掉 ——
+/** 没投且未冻结的人。冻结的账号投不了票、催票也会跳过，所以这里也要排除掉 ——
  *  这个数字要和后端催票跳过的口径一致，不然会出现「按钮说 3 人、提示说已提醒 1 人」 */
-const unvotedCount = computed(
-  () => ballots.value.rows.filter((r) => !r.voted && !r.frozen).length
+const unvotedRows = computed(
+  () => ballots.value.rows.filter((r) => !r.voted && !r.frozen)
 )
+const unvotedCount = computed(() => unvotedRows.value.length)
+
+/** 复制未投名单：一行一个「学号 姓名」，和名单收集表复制未完成名单的格式一致 */
+function copyUnvoted() {
+  const rows = unvotedRows.value
+  if (!rows.length) return ElMessage.info('没有未投人员')
+  copyText(rows.map((r) => `${r.student_no} ${r.name || r.student_no}`).join('\n'))
+}
 
 /** 记名投票里某人选了哪些：「1.A 2.BC」，题目多的时候比一整张表紧凑 */
 function choicesText(row) {
@@ -1820,5 +1838,11 @@ watch(
   gap: 10px;
   flex-wrap: wrap;
   margin-bottom: 10px;
+}
+
+.vt-roster-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 </style>
