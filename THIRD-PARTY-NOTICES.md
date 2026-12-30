@@ -21,5 +21,12 @@
 若以后自行构建、修改或随离线安装包分发该镜像，应继续附带 Apache License 2.0 正文、
 保留版权与许可声明，并标明修改过的文件；分发者不得暗示上游作者为修改版背书。
 
+## icalendar
+
+- 固定版本：`7.3.3`
+- 项目地址：<https://pypi.org/project/icalendar/7.3.3/>
+- 权利声明：Copyright (c) 2012-2013, Plone Foundation
+- 许可证：BSD 2-Clause，正文随 Python 安装包的 `LICENSE.rst` 分发
+
 第三方组件清单会随依赖调整更新。新增其它随项目分发的第三方软件时，也应在此记录名称、
 固定版本、来源、许可证和必要的版权声明。

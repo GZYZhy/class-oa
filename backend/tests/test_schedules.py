@@ -12,6 +12,7 @@ from typing import Optional
 import httpx
 import openpyxl
 import pytest
+from icalendar import Calendar
 
 PW = "initpass123"
 
@@ -943,7 +944,8 @@ def test_ical_token_and_feed(b):
     assert len(data["token"]) > 10
 
     # 先建一条日程
-    b.client.post("/api/schedules", json=_make_schedule(title="iCal测试课"))
+    created = b.client.post("/api/schedules", json=_make_schedule(title="iCal测试课"))
+    assert created.status_code == 200, created.text
 
     # 用 token 拉 iCal（直接走 HTTP，不通过已登录客户端的 cookies）
     base = str(b.client.base_url).rstrip("/")
@@ -952,6 +954,8 @@ def test_ical_token_and_feed(b):
     assert "VCALENDAR" in r.text
     assert "VEVENT" in r.text
     assert "iCal测试课" in r.text
+    event, = Calendar.from_ical(r.content).walk("VEVENT")
+    assert event["UID"] == f"schedule-{created.json()['id']}@class-oa"
 
 
 def _ical_text(b) -> str:
@@ -966,7 +970,7 @@ def _ical_text(b) -> str:
 def _ical_events(text: str) -> list[dict]:
     """把正文拆成 VEVENT 列表，每个只留测试要看的那几行
 
-    先把续行摊平 —— _fold 会给超 75 字节的行加续行，标题/备注长一点就会被拆开。
+    先把续行摊平，长标题或备注会折行。
     键取「行首到分号为止」：DTSTART;VALUE=DATE:20260131 要能读成 DTSTART
     """
     lines: list[str] = []
@@ -1179,10 +1183,14 @@ def test_ical_weekly_still_uses_rrule(b):
     assert r.status_code == 200, r.text
 
     text = _ical_text(b)
-    assert text.count("BEGIN:VEVENT") == 1
+    event, = Calendar.from_ical(text).walk("VEVENT")
+    assert event["UID"] == f"schedule-{r.json()['id']}@class-oa"
     assert "DTSTART:20261012T190000" in text
     # UNTIL 与 DTSTART 同为浮动本地时间（给浮动时间配 Z 的 UNTIL 不合 RFC5545）
-    assert "RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=MO;UNTIL=20261130T190000" in text, text
+    assert event["RRULE"]["FREQ"] == ["WEEKLY"]
+    assert event["RRULE"]["INTERVAL"] == [1]
+    assert event["RRULE"]["BYDAY"] == ["MO"]
+    assert event["RRULE"]["UNTIL"] == [datetime(2026, 11, 30, 19)]
 
     # 全天事件：DTSTART 和 UNTIL 都是 DATE
     b.client.post("/api/schedules", json=_make_schedule(
@@ -1190,7 +1198,8 @@ def test_ical_weekly_still_uses_rrule(b):
         all_day=True, repeat_type="weekly", repeat_end_date="2026-11-30"))
     text = _ical_text(b)
     assert "DTSTART;VALUE=DATE:20261012" in text
-    assert "UNTIL=20261130" in text, text
+    events = {event["SUMMARY"]: event for event in Calendar.from_ical(text).walk("VEVENT")}
+    assert events["每周值日"]["RRULE"]["UNTIL"] == [date(2026, 11, 30)]
 
 
 def test_ical_weekly_cross_day_until_uses_start_time(b):
@@ -1210,8 +1219,10 @@ def test_ical_weekly_cross_day_until_uses_start_time(b):
     b.run("UPDATE schedules SET end_time='2026-10-13 01:00:00' WHERE id=?", r.json()["id"])
 
     text = _ical_text(b)
-    assert "DTSTART:20261012T220000" in text
-    assert "RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=MO;UNTIL=20261130T220000" in text, text
+    event, = Calendar.from_ical(text).walk("VEVENT")
+    assert event.decoded("DTSTART") == datetime(2026, 10, 12, 22)
+    assert event.decoded("DTEND") == datetime(2026, 10, 13, 1)
+    assert event["RRULE"]["UNTIL"] == [datetime(2026, 11, 30, 22)]
 
 
 def test_ical_degenerate_weekly_writes_nothing(b):
