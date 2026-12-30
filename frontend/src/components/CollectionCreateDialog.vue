@@ -315,7 +315,6 @@
               />
             </el-select>
             <template v-if="isChoiceSource(question)">
-              <span class="cc-inline-tip">时</span>
               <el-select
                 v-if="sourceQuestion(question).qtype === 'single'"
                 :model-value="question.visible_if.values[0]"
@@ -350,7 +349,7 @@
                 />
               </el-select>
             </template>
-            <span class="cc-inline-tip">才显示本题</span>
+            <span class="cc-inline-tip">时，才显示本题</span>
           </template>
           <span v-else class="cc-inline-tip">不设置则始终显示</span>
         </div>
@@ -965,15 +964,15 @@ defineExpose({ open, openForEdit })
 }
 
 .cc-logic-source {
-  width: 190px;
+  width: 165px;
 }
 
 .cc-logic-op {
-  width: 130px;
+  width: 115px;
 }
 
 .cc-logic-values {
-  min-width: 140px;
-  max-width: 260px;
+  width: 150px;
+  max-width: 180px;
 }
 </style>

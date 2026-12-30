@@ -6510,6 +6510,12 @@ console.log('\n▶ 投票收集：双 Tab、七种题型、本人答卷与撤回
     dlgSrc.includes('visible_if: question.visible_if') &&
     dlgSrc.includes('function removeQuestion') && dlgSrc.includes('function removeOption'),
   '出题弹窗可配置显示条件，删题/删选项会同步清理引用')
+  const logicTemplate = dlgSrc.slice(dlgSrc.indexOf('当该题'), dlgSrc.indexOf('不设置则始终显示'))
+  check(logicTemplate.indexOf('当该题') >= 0 &&
+    logicTemplate.indexOf('question.visible_if.op') > logicTemplate.indexOf('当该题') &&
+    logicTemplate.indexOf('isChoiceSource(question)') > logicTemplate.indexOf('question.visible_if.op') &&
+    logicTemplate.indexOf('时，才显示本题') > logicTemplate.indexOf('isChoiceSource(question)'),
+  '显示条件按「当该题……选项……时，才显示本题」的顺序展示')
   const logicBallotSrc = src('/src/components/CollectBallot.vue')
   check(logicBallotSrc.includes('visibleQuestionFlags') && logicBallotSrc.includes('visibleQuestions') &&
     /if \(flags\[index\] === false\) continue/.test(logicBallotSrc) &&
