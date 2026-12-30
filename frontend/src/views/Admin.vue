@@ -300,7 +300,6 @@
               />
               <div class="tip birthday-inline-tip" v-pre>
                 可用占位符：{{name}}（姓名）、{{age}}（今天要过的岁数）、{{class}}（班级）。
-                留空则用灰字里那份默认文案。本站没有站内收件箱，寿星自己没开启任何通知渠道时收不到。
               </div>
             </div>
           </div>
@@ -329,7 +328,7 @@
                 />
               </el-select>
               <div class="tip birthday-inline-tip">
-                通知内容含几人生日、几岁生日、是谁。每天 08:00 后由服务端自动发送，
+                每天 08:00 后由服务端自动发送，
                 未勾选任何账号时不会发出。测试只发给你自己，不会打扰上面这些人。
               </div>
             </div>
@@ -355,7 +354,6 @@
             </div>
             <p class="tip">
               开启后，「关于班级」页会在概况和任职表之间多出一张卡片。内容支持 Markdown；
-              开关开着但一个字没写时，那一页不显示这张卡片。
             </p>
             <el-input
               v-model="aboutForm.intro_markdown"
@@ -375,8 +373,7 @@
               <el-switch v-model="aboutForm.roster_enabled" />
             </div>
             <p class="tip">
-              控制「关于班级」页是否显示「班委成员」这张表；下面的箭头调整的是显示顺序，
-              不改学生信息里的任何数据。
+              控制「关于班级」页是否显示「班委成员」这张表；下面的箭头调整的是显示顺序。
             </p>
             <el-table :data="aboutMembers" size="small" border style="width: 100%;">
               <el-table-column label="序号" width="70" align="center">
