@@ -1,6 +1,6 @@
 # API 参考
 
-> 根据当前代码自动生成 · 版本 5.0.16 · 411 个接口 · 37 个模块。
+> 根据当前代码自动生成 · 版本 5.0.17 · 427 个接口 · 37 个模块。
 
 接口按模块分页面，参数、请求体、嵌套响应字段及访问条件取自路由与 OpenAPI。运行 `python3 scripts/gen_api_docs.py` 可一次更新全部模块、帮助目录和搜索索引。不要手工修改生成页。
 
@@ -38,28 +38,28 @@ curl -H "Authorization: Bearer <令牌>" https://oa.example.com/api/inbox
 | [公开信息](api-public-fbcee5) | 4 |
 | [认证](api-auth-32c808) | 30 |
 | [初始化](api-setup-196e11) | 2 |
-| [通知公告](api-notices-e3d7bf) | 11 |
-| [学生信息](api-students-7f7724) | 19 |
+| [通知公告](api-notices-e3d7bf) | 12 |
+| [学生信息](api-students-7f7724) | 20 |
 | [统计](api-statistics-ca8ffc) | 1 |
 | [文件公开](api-announcements-6fd668) | 4 |
-| [资料下载](api-resources-33e09f) | 5 |
+| [资料下载](api-resources-33e09f) | 6 |
 | [关于班级](api-about-bdaad1) | 1 |
 | [修改申请](api-change-requests-abfd2c) | 6 |
-| [请假申请](api-leaves-ee5701) | 25 |
+| [请假申请](api-leaves-ee5701) | 27 |
 | [考勤记录](api-attendance-36aae1) | 19 |
 | [签到](api-checkins-6a0e66) | 19 |
-| [意见反馈](api-feedback-3ea03f) | 8 |
+| [意见反馈](api-feedback-3ea03f) | 9 |
 | [未读红点](api-badges-a019ba) | 1 |
-| [电动车通行证](api-ev-passes-1dd744) | 18 |
-| [学生信息导出](api-export-requests-b24779) | 8 |
-| [报送盖章](api-submissions-7bdb4d) | 19 |
-| [证明开具](api-certificates-eaa601) | 19 |
+| [电动车通行证](api-ev-passes-1dd744) | 20 |
+| [学生信息导出](api-export-requests-b24779) | 9 |
+| [报送盖章](api-submissions-7bdb4d) | 22 |
+| [证明开具](api-certificates-eaa601) | 22 |
 | [办件空间](api-workspace-14f2b6) | 3 |
 | [站内信](api-inbox-ab2bf5) | 5 |
 | [生日关怀](api-birthday-e36b1a) | 4 |
 | [天气](api-weather-6055fe) | 3 |
 | [投票](api-polls-ad7aca) | 24 |
-| [投票收集](api-collections-2131de) | 23 |
+| [投票收集](api-collections-2131de) | 24 |
 | [成绩](api-grades-89336a) | 13 |
 | [日程](api-schedules-1c16b9) | 27 |
 | [签字](api-sign-photos-d51826) | 9 |
