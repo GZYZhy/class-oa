@@ -150,7 +150,14 @@ if [ -n "$NGINX_SSL_CERT" ] && [ -n "$NGINX_SSL_KEY" ]; then
     }
 
     location / {
-        try_files \$uri \$uri/ /index.html;
+        try_files \$uri \$uri/ =404;
+        error_page 404 /404.html;
+    }
+
+    location = /404.html {
+        internal;
+        include /etc/nginx/security-headers.conf;
+        add_header Cache-Control \"no-store\" always;
     }
 
     # Service Worker 和首页绝不能缓存（理由见 nginx.conf.template，写得更详细）。

@@ -5652,6 +5652,25 @@ console.log('\n▶ 改密地址：/.well-known/change-password')
   check(myInfoSrc.includes('handleChangePassword'), '目标页确实有改密表单')
 }
 
+console.log('\n▶ 真实路径的 404：缺失路径不再回退成 200 的 index.html')
+{
+  const pagePath = `${ROOT}/public/404.html`
+  check(existsSync(pagePath), '存在静态 404 页 public/404.html')
+  const page = readFileSync(pagePath, 'utf8')
+  check(page.includes('href="/"') && page.includes('src="/logo.png"') &&
+    page.includes('href="/favicon.png"'), '404 页全部用绝对路径，任意深度的缺失路径都能取到资源')
+  check(!/<script/i.test(page), '404 页不执行任何脚本')
+  // 三份配置都要改（只改 nginx.conf 不会进镜像）：
+  // location / 下缺失路径返回 404 → 内部跳到静态 404 页，且 404 页禁止直接访问
+  for (const file of ['nginx.conf', 'nginx.conf.template', 'docker-entrypoint.sh']) {
+    const src = readFileSync(`${ROOT}/${file}`, 'utf8')
+    check(/try_files\s+\\?\$uri\s+\\?\$uri\/\s+=404;/.test(src), `${file}: location / 缺失路径返回 404`)
+    check(!/try_files[^\n]*\/index\.html;/.test(src), `${file}: 不再把任意缺失路径回退成 index.html`)
+    check(/error_page 404 \/404\.html;/.test(src), `${file}: 404 使用静态错误页`)
+    check(/location = \/404\.html \{[^}]*internal;[^}]*\}/.test(src), `${file}: 404 页只允许内部跳转访问`)
+  }
+}
+
 console.log('\n▶ 通行密钥：没有浏览器的环境要安静降级')
 {
   // 后端发来的是 base64url，浏览器 API 要 ArrayBuffer，这一层掉了登录必失败
