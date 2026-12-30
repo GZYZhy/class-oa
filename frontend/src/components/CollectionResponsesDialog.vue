@@ -268,6 +268,11 @@
                   {{ item.answered_count }} 份已答
                 </span>
               </div>
+              <div
+                v-if="item.description"
+                class="question-description"
+                v-html="renderQuestionStem(item.description)"
+              ></div>
 
               <template v-if="CHOICE_TYPES.has(item.qtype)">
                 <div v-for="(option, oi) in item.options" :key="oi" class="cr-stat-row">

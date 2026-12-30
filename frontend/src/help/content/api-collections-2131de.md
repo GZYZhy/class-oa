@@ -71,6 +71,7 @@ PUT /api/collections/{collection_id}/managers
 | `questions[].id` | integer | 是 | — |
 | `questions[].sort` | integer | 否 | 默认：`0` |
 | `questions[].title` | string | 是 | — |
+| `questions[].description` | string | 否 | 默认：`""` |
 | `questions[].qtype` | string | 是 | — |
 | `questions[].required` | boolean | 否 | 默认：`true` |
 | `questions[].options` | string[] | 否 | — |
@@ -187,11 +188,12 @@ POST /api/collections
 | `submit_quota` | integer | 否 | 每人最多可填几份；默认：`1`；最小值：`1.0`；最大值：`50.0` |
 | `max_responses` | integer | 否 | 全局只收前几份；0=不限；默认：`0`；最小值：`0.0` |
 | `targets` | string[] | 是 | 可填写人员的学号；最少项数：`1` |
-| `questions` | CollectionQuestionIn[] | 是 | 题目；最少项数：`1`；最多项数：`50` |
+| `questions` | CollectionQuestionIn[] | 是 | 题目；最少项数：`1`；最多项数：`200` |
 | `questions[].title` | string | 是 | 题干；最长长度：`500` |
+| `questions[].description` | string | 否 | 题目说明（多行文本，支持 Markdown）；默认：`""`；最长长度：`1000` |
 | `questions[].qtype` | string | 是 | single/multiple/confirm/short_text/long_text/image/file/rating |
 | `questions[].required` | boolean | 否 | 是否必答；默认：`true` |
-| `questions[].options` | string[] | 否 | 选择题选项 |
+| `questions[].options` | string[] | 否 | 选择题选项；最多项数：`26` |
 | `questions[].max_choices` | integer / null | 否 | 多选题最多选几项 |
 | `questions[].max_files` | integer / null | 否 | 图片/附件题最大上传数量，默认 3 |
 | `questions[].whiten_mode` | string | 否 | 图片题扫描开关：off 关闭正常上传；prompt 开启，每次选一张后由提交人处理或用原图；旧 force 输入兼容为 prompt；默认：`"prompt"` |
@@ -246,6 +248,7 @@ POST /api/collections
 | `questions[].id` | integer | 是 | — |
 | `questions[].sort` | integer | 否 | 默认：`0` |
 | `questions[].title` | string | 是 | — |
+| `questions[].description` | string | 否 | 默认：`""` |
 | `questions[].qtype` | string | 是 | — |
 | `questions[].required` | boolean | 否 | 默认：`true` |
 | `questions[].options` | string[] | 否 | — |
@@ -321,6 +324,7 @@ GET /api/collections/share/{token}/info
 | `questions[].id` | integer | 是 | — |
 | `questions[].sort` | integer | 否 | 默认：`0` |
 | `questions[].title` | string | 是 | — |
+| `questions[].description` | string | 否 | 默认：`""` |
 | `questions[].qtype` | string | 是 | — |
 | `questions[].required` | boolean | 否 | 默认：`true` |
 | `questions[].options` | string[] | 否 | — |
@@ -416,6 +420,7 @@ GET /api/collections/{collection_id}
 | `questions[].id` | integer | 是 | — |
 | `questions[].sort` | integer | 否 | 默认：`0` |
 | `questions[].title` | string | 是 | — |
+| `questions[].description` | string | 否 | 默认：`""` |
 | `questions[].qtype` | string | 是 | — |
 | `questions[].required` | boolean | 否 | 默认：`true` |
 | `questions[].options` | string[] | 否 | — |
@@ -470,9 +475,10 @@ PATCH /api/collections/{collection_id}
 | `max_responses` | integer / null | 否 | 全局上限，0=不限；不传=不改；有答卷后锁定 |
 | `questions` | CollectionQuestionIn[] / null | 否 | 传了=整卷替换；有答卷后锁定 |
 | `questions[].title` | string | 是 | 题干；最长长度：`500` |
+| `questions[].description` | string | 否 | 题目说明（多行文本，支持 Markdown）；默认：`""`；最长长度：`1000` |
 | `questions[].qtype` | string | 是 | single/multiple/confirm/short_text/long_text/image/file/rating |
 | `questions[].required` | boolean | 否 | 是否必答；默认：`true` |
-| `questions[].options` | string[] | 否 | 选择题选项 |
+| `questions[].options` | string[] | 否 | 选择题选项；最多项数：`26` |
 | `questions[].max_choices` | integer / null | 否 | 多选题最多选几项 |
 | `questions[].max_files` | integer / null | 否 | 图片/附件题最大上传数量，默认 3 |
 | `questions[].whiten_mode` | string | 否 | 图片题扫描开关：off 关闭正常上传；prompt 开启，每次选一张后由提交人处理或用原图；旧 force 输入兼容为 prompt；默认：`"prompt"` |
@@ -527,6 +533,7 @@ PATCH /api/collections/{collection_id}
 | `questions[].id` | integer | 是 | — |
 | `questions[].sort` | integer | 否 | 默认：`0` |
 | `questions[].title` | string | 是 | — |
+| `questions[].description` | string | 否 | 默认：`""` |
 | `questions[].qtype` | string | 是 | — |
 | `questions[].required` | boolean | 否 | 默认：`true` |
 | `questions[].options` | string[] | 否 | — |
@@ -662,6 +669,7 @@ POST /api/collections/{collection_id}/pause
 | `questions[].id` | integer | 是 | — |
 | `questions[].sort` | integer | 否 | 默认：`0` |
 | `questions[].title` | string | 是 | — |
+| `questions[].description` | string | 否 | 默认：`""` |
 | `questions[].qtype` | string | 是 | — |
 | `questions[].required` | boolean | 否 | 默认：`true` |
 | `questions[].options` | string[] | 否 | — |
@@ -742,6 +750,7 @@ POST /api/collections/{collection_id}/resume
 | `questions[].id` | integer | 是 | — |
 | `questions[].sort` | integer | 否 | 默认：`0` |
 | `questions[].title` | string | 是 | — |
+| `questions[].description` | string | 否 | 默认：`""` |
 | `questions[].qtype` | string | 是 | — |
 | `questions[].required` | boolean | 否 | 默认：`true` |
 | `questions[].options` | string[] | 否 | — |
@@ -822,6 +831,7 @@ POST /api/collections/{collection_id}/extend
 | `questions[].id` | integer | 是 | — |
 | `questions[].sort` | integer | 否 | 默认：`0` |
 | `questions[].title` | string | 是 | — |
+| `questions[].description` | string | 否 | 默认：`""` |
 | `questions[].qtype` | string | 是 | — |
 | `questions[].required` | boolean | 否 | 默认：`true` |
 | `questions[].options` | string[] | 否 | — |

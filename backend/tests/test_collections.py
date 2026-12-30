@@ -1608,3 +1608,44 @@ def test_export_marks_hidden_questions(cb):
     visible_col = header.index("可见但没填")
     assert row[hidden_col] == "（按条件被隐藏）"
     assert row[visible_col] in (None, "")
+
+
+
+def test_question_description_roundtrip(cb):
+    """题目说明：多行文本保存与返回；旧题没有该字段时默认空串"""
+    description = "第一行说明\n[示例链接](https://example.com)"
+    collection = _create(
+        cb,
+        questions=[{**_q("short_text", "题干"), "description": description}],
+    )
+    detail = cb.client.get(f"/api/collections/{collection['id']}").json()
+    assert detail["questions"][0]["title"] == "题干"
+    assert detail["questions"][0]["description"] == description
+
+    legacy = _create(cb, title="没有说明的收集", questions=[_q("short_text", "旧题")])
+    old_detail = cb.client.get(f"/api/collections/{legacy['id']}").json()
+    assert old_detail["questions"][0]["description"] == ""
+
+
+def test_question_limit_is_200(cb):
+    """题目数量：200 道可以创建，201 道被拒绝"""
+    questions = [_q("short_text", f"题{i}") for i in range(200)]
+    collection = _create(cb, questions=questions)
+    assert len(collection["questions"]) == 200
+
+    too_many = _q("short_text", "题")
+    r = cb.client.post("/api/collections", json=_body(questions=questions + [too_many]))
+    assert r.status_code == 422
+
+
+def test_choice_option_limit_is_26(cb):
+    """选择题选项：26 个可以创建，27 个被拒绝"""
+    options = [f"选项{i}" for i in range(26)]
+    collection = _create(cb, questions=[_q("single", "题", options=options)])
+    assert len(collection["questions"][0]["options"]) == 26
+
+    r = cb.client.post(
+        "/api/collections",
+        json=_body(questions=[_q("single", "题", options=options + ["选项26"])]),
+    )
+    assert r.status_code == 422

@@ -451,6 +451,7 @@ def question_payload(question: CollectionQuestion) -> dict:
         "id": question.id,
         "sort": question.sort or 0,
         "title": question.title or "",
+        "description": question.description or "",
         "qtype": qtype,
         "required": bool(question.required),
         "options": question_options(question),

@@ -17,6 +17,11 @@
         </span>
         <span class="question-type-label">{{ QUESTION_TYPE_LABEL[question.qtype] || question.qtype }}</span>
       </div>
+      <div
+        v-if="question.description"
+        class="question-description"
+        v-html="renderQuestionStem(question.description)"
+      ></div>
 
       <template v-if="question.qtype === 'confirm'">
         <div class="ca-line">

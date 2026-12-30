@@ -1028,3 +1028,38 @@ def test_full_poll_notifies_creator_without_closing(pe):
     assert row[1] is None, "投满不能自动结束"
     titles = [r[0] for r in pe.rows("SELECT title FROM inbox_messages")]
     assert any("投票已满" in title for title in titles)
+
+
+def test_poll_question_limit_is_200(pe):
+    """投票题目数量：200 道可以发起，201 道被拒绝"""
+    questions = [{
+        "title": f"题{i}",
+        "multiple": False,
+        "max_choices": 1,
+        "options": ["是", "否"],
+    } for i in range(200)]
+    body = _body()
+    body["questions"] = questions
+    r = pe.client.post("/api/polls", json=body)
+    assert r.status_code < 300, r.text
+    detail = pe.client.get(f"/api/polls/{r.json()['id']}").json()
+    assert len(detail["questions"]) == 200
+
+    body["questions"] = questions + [{
+        "title": "多出来的一题",
+        "multiple": False,
+        "max_choices": 1,
+        "options": ["是", "否"],
+    }]
+    assert pe.client.post("/api/polls", json=body).status_code == 422
+
+
+def test_poll_choice_option_limit_is_26(pe):
+    """投票选项：26 个可以发起，27 个被拒绝"""
+    options = [f"选项{i}" for i in range(26)]
+    r = pe.client.post("/api/polls", json=_body(options=options))
+    assert r.status_code < 300, r.text
+
+    assert pe.client.post(
+        "/api/polls", json=_body(options=options + ["选项26"])
+    ).status_code == 422

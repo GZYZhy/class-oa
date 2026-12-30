@@ -250,6 +250,7 @@ def _check_questions(items: list[CollectionQuestionIn]) -> list[dict]:
         title = (item.title or "").strip()
         if not title:
             raise HTTPException(status_code=400, detail=f"第 {index} 题的题干不能为空")
+        description = (item.description or "").strip()
         qtype = (item.qtype or "").strip()
         if qtype not in QUESTION_TYPES:
             raise HTTPException(status_code=400, detail=f"第 {index} 题的题型不支持")
@@ -350,6 +351,7 @@ def _check_questions(items: list[CollectionQuestionIn]) -> list[dict]:
         normalized.append(
             {
                 "title": title,
+                "description": description,
                 "qtype": qtype,
                 "required": bool(item.required),
                 "options": options,
@@ -659,6 +661,7 @@ def create_collection(
                 collection_id=collection.id,
                 sort=index,
                 title=question["title"],
+                description=question["description"],
                 qtype=question["qtype"],
                 required=question["required"],
                 options=json.dumps(question["options"], ensure_ascii=False),
@@ -793,6 +796,7 @@ def update_collection(
                     collection_id=collection.id,
                     sort=index,
                     title=question["title"],
+                    description=question["description"],
                     qtype=question["qtype"],
                     required=question["required"],
                     options=json.dumps(question["options"], ensure_ascii=False),

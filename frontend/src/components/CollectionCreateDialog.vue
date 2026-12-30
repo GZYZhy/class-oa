@@ -176,10 +176,6 @@
             :label="`${item.title}（${item.question_count} 题 · ${item.scope_label || '—'}）`"
           />
         </el-select>
-        <div class="cc-tip">
-          复制题目；如果选的是你能管理的收集，可填写范围也会一起复制。
-          标题、时间、份数、记名方式仍按本次填写，复制后照常修改
-        </div>
       </div>
       <div v-for="(question, index) in form.questions" :key="index" class="cc-q">
         <div class="cc-q-head">
@@ -187,7 +183,7 @@
           <el-input
             v-model="question.title"
             type="textarea"
-            :autosize="{ minRows: 2, maxRows: 5 }"
+            :autosize="{ minRows: 1, maxRows: 5 }"
             maxlength="500"
             placeholder="题干"
             :disabled="structuralLocked"
@@ -213,11 +209,21 @@
             link
             type="danger"
             :disabled="structuralLocked || form.questions.length <= 1"
-            @click="form.questions.splice(index, 1)"
+            @click="removeQuestion(index)"
           >
             删除
           </el-button>
         </div>
+
+        <el-input
+          v-model="question.description"
+          type="textarea"
+          :autosize="{ minRows: 1, maxRows: 4 }"
+          maxlength="1000"
+          placeholder="题目说明（可选，支持 Markdown）"
+          :disabled="structuralLocked"
+          class="cc-q-desc"
+        />
 
         <div v-if="UPLOAD_TYPES.has(question.qtype)" class="cc-upload-settings">
           <div class="cc-upload-count">
@@ -260,7 +266,7 @@
           <div class="cc-opt-actions">
             <el-button
               size="small"
-              :disabled="structuralLocked || question.options.length >= 20"
+              :disabled="structuralLocked || question.options.length >= 26"
               @click="question.options.push('')"
             >
               添加选项
@@ -276,102 +282,128 @@
               />
               <span class="cc-inline-tip">项</span>
             </template>
-          </div>
-        </template>
-        <div v-else class="cc-tip">{{ typeHint(question) }}</div>
-
-        <!-- 显示条件：只能引用前面的题；不选就是始终显示 -->
-        <div v-if="index > 0" class="cc-logic">
-          <span class="cc-logic-label">显示条件</span>
-          <el-select
-            :model-value="question.visible_if ? question.visible_if.question_index : null"
-            clearable
-            placeholder="始终显示"
-            size="small"
-            :disabled="structuralLocked"
-            class="cc-logic-source"
-            @change="(value) => onVisibleSourceChange(question, index, value)"
-          >
-            <el-option
-              v-for="src in logicSourceOptions(index)"
-              :key="src.index"
-              :label="`第 ${src.index + 1} 题：${questionShortTitle(src.question, src.index)}`"
-              :value="src.index"
-            />
-          </el-select>
-          <template v-if="question.visible_if && sourceQuestion(question)">
-            <span class="cc-inline-tip">当该题</span>
-            <el-select
-              v-model="question.visible_if.op"
+            <el-button
+              v-if="index > 0 && !question.visible_if"
               size="small"
               :disabled="structuralLocked"
-              class="cc-logic-op"
+              @click="addVisibleCondition(question, index)"
+            >
+              添加显示条件
+            </el-button>
+          </div>
+        </template>
+        <div v-else class="cc-opt-actions">
+          <span class="cc-tip">{{ typeHint(question) }}</span>
+          <el-button
+            v-if="index > 0 && !question.visible_if"
+            size="small"
+            :disabled="structuralLocked"
+            @click="addVisibleCondition(question, index)"
+          >
+            添加显示条件
+          </el-button>
+        </div>
+
+        <!-- 显示条件：点击按钮后才展开条件框，只能引用前面的题 -->
+        <template v-if="index > 0">
+          <div v-if="question.visible_if" class="cc-logic">
+            <span class="cc-logic-label">显示条件</span>
+            <el-select
+              :model-value="question.visible_if.question_index"
+              size="small"
+              :disabled="structuralLocked"
+              class="cc-logic-source"
+              @change="(value) => onVisibleSourceChange(question, index, value)"
             >
               <el-option
-                v-for="op in opsForSource(question)"
-                :key="op"
-                :label="visibleIfOpLabel(sourceQuestion(question).qtype, op)"
-                :value="op"
+                v-for="src in logicSourceOptions(index)"
+                :key="src.index"
+                :label="`第 ${src.index + 1} 题：${questionShortTitle(src.question, src.index)}`"
+                :value="src.index"
               />
             </el-select>
-            <template v-if="isChoiceSource(question)">
+            <template v-if="sourceQuestion(question)">
+              <span class="cc-inline-tip">当该题</span>
               <el-select
-                v-if="sourceQuestion(question).qtype === 'single'"
-                :model-value="question.visible_if.values[0]"
+                v-model="question.visible_if.op"
                 size="small"
                 :disabled="structuralLocked"
-                class="cc-logic-values"
-                @update:model-value="(value) => (question.visible_if.values = [value])"
+                class="cc-logic-op"
               >
                 <el-option
-                  v-for="(option, oi) in sourceQuestion(question).options"
-                  :key="oi"
-                  :label="`${letters[oi]}. ${option || '未填选项'}`"
-                  :value="oi"
+                  v-for="op in opsForSource(question)"
+                  :key="op"
+                  :label="visibleIfOpLabel(sourceQuestion(question).qtype, op)"
+                  :value="op"
                 />
               </el-select>
-              <el-select
-                v-else
-                :model-value="question.visible_if.values"
-                multiple
-                collapse-tags
-                collapse-tags-tooltip
+              <template v-if="isChoiceSource(question)">
+                <el-select
+                  v-if="sourceQuestion(question).qtype === 'single'"
+                  :model-value="question.visible_if.values[0]"
+                  size="small"
+                  :disabled="structuralLocked"
+                  class="cc-logic-values"
+                  @update:model-value="(value) => (question.visible_if.values = [value])"
+                >
+                  <el-option
+                    v-for="(option, oi) in sourceQuestion(question).options"
+                    :key="oi"
+                    :label="`${letters[oi]}. ${option || '未填选项'}`"
+                    :value="oi"
+                  />
+                </el-select>
+                <el-select
+                  v-else
+                  :model-value="question.visible_if.values"
+                  multiple
+                  collapse-tags
+                  collapse-tags-tooltip
+                  size="small"
+                  :disabled="structuralLocked"
+                  class="cc-logic-values"
+                  @update:model-value="(value) => (question.visible_if.values = value)"
+                >
+                  <el-option
+                    v-for="(option, oi) in sourceQuestion(question).options"
+                    :key="oi"
+                    :label="`${letters[oi]}. ${option || '未填选项'}`"
+                    :value="oi"
+                  />
+                </el-select>
+              </template>
+              <template v-else-if="isRatingSource(question)">
+                <el-select
+                  :model-value="question.visible_if.values[0]"
+                  size="small"
+                  :disabled="structuralLocked"
+                  class="cc-logic-rating"
+                  @update:model-value="(value) => (question.visible_if.values = [value])"
+                >
+                  <el-option
+                    v-for="value in ratingChoices"
+                    :key="value"
+                    :label="`${value} 分`"
+                    :value="value"
+                  />
+                </el-select>
+              </template>
+              <span class="cc-inline-tip">时，才显示本题</span>
+              <el-button
+                link
+                type="danger"
                 size="small"
                 :disabled="structuralLocked"
-                class="cc-logic-values"
-                @update:model-value="(value) => (question.visible_if.values = value)"
+                @click="question.visible_if = null"
               >
-                <el-option
-                  v-for="(option, oi) in sourceQuestion(question).options"
-                  :key="oi"
-                  :label="`${letters[oi]}. ${option || '未填选项'}`"
-                  :value="oi"
-                />
-              </el-select>
+                移除
+              </el-button>
             </template>
-            <template v-else-if="isRatingSource(question)">
-              <el-select
-                :model-value="question.visible_if.values[0]"
-                size="small"
-                :disabled="structuralLocked"
-                class="cc-logic-rating"
-                @update:model-value="(value) => (question.visible_if.values = [value])"
-              >
-                <el-option
-                  v-for="value in ratingChoices"
-                  :key="value"
-                  :label="`${value} 分`"
-                  :value="value"
-                />
-              </el-select>
-            </template>
-            <span class="cc-inline-tip">时，才显示本题</span>
-          </template>
-          <span v-else class="cc-inline-tip">不设置则始终显示</span>
-        </div>
+          </div>
+        </template>
       </div>
       <el-button
-        :disabled="structuralLocked || form.questions.length >= 50"
+        :disabled="structuralLocked || form.questions.length >= 200"
         @click="form.questions.push(blankQuestion())"
       >
         添加题目
@@ -646,6 +678,11 @@ function isRatingSource(question) {
   return !!source && source.qtype === 'rating'
 }
 
+function addVisibleCondition(question, index) {
+  if (index <= 0) return
+  onVisibleSourceChange(question, index, index - 1)
+}
+
 const ratingChoices = Array.from(
   { length: RATING_MAX - RATING_MIN + 1 },
   (_, index) => RATING_MIN + index
@@ -715,6 +752,7 @@ function buildQuestions() {
     const image = question.qtype === 'image'
     return {
       title: question.title.trim(),
+      description: (question.description || '').trim(),
       qtype: question.qtype,
       required: question.required,
       max_files: UPLOAD_TYPES.has(question.qtype) ? question.max_files : null,
@@ -896,10 +934,6 @@ defineExpose({ open, openForEdit })
   margin-bottom: 12px;
 }
 
-.cc-reuse .cc-tip {
-  margin-top: 6px;
-}
-
 .cc-scope-btns {
   display: flex;
   flex-wrap: wrap;
@@ -943,7 +977,11 @@ defineExpose({ open, openForEdit })
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+}
+
+.cc-q-head > * {
+  flex: none;
 }
 
 .cc-q-index {
@@ -954,8 +992,12 @@ defineExpose({ open, openForEdit })
 }
 
 .cc-q-title {
-  flex: 1;
-  min-width: 180px;
+  flex: 1 1 0;
+  min-width: 120px;
+}
+
+.cc-q-desc {
+  margin-top: 8px;
 }
 
 .cc-opt {

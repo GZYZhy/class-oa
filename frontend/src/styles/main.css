@@ -635,6 +635,31 @@ html .el-textarea__inner:focus {
   color: var(--el-color-danger);
 }
 
+/* 题目说明：比题干小一点、深灰色，作为补充信息 */
+.question-description {
+  margin: 2px 0 8px;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.6;
+  color: var(--el-text-color-regular);
+  overflow-wrap: anywhere;
+}
+
+.question-description img {
+  display: block;
+  max-width: 100%;
+  max-height: 160px;
+  width: auto;
+  height: auto;
+  margin: 4px 0;
+  border-radius: 6px;
+}
+
+.question-description a {
+  color: var(--el-color-primary);
+  text-decoration: underline;
+}
+
 .el-table {
   /* 格线走 --app-line 而不是 outline：后者太淡，淡紫底上几乎看不见 */
   --el-table-border-color: var(--app-line);

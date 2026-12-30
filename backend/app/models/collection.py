@@ -128,6 +128,7 @@ class CollectionQuestion(Base):
     sort = Column(Integer, comment="题号（前端写 0..n-1，排序用 (sort, id)）")
 
     title = Column(String(500), comment="题干")
+    description = Column(Text, default="", comment="题目说明（支持 Markdown，可空）")
     qtype = Column(
         String(20), nullable=False, default="single", server_default=text("'single'"),
         comment="single/multiple/confirm/short_text/long_text/image/file/rating",

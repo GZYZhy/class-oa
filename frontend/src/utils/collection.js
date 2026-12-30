@@ -155,6 +155,7 @@ export const FILE_MAX_MB = 50
 export function blankQuestion(type = 'single') {
   return {
     title: '',
+    description: '',
     qtype: type,
     required: true,
     options: type === 'confirm' ? [] : ['', ''],
@@ -188,6 +189,7 @@ export function blankForm() {
 export function questionsFromCollection(collection) {
   const questions = (collection?.questions || []).map((question) => ({
     title: question.title || '',
+    description: question.description || '',
     qtype: question.qtype || 'single',
     required: question.required !== false,
     options: CHOICE_TYPES.has(question.qtype)
@@ -239,6 +241,7 @@ export function formFromCollection(collection) {
 export function hasQuestionContent(question) {
   if (!question) return false
   if ((question.title || '').trim()) return true
+  if ((question.description || '').trim()) return true
   if (CHOICE_TYPES.has(question.qtype) && (question.options || []).some((o) => (o || '').trim())) {
     return true
   }

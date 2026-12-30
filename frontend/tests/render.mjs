@@ -3015,14 +3015,19 @@ console.log('\n▶ 页面铺满工作区：不套定宽的壳，宽屏不留空'
     '办事中心：手机上定死一列，不挤成两列')
 }
 
-console.log('\n▶ 投票与收集：题目数量上限放宽到 50 题')
+console.log('\n▶ 投票与收集：题目数量上限为 200 题')
 {
   const pollSrc = readFileSync(`${ROOT}/src/components/PollCreateDialog.vue`, 'utf8')
   const collectSrc = readFileSync(`${ROOT}/src/components/CollectionCreateDialog.vue`, 'utf8')
-  check(pollSrc.includes('form.questions.length >= 50') && pollSrc.includes('最多 50 题') &&
-    !pollSrc.includes('最多 30 题'), '投票出卷允许最多 50 题')
-  check(collectSrc.includes('form.questions.length >= 50') &&
-    !collectSrc.includes('form.questions.length >= 30'), '收集出卷允许最多 50 题')
+  check(pollSrc.includes('form.questions.length >= 200') && pollSrc.includes('最多 200 题') &&
+    !pollSrc.includes('最多 50 题'), '投票出卷允许最多 200 题')
+  check(collectSrc.includes('form.questions.length >= 200') &&
+    !collectSrc.includes('form.questions.length >= 50'), '收集出卷允许最多 200 题')
+  const { POLL_LETTERS } = await server.ssrLoadModule('/src/utils/poll.js')
+  check(pollSrc.includes('q.options.length >= 26') && pollSrc.includes('选项最多 26 个') &&
+    collectSrc.includes('question.options.length >= 26') &&
+    POLL_LETTERS.length === 26 && POLL_LETTERS[25] === 'Z',
+  '选择题选项上限为 26 个（A–Z）')
 }
 
 console.log('\n▶ 系统管理：令牌限流展板可吊销令牌、拉黑 IP')
@@ -3864,9 +3869,13 @@ console.log('\n▶ 出卷能复用旧卷子：只搬题目，其余重新填')
   check(/<div v-if="!isEdit" class="pc-reuse">/.test(pollSrc),
     '复用入口只在出卷时出现 —— 编辑时题目本来就在表单里')
   check(pollSrc.includes('从之前的投票复制题目（可选）'), '下拉框写明了这是干什么的')
-  check(pollSrc.includes('表决范围也会一起复制') &&
-    pollSrc.includes('标题、时间和记名方式仍按本次填写'),
-  '旁边说清楚：题目和能管理时的表决范围会复制，标题/时间/记名不复制')
+  const pollReuseBlock = pollSrc.slice(
+    pollSrc.indexOf('class="pc-reuse"'),
+    pollSrc.indexOf('<template v-if="form.mode === \'questionnaire\'">')
+  )
+  check(!pollSrc.includes('表决范围也会一起复制') && !pollSrc.includes('reuseTip') &&
+    !pollReuseBlock.includes('pc-tip'),
+  '复用框下方不再放说明文案')
   check(/getPolls\(\{ page: 1, page_size: 100 \}\)/.test(pollSrc),
     '拉可见的投票列表（100 是列表接口的上限）')
   check(/question_count > 0 \|\| p\.candidate_count > 0/.test(pollSrc),
@@ -6418,7 +6427,7 @@ console.log('\n▶ 投票收集：双 Tab、七种题型、本人答卷与撤回
     '附件题在出卷里有提示，并写清上限')
 
   // ---------- 复用旧卷：收集也要能复制题目和范围 ----------
-  const { questionsFromCollection } = await server.ssrLoadModule('/src/utils/collection.js')
+  const { questionsFromCollection, blankQuestion: blankCollectionQuestion } = await server.ssrLoadModule('/src/utils/collection.js')
   const oldCollection = {
     questions: [
       { id: 1, title: '旧单选', qtype: 'single', required: true, options: ['甲', '乙'], max_choices: 1 },
@@ -6521,6 +6530,11 @@ console.log('\n▶ 投票收集：双 Tab、七种题型、本人答卷与撤回
   '复用旧卷时显示条件一起复制')
   logicCopy[1].visible_if.values[0] = 9
   check(logicCopy[1].visible_if.values[0] === 9, '复制的是深拷贝，改条件不动原数据')
+  const descCopy = questionsFromCollection({
+    questions: [{ title: 'Q1', description: '说明文字', qtype: 'short_text' }]
+  })
+  check(descCopy[0].description === '说明文字', '复用旧卷时题目说明一起复制')
+  check(blankCollectionQuestion().description === '', '新题默认没有说明')
   check(dlgSrc.includes('显示条件') && dlgSrc.includes('onVisibleSourceChange') &&
     dlgSrc.includes('visible_if: question.visible_if') &&
     dlgSrc.includes('function removeQuestion') && dlgSrc.includes('function removeOption'),
@@ -6528,12 +6542,30 @@ console.log('\n▶ 投票收集：双 Tab、七种题型、本人答卷与撤回
   check(dlgSrc.includes('isRatingSource') && dlgSrc.includes('ratingChoices') &&
     dlgSrc.includes('cc-logic-rating'),
   '评分题作为条件时可选 1–5 分阈值')
-  const logicTemplate = dlgSrc.slice(dlgSrc.indexOf('当该题'), dlgSrc.indexOf('不设置则始终显示'))
+  check(dlgSrc.includes('v-model="question.description"') &&
+    dlgSrc.includes('description: (question.description || \'\').trim()') &&
+    !dlgSrc.includes('@click="form.questions.splice(index, 1)"'),
+  '出题弹窗有可选的题目说明输入，删题会同步清理显示条件')
+  const pollCreateSrcForTitle = src('/src/components/PollCreateDialog.vue')
+  check(/v-model="question\.title"[\s\S]{0,180}?minRows: 1, maxRows: 5/.test(dlgSrc) &&
+    /v-model="q\.title"[\s\S]{0,180}?minRows: 1, maxRows: 5/.test(pollCreateSrcForTitle),
+  '题干框默认和单行框一样高，输入多行时再自动撑开')
+  const logicTemplate = dlgSrc.slice(dlgSrc.indexOf('当该题'), dlgSrc.indexOf('</div>\n        </template>\n      </div>\n      <el-button\n        :disabled="structuralLocked || form.questions.length >= 200"'))
   check(logicTemplate.indexOf('当该题') >= 0 &&
     logicTemplate.indexOf('question.visible_if.op') > logicTemplate.indexOf('当该题') &&
     logicTemplate.indexOf('isChoiceSource(question)') > logicTemplate.indexOf('question.visible_if.op') &&
     logicTemplate.indexOf('时，才显示本题') > logicTemplate.indexOf('isChoiceSource(question)'),
   '显示条件按「当该题……选项……时，才显示本题」的顺序展示')
+  check(dlgSrc.includes('v-if="question.visible_if" class="cc-logic"') &&
+    dlgSrc.includes('index > 0 && !question.visible_if') &&
+    dlgSrc.includes('添加显示条件') && dlgSrc.includes('addVisibleCondition') &&
+    !dlgSrc.includes('不设置则始终显示'),
+  '显示条件默认收起，添加按钮与添加选项同行')
+  const headTemplate = dlgSrc.slice(dlgSrc.indexOf('<div class="cc-q-head">'), dlgSrc.indexOf('type="textarea"\n          :autosize="{ minRows: 1, maxRows: 4 }"'))
+  check(headTemplate.includes('removeQuestion(index)') &&
+    dlgSrc.includes('flex-wrap: nowrap') &&
+    dlgSrc.includes('flex: 1 1 0;'),
+  '删除按钮与题干、题型、必答放在同一行，不换行')
   const logicBallotSrc = src('/src/components/CollectBallot.vue')
   check(logicBallotSrc.includes('visibleQuestionFlags') && logicBallotSrc.includes('visibleQuestions') &&
     /if \(flags\[index\] === false\) continue/.test(logicBallotSrc) &&
@@ -6546,6 +6578,10 @@ console.log('\n▶ 投票收集：双 Tab、七种题型、本人答卷与撤回
     logicAnswersSrc.includes('question-type-label') &&
     !logicAnswersSrc.includes('>必答</el-tag>'),
   '答卷回显同样用红色星号标必答、题型用轻量小字')
+  check(logicAnswersSrc.includes('question-description') &&
+    logicAnswersSrc.includes('renderQuestionStem(question.description)') &&
+    src('/src/components/CollectionResponsesDialog.vue').includes('renderQuestionStem(item.description)'),
+  '答卷回显与统计页也展示题目说明')
   const voteBallotSrc = src('/src/components/VoteBallot.vue')
   check(voteBallotSrc.includes('question-type-label') &&
     voteBallotSrc.includes("q.qtype === 'confirm' ? '确认'") &&
@@ -6553,7 +6589,9 @@ console.log('\n▶ 投票收集：双 Tab、七种题型、本人答卷与撤回
   '投票填写页题型徽标同样去掉「题」字并弱化')
 
   check(dlgSrc.includes('从之前的收集复制题目（可选）') &&
-    dlgSrc.includes('可填写范围也会一起复制'), '收集出卷里有复用入口，并说明范围也会复制')
+    !dlgSrc.includes('可填写范围也会一起复制') &&
+    !/class="cc-reuse"[\s\S]{0,900}?class="cc-tip"/.test(dlgSrc),
+  '收集出卷有复用入口，复用框下方不再放说明文案')
   check(/getCollections\(\{ page: 1, page_size: 100 \}\)/.test(dlgSrc),
     '拉最近 100 场可见收集（和投票复用同一上限）')
   check(/getCollectionTargets\(id\)/.test(dlgSrc) && /scopeFromRows\(/.test(dlgSrc) &&
@@ -6571,7 +6609,15 @@ console.log('\n▶ 投票收集：双 Tab、七种题型、本人答卷与撤回
     my_submitted_count: 0,
     allow_withdraw: true,
     questions: [
-      { id: 1, title: '单选题', qtype: 'single', required: true, options: ['甲', '乙'], max_choices: 1 },
+      {
+        id: 1,
+        title: '单选题',
+        description: '第一行说明\n[示例链接](https://example.com)',
+        qtype: 'single',
+        required: true,
+        options: ['甲', '乙'],
+        max_choices: 1
+      },
       { id: 2, title: '多选题', qtype: 'multiple', required: false, options: ['甲', '乙', '丙'], max_choices: 2 },
       { id: 3, title: '短文本题', qtype: 'short_text', required: true, text_limit: 200 },
       { id: 4, title: '长文本题', qtype: 'long_text', required: false, text_limit: 2000 },
@@ -6583,6 +6629,10 @@ console.log('\n▶ 投票收集：双 Tab、七种题型、本人答卷与撤回
   const { html: ballotHtml } = await render('/src/components/CollectBallot.vue', {}, { collection: sample })
   const ballotText = stripComments(ballotHtml)
   check(ballotText.includes('单选题') && ballotText.includes('甲'), '单选渲染选项')
+  check(ballotHtml.includes('question-description') &&
+    ballotText.includes('第一行说明') &&
+    ballotHtml.includes('href="https://example.com"'),
+  '题目说明按 Markdown 渲染在题干下方')
   check(ballotText.includes('最多选 2 项'), '多选写出最多选几项')
   check(ballotText.includes('图片题') && ballotText.includes('添加图片（0/5）'), '图片题使用出题人指定的五张上限')
   check(ballotText.includes('附件题') && ballotText.includes('添加附件（0/7）'),

@@ -149,7 +149,6 @@
             :label="reuseLabel(p)"
           />
         </el-select>
-        <div class="pc-tip">{{ reuseTip }}</div>
       </div>
 
       <template v-if="form.mode === 'questionnaire'">
@@ -206,7 +205,7 @@
         <el-input
           v-model="q.title"
           type="textarea"
-          :autosize="{ minRows: 2, maxRows: 5 }"
+          :autosize="{ minRows: 1, maxRows: 5 }"
           maxlength="500"
           :placeholder="q.qtype === 'confirm' ? '需要确认的表述' : '题干，例如：你赞成哪一款班服？'"
           class="pc-q-title"
@@ -232,13 +231,13 @@
 
           <el-button
             size="small"
-            :disabled="startedLocked || q.options.length >= 20"
+            :disabled="startedLocked || q.options.length >= 26"
             @click="q.options.push('')"
           >
             添加选项
           </el-button>
           <span class="pc-tip pc-tip-inline">
-            选项最多 20 个。要「弃权」就单独列成一个选项 —— 每题都必须作答
+            选项最多 26 个。要「弃权」就单独列成一个选项 —— 每题都必须作答
           </span>
         </template>
         <span v-else class="pc-tip pc-tip-inline">
@@ -247,10 +246,10 @@
       </div>
 
       <el-button
-        :disabled="startedLocked || form.questions.length >= 50"
+        :disabled="startedLocked || form.questions.length >= 200"
         @click="addQuestion"
       >
-        添加题目（最多 50 题）
+        添加题目（最多 200 题）
       </el-button>
       </template>
 
@@ -404,12 +403,6 @@ function reuseLabel(p) {
     : `${p.question_count} 题`
   return `${p.title}（${count} · ${p.scope_label || '—'}）`
 }
-
-const reuseTip = computed(() =>
-  form.mode === 'ballot'
-    ? '复制候选人、应选人数和填票说明；如果选的是你能管理的投票，表决范围也会一起复制。标题、时间和记名方式仍按本次填写，复制后照常修改'
-    : '复制题目；如果选的是你能管理的投票，表决范围也会一起复制。标题、时间和记名方式仍按本次填写，复制后照常修改'
-)
 
 
 
@@ -645,7 +638,7 @@ function selectLeague() {
 }
 
 function addQuestion() {
-  if (form.questions.length >= 50) return
+  if (form.questions.length >= 200) return
   form.questions.push(blankQuestion())
 }
 
@@ -860,10 +853,6 @@ defineExpose({ open, openForEdit })
 
 .pc-reuse {
   margin-bottom: 12px;
-}
-
-.pc-reuse .pc-tip {
-  margin-top: 6px;
 }
 
 .pc-tip-inline {

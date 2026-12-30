@@ -25,11 +25,14 @@ class CollectionVisibleIf(BaseModel):
 
 class CollectionQuestionIn(BaseModel):
     title: str = Field(..., max_length=500, description="题干")
+    description: str = Field(
+        "", max_length=1000, description="题目说明（多行文本，支持 Markdown）"
+    )
     qtype: str = Field(
         ..., description="single/multiple/confirm/short_text/long_text/image/file/rating"
     )
     required: bool = Field(True, description="是否必答")
-    options: list[str] = Field(default_factory=list, description="选择题选项")
+    options: list[str] = Field(default_factory=list, max_length=26, description="选择题选项")
     max_choices: int | None = Field(None, ge=1, description="多选题最多选几项")
     max_files: int | None = Field(None, ge=1, description="图片/附件题最大上传数量，默认 3")
     whiten_mode: str = Field(
@@ -62,7 +65,7 @@ class CollectionCreate(BaseModel):
     )
     targets: list[str] = Field(..., min_length=1, description="可填写人员的学号")
     questions: list[CollectionQuestionIn] = Field(
-        ..., min_length=1, max_length=50, description="题目"
+        ..., min_length=1, max_length=200, description="题目"
     )
 
 
@@ -85,7 +88,7 @@ class CollectionUpdate(BaseModel):
         None, ge=0, description="全局上限，0=不限；不传=不改；有答卷后锁定"
     )
     questions: list[CollectionQuestionIn] | None = Field(
-        None, min_length=1, max_length=50,
+        None, min_length=1, max_length=200,
         description="传了=整卷替换；有答卷后锁定",
     )
 
@@ -96,6 +99,7 @@ class CollectionQuestionResponse(BaseModel):
     id: int
     sort: int = 0
     title: str
+    description: str = ""
     qtype: str
     required: bool = True
     options: list[str] = Field(default_factory=list)

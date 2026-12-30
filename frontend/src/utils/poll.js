@@ -12,7 +12,7 @@
 
 import { formatDateTime } from './format'
 
-/** 选项前的字母：A B C…（选项最多 20 个，用不到后面） */
+/** 选项前的字母：A B C…Z（选项最多 26 个） */
 export const POLL_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('')
 
 // 进行中绿、未开始橙、已结束灰，暂停给红 —— 四色不撞，且暂停是件要留意的事：

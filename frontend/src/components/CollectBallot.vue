@@ -18,6 +18,11 @@
         <span v-if="!q.required" class="cb-sub">选答</span>
         <span v-if="q.qtype === 'multiple'" class="cb-sub">最多选 {{ q.max_choices }} 项</span>
       </div>
+      <div
+        v-if="q.description"
+        class="question-description"
+        v-html="renderQuestionStem(q.description)"
+      ></div>
 
       <!-- 单选 -->
       <el-radio-group v-if="q.qtype === 'single'" v-model="draft[q.id]">

@@ -21,7 +21,7 @@ class PollQuestionIn(BaseModel):
     required: bool = Field(True, description="确认题是否必答；其他题型恒为必答")
     multiple: bool = Field(False, description="兼容旧字段：是否多选")
     max_choices: int = Field(1, ge=1, description="多选时最多选几项；单选/确认恒为 1")
-    options: list[str] = Field(default_factory=list, max_length=20, description="选项文案")
+    options: list[str] = Field(default_factory=list, max_length=26, description="选项文案")
 
 
 class PollBallotCandidateIn(BaseModel):
@@ -62,7 +62,7 @@ class PollCreate(BaseModel):
     )
     targets: list[str] = Field(..., min_length=1, description="有权表决的学号（接口会核对是否真存在）")
     questions: list[PollQuestionIn] = Field(
-        default_factory=list, max_length=50, description="问卷模式的一道道题"
+        default_factory=list, max_length=200, description="问卷模式的一道道题"
     )
     ballot: PollBallotIn | None = Field(None, description="选票模式的配置")
 
@@ -98,7 +98,7 @@ class PollUpdate(BaseModel):
         description="开始时间是否提醒，不传=不改。只有还没开始、还没发过提醒时能改",
     )
     questions: list[PollQuestionIn] | None = Field(
-        None, max_length=50,
+        None, max_length=200,
         description="传了就把题目整卷换掉，只对还没开始的投票有效",
     )
     ballot: PollBallotIn | None = Field(
