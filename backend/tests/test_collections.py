@@ -192,6 +192,25 @@ def test_answer_duration_is_recorded_and_summarized(cb):
     }
 
 
+def test_statistics_returns_question_description(cb):
+    """统计接口带回题目说明（多行 Markdown），与填写页共用前端渲染；没写说明时为空串"""
+    description = "请按以下格式填写：\n\n- 第一项\n- **第二项**"
+    with_desc = _q("short_text", "带说明的题", required=False)
+    with_desc["description"] = description
+    collection = _create(cb, questions=[with_desc, _q("short_text", "普通题", required=False)])
+    cid = collection["id"]
+    qid, plain_qid = [q["id"] for q in collection["questions"]]
+
+    _login(cb, VOTER, VOTER_PW)
+    assert _submit(cb, cid, [{"question_id": qid, "text": "回答"}]).status_code == 200
+
+    _login(cb, CREATOR, CREATOR_PW)
+    stats = cb.client.get(f"/api/collections/{cid}/statistics").json()
+    items = {item["question_id"]: item for item in stats["items"]}
+    assert items[qid]["description"] == description
+    assert items[plain_qid]["description"] == ""
+
+
 def test_admin_can_submit_on_behalf_of_a_target(cb):
     """管理员补录：答卷归目标同学，配额按目标同学算，并写操作日志"""
     collection = _create(cb)

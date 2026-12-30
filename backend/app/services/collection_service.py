@@ -903,6 +903,8 @@ def statistics(db: Session, collection: Collection) -> list[dict]:
         entry = {
             "question_id": question.id,
             "title": question.title or "",
+            # 题目说明（Markdown）：统计弹窗沿用填写页的渲染逻辑
+            "description": question.description or "",
             "qtype": qtype,
             "visible_count": visible_counts[question_index],
             "answered_count": len(items),
