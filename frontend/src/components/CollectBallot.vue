@@ -11,13 +11,11 @@
     <div v-for="({ q, index }) in visibleQuestions" :key="q.id" class="cb-q">
       <div class="cb-q-title">
         <span class="question-stem">
-          {{ index + 1 }}. <span v-html="renderQuestionStem(q.title)"></span>
+          <span v-if="q.required" class="question-required-mark">*</span>{{ index + 1 }}.
+          <span v-html="renderQuestionStem(q.title)"></span>
         </span>
-        <el-tag size="small" type="info" effect="plain">
-          {{ QUESTION_TYPE_LABEL[q.qtype] || q.qtype }}
-        </el-tag>
-        <el-tag v-if="q.required" size="small" type="danger" effect="plain">必答</el-tag>
-        <span v-else class="cb-sub">选答</span>
+        <span class="question-type-label">{{ QUESTION_TYPE_LABEL[q.qtype] || q.qtype }}</span>
+        <span v-if="!q.required" class="cb-sub">选答</span>
         <span v-if="q.qtype === 'multiple'" class="cb-sub">最多选 {{ q.max_choices }} 项</span>
       </div>
 
@@ -132,7 +130,7 @@
     </div>
 
     <p class="cb-hint">
-      带「必答」的题必须填写，选答题可以留空。提交后不能修改
+      带 * 的题必须填写，选答题可以留空。提交后不能修改
       <template v-if="collection.allow_withdraw">；发起人允许撤回，提交后可在本页撤回</template>
     </p>
 

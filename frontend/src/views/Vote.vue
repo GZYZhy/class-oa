@@ -322,8 +322,8 @@
                   <span class="question-stem">
                     {{ i + 1 }}. <span v-html="renderQuestionStem(q.title)"></span>
                   </span>
-                  <el-tag v-if="q.qtype === 'confirm'" size="small" type="info" effect="plain">确认题</el-tag>
-                  <el-tag v-else-if="q.multiple" size="small" type="info" effect="plain">多选</el-tag>
+                  <span v-if="q.qtype === 'confirm'" class="question-type-label">确认</span>
+                  <span v-else-if="q.multiple" class="question-type-label">多选</span>
                   <span v-if="q.qtype !== 'confirm'" class="vt-sub">共 {{ sumOf(q) }} 项选择</span>
                 </div>
                 <div v-if="q.qtype === 'confirm'" class="vt-sub">

@@ -18,8 +18,9 @@ export const QUESTION_TYPES = [
   { value: 'rating', label: '评分（1–5）' }
 ]
 
+// 展示用题型简写：徽标里不带「题」字（出题下拉仍用 QUESTION_TYPES 的完整名称）
 export const QUESTION_TYPE_LABEL = Object.fromEntries(
-  QUESTION_TYPES.map((item) => [item.value, item.label])
+  QUESTION_TYPES.map((item) => [item.value, item.label.replace(/题$/, '')])
 )
 
 export const CHOICE_TYPES = new Set(['single', 'multiple'])

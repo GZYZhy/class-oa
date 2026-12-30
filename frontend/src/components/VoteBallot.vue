@@ -35,9 +35,9 @@
         <span class="question-stem">
           {{ i + 1 }}. <span v-html="renderQuestionStem(q.title)"></span>
         </span>
-        <el-tag size="small" type="info" effect="plain">
-          {{ q.qtype === 'confirm' ? '确认题' : q.multiple ? `多选，最多 ${q.max_choices} 项` : '单选' }}
-        </el-tag>
+        <span class="question-type-label">
+          {{ q.qtype === 'confirm' ? '确认' : q.multiple ? `多选，最多 ${q.max_choices} 项` : '单选' }}
+        </span>
       </div>
 
       <!-- 能投：真正的作答控件 -->

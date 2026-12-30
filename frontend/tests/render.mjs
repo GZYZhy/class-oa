@@ -6434,8 +6434,15 @@ console.log('\n▶ 投票收集：双 Tab、七种题型、本人答卷与撤回
   check(questionsFromCollection({ questions: [] }).length === 1, '旧收集没有题时回一道空题')
 
   // ---------- 题目显示条件（显隐逻辑） ----------
-  const { visibleQuestionFlags, evaluateVisibleIf, visibleIfOpLabel } =
-    await server.ssrLoadModule('/src/utils/collection.js')
+  const {
+    visibleQuestionFlags,
+    evaluateVisibleIf,
+    visibleIfOpLabel,
+    QUESTION_TYPE_LABEL: TYPE_LABELS
+  } = await server.ssrLoadModule('/src/utils/collection.js')
+  check(Object.values(TYPE_LABELS).every((label) => !label.includes('题')) &&
+    TYPE_LABELS.confirm === '确认',
+  '题型徽标文案去掉「题」字')
   const logicQuestions = [
     { id: 1, qtype: 'single', options: ['参加', '不参加'] },
     { id: 2, qtype: 'short_text' },
@@ -6535,6 +6542,15 @@ console.log('\n▶ 投票收集：双 Tab、七种题型、本人答卷与撤回
   const logicAnswersSrc = src('/src/components/CollectionAnswers.vue')
   check(logicAnswersSrc.includes('visibleQuestionFlags') && logicAnswersSrc.includes('visibleQuestions'),
     '答卷回显也按当时的答案还原显示条件')
+  check(logicAnswersSrc.includes('question-required-mark') &&
+    logicAnswersSrc.includes('question-type-label') &&
+    !logicAnswersSrc.includes('>必答</el-tag>'),
+  '答卷回显同样用红色星号标必答、题型用轻量小字')
+  const voteBallotSrc = src('/src/components/VoteBallot.vue')
+  check(voteBallotSrc.includes('question-type-label') &&
+    voteBallotSrc.includes("q.qtype === 'confirm' ? '确认'") &&
+    !voteBallotSrc.includes('确认题'),
+  '投票填写页题型徽标同样去掉「题」字并弱化')
 
   check(dlgSrc.includes('从之前的收集复制题目（可选）') &&
     dlgSrc.includes('可填写范围也会一起复制'), '收集出卷里有复用入口，并说明范围也会复制')
@@ -6576,7 +6592,12 @@ console.log('\n▶ 投票收集：双 Tab、七种题型、本人答卷与撤回
   check(['1 分', '2 分', '3 分', '4 分', '5 分'].every((t) => ballotText.includes(t)),
     '评分固定 1–5')
   check(ballotText.includes('提交这份答卷'), '整卷一个提交按钮')
-  check(ballotText.includes('必答') && ballotText.includes('选答'), '必答/选答分别标出')
+  check(ballotHtml.includes('question-required-mark') &&
+    ballotText.includes('带 * 的题必须填写') && ballotText.includes('选答'),
+  '必答题在题号前标红色星号，不再使用「必答」徽标')
+  check(ballotHtml.includes('question-type-label') &&
+    !/<el-tag[^>]*>\s*必答\s*</.test(ballotHtml),
+  '题型徽标弱化为普通小字，必答不再使用徽标')
   check(ballotText.includes('发起人允许撤回'), '允许撤回时提前告诉答题人')
 
   // 附件题在安卓微信里曾经只能从相册挑图：模板里共用一个 input、点之前改 accept，

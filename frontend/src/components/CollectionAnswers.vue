@@ -12,12 +12,10 @@
     <div v-for="({ question, index }) in visibleQuestions" :key="question.id" class="ca-q">
       <div class="ca-title">
         <span class="question-stem">
-          {{ index + 1 }}. <span v-html="renderQuestionStem(question.title)"></span>
+          <span v-if="question.required" class="question-required-mark">*</span>{{ index + 1 }}.
+          <span v-html="renderQuestionStem(question.title)"></span>
         </span>
-        <el-tag size="small" type="info" effect="plain">
-          {{ QUESTION_TYPE_LABEL[question.qtype] || question.qtype }}
-        </el-tag>
-        <el-tag v-if="question.required" size="small" type="danger" effect="plain">必答</el-tag>
+        <span class="question-type-label">{{ QUESTION_TYPE_LABEL[question.qtype] || question.qtype }}</span>
       </div>
 
       <template v-if="question.qtype === 'confirm'">

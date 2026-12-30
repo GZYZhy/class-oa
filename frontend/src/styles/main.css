@@ -620,6 +620,21 @@ html .el-textarea__inner:focus {
   overflow-wrap: anywhere;
 }
 
+/* 题型只做很轻的辅助标注，不抢题干和选项的视觉重心 */
+.question-type-label {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--el-text-color-placeholder);
+  white-space: nowrap;
+}
+
+/* 必答题在题号前标红色星号 */
+.question-required-mark {
+  margin-right: 2px;
+  color: var(--el-color-danger);
+}
+
 .el-table {
   /* 格线走 --app-line 而不是 outline：后者太淡，淡紫底上几乎看不见 */
   --el-table-border-color: var(--app-line);

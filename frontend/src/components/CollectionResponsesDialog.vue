@@ -260,9 +260,7 @@
                 <span class="question-stem">
                   {{ index + 1 }}. <span v-html="renderQuestionStem(item.title)"></span>
                 </span>
-                <el-tag size="small" type="info" effect="plain">
-                  {{ QUESTION_TYPE_LABEL[item.qtype] || item.qtype }}
-                </el-tag>
+                <span class="question-type-label">{{ QUESTION_TYPE_LABEL[item.qtype] || item.qtype }}</span>
                 <span class="cr-sub">
                   <template v-if="item.visible_count != null && item.visible_count !== item.answered_count">
                     {{ item.visible_count }} 份可见 ·
