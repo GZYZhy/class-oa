@@ -5,7 +5,7 @@ SQLAlchemy 的 `Base.metadata.create_all` 只建「不存在的表」，**不会
 （本项目踩过一次：notices.updated_at 是靠手工 ALTER TABLE 补的）。
 
 本模块在 create_all 之后、任何查询之前运行：查出实际列，缺什么补什么。
-历史补列使用 SQLite 的 PRAGMA。日程关联列额外支持 MySQL 老库补齐，
+历史补列使用 SQLite 的 PRAGMA。日程新增字段也支持 MySQL 老库补齐，
 具体分支见 run_migrations。
 """
 
@@ -32,9 +32,13 @@ CHECKIN_PERIOD_COLUMNS = [
     ("checkin_targets", "attendance_status", "VARCHAR(20) NOT NULL DEFAULT 'present'"),
 ]
 
+SCHEDULE_COLUMNS = [
+    ("related_items", "JSON"),
+    ("repeat_month_day", "INTEGER"),
+]
+
 NEW_COLUMNS = [
     ("collection_questions", "max_files", "INTEGER DEFAULT 3"),
-    ("schedules", "related_items", "JSON"),
     ("users", "role", "VARCHAR(20) NOT NULL DEFAULT 'student'"),
     ("announcements", "publisher", "VARCHAR(50) DEFAULT ''"),
     # 默认 1：补列时老文件一律视为「已公开」，维持原有可见范围
@@ -623,12 +627,15 @@ def run_migrations() -> None:
                 conn.execute(text(f'ALTER TABLE {table} ADD COLUMN {column} {ddl}'))
     _migrate_document_kind()
     _migrate_checkin_periods()
+    with engine.begin() as conn:
+        inspector = inspect(conn)
+        if inspector.has_table("schedules"):
+            columns = {column["name"] for column in inspector.get_columns("schedules")}
+            for column, ddl in SCHEDULE_COLUMNS:
+                if column not in columns:
+                    conn.execute(text(f"ALTER TABLE schedules ADD COLUMN {column} {ddl}"))
+                    print(f"[迁移] 已补列 schedules.{column}", flush=True)
     if engine.dialect.name != "sqlite":
-        # 本次新增列也支持已安装的 MySQL 实例升级。
-        columns = {column["name"] for column in inspect(engine).get_columns("schedules")}
-        if "related_items" not in columns:
-            with engine.begin() as conn:
-                conn.execute(text("ALTER TABLE schedules ADD COLUMN related_items JSON"))
         question_columns = {
             column["name"] for column in inspect(engine).get_columns("collection_questions")
         }
@@ -658,7 +665,7 @@ def run_migrations() -> None:
         # 所以不能说成「请手工补列」——那会让运维以为哪里做错了。
         # 真正的例外只有一种：把别处的老 SQLite 库搬进 MySQL，那才需要自己补
         print(
-            f"[迁移] {engine.dialect.name} 日程关联列及收集上传数量已检查，其余历史补列跳过",
+            f"[迁移] {engine.dialect.name} 日程字段及收集上传数量已检查，其余历史补列跳过",
             flush=True,
         )
         _backfill_attendance_scopes()

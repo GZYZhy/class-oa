@@ -96,6 +96,7 @@ class Schedule(Base):
         comment=f"重复类型：{' / '.join(REPEAT_TYPES)}",
     )
     repeat_end_date = Column(Date, nullable=True, comment="重复结束日期（含）；不重复则为 null")
+    repeat_month_day = Column(Integer, nullable=True, comment="按月重复的原始日号；旧记录为空时取开始日的日号")
     # 周次编号的基准：第 1 周的周一（导入课表时由用户确认的周次锚点推算写入）。
     # 页面上的「第几周」以它为准，见 schedule_service.list_semester_periods。
     # 手动建的日程为空 —— 这时单双周的奇偶改以**这条日程自己的开始周**为第 1 周

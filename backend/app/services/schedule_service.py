@@ -167,6 +167,10 @@ def _periods_for(template: Schedule, periods: list[Period]) -> list[Period]:
     return [Period(own_monday, own_monday, _week_sunday(end))]
 
 
+def _monthly_day(template: Schedule) -> int:
+    return template.repeat_month_day or template.start_time.day
+
+
 def _next_occurrence(
     template: Schedule,
     from_date: date,
@@ -223,7 +227,7 @@ def _next_occurrence(
 
     if template.repeat_type == REPEAT_MONTHLY:
         # 每月同一天；如果当月没有那一天（如 31 号），取月末
-        target_day = start_date.day
+        target_day = _monthly_day(template)
         # 找到 cursor 所在月或之后月份的 target_day
         year, month = cursor.year, cursor.month
         while True:
@@ -577,6 +581,7 @@ def create_schedule(
     source_batch_id: Optional[int] = None,
     created_by: Optional[int] = None,
     source_series_id: Optional[str] = None,
+    repeat_month_day: Optional[int] = None,
 ) -> Schedule:
     """为单个学生创建一条日程（模板）
 
@@ -585,6 +590,9 @@ def create_schedule(
     日程没有副本，自己一个 ID 即可。
     """
     series_id = source_series_id or _generate_series_id()
+    repeat_type = data.get("repeat_type", REPEAT_NONE)
+    if repeat_type == REPEAT_MONTHLY and repeat_month_day is None:
+        repeat_month_day = data["start_time"].day
 
     schedule = Schedule(
         student_id=student_id,
@@ -598,8 +606,9 @@ def create_schedule(
         start_time=data["start_time"],
         end_time=data["end_time"],
         all_day=data.get("all_day", False),
-        repeat_type=data.get("repeat_type", REPEAT_NONE),
+        repeat_type=repeat_type,
         repeat_end_date=data.get("repeat_end_date"),
+        repeat_month_day=repeat_month_day if repeat_type == REPEAT_MONTHLY else None,
         week_start=data.get("week_start"),
         notify_enabled=data.get("notify_enabled", False),
         notify_minutes_before=data.get("notify_minutes_before", 10),
@@ -664,6 +673,32 @@ def create_batch(
 
 # ---------- 更新 ----------
 
+
+def _update_template(tpl: Schedule, update_data: dict, instance_date: Optional[date]) -> None:
+    repeat_type = update_data.get("repeat_type") or tpl.repeat_type
+    new_start = update_data.get("start_time")
+    original_date = tpl.start_time.date()
+    month_day = None
+    if repeat_type == REPEAT_MONTHLY:
+        if tpl.repeat_type == REPEAT_MONTHLY and (
+            new_start is None or new_start.date() in (original_date, instance_date)
+        ):
+            month_day = _monthly_day(tpl)
+            if new_start is not None and new_start.date() != original_date:
+                # 编辑「全部」时，表单会提交点中的场次日期。把时刻应用到原模板的起点。
+                shift = original_date - new_start.date()
+                update_data = {**update_data, "start_time": new_start + shift}
+                if update_data.get("end_time") is not None:
+                    update_data["end_time"] += shift
+        else:
+            month_day = (new_start or tpl.start_time).day
+
+    for key, value in update_data.items():
+        if value is not None and hasattr(tpl, key):
+            setattr(tpl, key, value)
+    tpl.repeat_month_day = month_day
+
+
 def update_schedule(
     db: Session,
     schedule_id: int,
@@ -688,9 +723,7 @@ def update_schedule(
 
     # 单次日程 或 全部修改：直接改模板
     if tpl.repeat_type == REPEAT_NONE or scope == SCOPE_ALL:
-        for key, value in update_data.items():
-            if value is not None and hasattr(tpl, key):
-                setattr(tpl, key, value)
+        _update_template(tpl, update_data, instance_date)
         db.flush()
         return 1
 
@@ -701,6 +734,7 @@ def update_schedule(
     original_end = tpl.repeat_end_date or tpl.start_time.date()
     original_start_time = tpl.start_time.time()
     original_end_time = tpl.end_time.time()
+    original_month_day = _monthly_day(tpl) if tpl.repeat_type == REPEAT_MONTHLY else None
     # 拆分段时要用到「上一次 / 下一次发生日」，单双周得按同一个周次口径算
     periods = list_semester_periods(db, student_id)
 
@@ -741,6 +775,7 @@ def update_schedule(
         if prev_occ is None:
             # 前面没有别的发生日：原模板整条让给后半段；后面也没有就干脆删掉
             if has_tail:
+                tpl.repeat_month_day = original_month_day
                 tpl.start_time = datetime.combine(next_occ, original_start_time)
                 tpl.end_time = datetime.combine(next_occ, original_end_time)
                 tpl.repeat_end_date = original_end
@@ -758,6 +793,7 @@ def update_schedule(
                     source_type=tpl.source_type, source_batch_id=tpl.source_batch_id,
                     created_by=tpl.created_by,
                     source_series_id=tpl.source_series_id,  # 后半段同属一条原始日程
+                    repeat_month_day=original_month_day,
                 )
 
         db.flush()
@@ -776,12 +812,14 @@ def update_schedule(
             new_data["repeat_type"] = tpl.repeat_type
         if "repeat_end_date" not in update_data or update_data["repeat_end_date"] is None:
             new_data["repeat_end_date"] = original_end
+        month_day = original_month_day if new_data["start_time"].date() == instance_date else None
 
         create_schedule(
             db, student_id=student_id, data=new_data,
             source_type=tpl.source_type, source_batch_id=tpl.source_batch_id,
             created_by=tpl.created_by,
             source_series_id=tpl.source_series_id,  # 后半段同属一条原始日程
+            repeat_month_day=month_day,
         )
 
         # 原模板缩短到前一天
@@ -841,6 +879,7 @@ def delete_schedule(
         original_start_date = tpl.start_time.date()
         start_time = tpl.start_time.time()
         end_time = tpl.end_time.time()
+        original_month_day = _monthly_day(tpl) if tpl.repeat_type == REPEAT_MONTHLY else None
         # 单双周的发生日按学期周次算，拆分时前后段也要用同一个口径
         periods = list_semester_periods(db, student_id)
 
@@ -857,6 +896,7 @@ def delete_schedule(
             db.delete(tpl)
         elif is_first:
             # 是第一次：起始跳到下一次
+            tpl.repeat_month_day = original_month_day
             tpl.start_time = datetime.combine(next_occ, start_time)
             tpl.end_time = datetime.combine(next_occ, end_time)
         elif is_last:
@@ -896,6 +936,7 @@ def delete_schedule(
                 source_type=tpl.source_type, source_batch_id=tpl.source_batch_id,
                 created_by=tpl.created_by,
                 source_series_id=tpl.source_series_id,  # 后半段同属一条原始日程
+                repeat_month_day=original_month_day,
             )
 
         db.flush()
