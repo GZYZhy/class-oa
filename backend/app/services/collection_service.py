@@ -291,6 +291,152 @@ def question_file_limit(question: CollectionQuestion) -> int:
     return question.max_files or (IMAGE_MAX_FILES if question.qtype == QTYPE_IMAGE else FILE_MAX_FILES)
 
 
+# ---------- 题目显示条件（显隐逻辑） ----------
+
+# 每种触发题型允许的运算符；文本/图片/附件/评分只做「有内容 / 空」二元判断
+VISIBLE_IF_OPS = {
+    QTYPE_SINGLE: ("selected", "not_selected"),
+    QTYPE_MULTIPLE: ("any", "all", "none"),
+    QTYPE_CONFIRM: ("checked", "unchecked"),
+    QTYPE_SHORT_TEXT: ("filled", "empty"),
+    QTYPE_LONG_TEXT: ("filled", "empty"),
+    QTYPE_IMAGE: ("filled", "empty"),
+    QTYPE_FILE: ("filled", "empty"),
+    QTYPE_RATING: ("filled", "empty"),
+}
+
+
+def parse_visible_if(raw) -> dict | None:
+    """解析存在题上的显示条件 JSON；读不出来或形状不对就当没有条件（始终显示）"""
+    if not raw:
+        return None
+    try:
+        value = json.loads(raw) if isinstance(raw, str) else raw
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(value, dict):
+        return None
+    question_index = value.get("question_index")
+    op = value.get("op")
+    values = value.get("values")
+    if (
+        not isinstance(question_index, int)
+        or isinstance(question_index, bool)
+        or not isinstance(op, str)
+        or not isinstance(values, list)
+    ):
+        return None
+    return {
+        "question_index": question_index,
+        "op": op,
+        "values": [
+            item for item in values if isinstance(item, int) and not isinstance(item, bool)
+        ],
+    }
+
+
+def _answer_choice_list(answer) -> list[int]:
+    """兼容 ORM CollectionAnswer（choices 是 JSON 串）和提交入参（choices 是 list）"""
+    if answer is None:
+        return []
+    value = getattr(answer, "choices", None)
+    if isinstance(value, str):
+        try:
+            value = json.loads(value or "")
+        except (ValueError, TypeError):
+            return []
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, int) and not isinstance(item, bool)]
+
+
+def _answer_text_value(answer) -> str:
+    if answer is None:
+        return ""
+    value = getattr(answer, "text_value", None)
+    if value is None:
+        value = getattr(answer, "text", "")
+    return str(value or "")
+
+
+def _answer_has_files(answer) -> bool:
+    if answer is None:
+        return False
+    value = getattr(answer, "files", None)
+    if isinstance(value, str):
+        try:
+            value = json.loads(value or "")
+        except (ValueError, TypeError):
+            return False
+    return isinstance(value, list) and len(value) > 0
+
+
+def evaluate_visible_if(cond: dict, source_question: CollectionQuestion, source_answer) -> bool:
+    """判断条件是否成立；source_answer 为空 = 触发题未答（或本身被隐藏）"""
+    qtype = source_question.qtype or QTYPE_SINGLE
+    op = cond.get("op")
+    values = [v for v in (cond.get("values") or []) if isinstance(v, int)]
+    if qtype == QTYPE_SINGLE:
+        choices = set(_answer_choice_list(source_answer))
+        picked = any(value in choices for value in values)
+        if op == "selected":
+            return picked
+        if op == "not_selected":
+            return not picked
+        return True
+    if qtype == QTYPE_MULTIPLE:
+        choices = set(_answer_choice_list(source_answer))
+        wanted = set(values)
+        if op == "any":
+            return bool(choices & wanted)
+        if op == "all":
+            return bool(wanted) and wanted.issubset(choices)
+        if op == "none":
+            return not (choices & wanted)
+        return True
+    if qtype == QTYPE_CONFIRM:
+        checked = 0 in _answer_choice_list(source_answer)
+        if op == "checked":
+            return checked
+        if op == "unchecked":
+            return not checked
+        return True
+    if op not in ("filled", "empty"):
+        return True
+    if qtype in TEXT_TYPES:
+        filled = bool(_answer_text_value(source_answer).strip())
+    elif qtype in UPLOAD_TYPES:
+        filled = _answer_has_files(source_answer)
+    elif qtype == QTYPE_RATING:
+        filled = source_answer is not None and getattr(source_answer, "rating", None) is not None
+    else:
+        filled = False
+    return filled if op == "filled" else not filled
+
+
+def visible_flags(questions: list[CollectionQuestion], answers_by_question: dict) -> list[bool]:
+    """按题目顺序算出每一道题当前是否显示（前端与后端同一套语义）
+
+    只允许条件引用前面的题目；若触发的题自己也被隐藏，它的答案按「未答」处理。
+    """
+    flags: list[bool] = []
+    for index, question in enumerate(questions):
+        cond = parse_visible_if(question.visible_if)
+        visible = True
+        if cond:
+            source_index = cond["question_index"]
+            if 0 <= source_index < index:
+                source_question = questions[source_index]
+                source_answer = (
+                    answers_by_question.get(source_question.id)
+                    if flags[source_index]
+                    else None
+                )
+                visible = evaluate_visible_if(cond, source_question, source_answer)
+        flags.append(visible)
+    return flags
+
+
 def question_payload(question: CollectionQuestion) -> dict:
     """题目的公开/作答定义：前端按 qtype 渲染、后端按同一份校验"""
     qtype = question.qtype or QTYPE_SINGLE
@@ -309,6 +455,7 @@ def question_payload(question: CollectionQuestion) -> dict:
         # 只对图片题有意义：附件题传的是 PDF/压缩包，没有「拍照提亮」这回事
         "whiten_mode": (question.whiten_mode or "off") if qtype == QTYPE_IMAGE else "off",
         "camera_only": bool(question.camera_only) if qtype == QTYPE_IMAGE else False,
+        "visible_if": parse_visible_if(question.visible_if),
     }
 
 
@@ -716,6 +863,11 @@ def duration_stats(db: Session, collection: Collection) -> dict:
 def statistics(db: Session, collection: Collection) -> list[dict]:
     """聚合统计：选择题给选项票数，评分给 1–5 分布，文本/图片只给份数"""
     questions = questions_of(db, collection.id)
+    submissions = (
+        db.query(CollectionSubmission.id)
+        .filter(CollectionSubmission.collection_id == collection.id)
+        .all()
+    )
     answers = (
         db.query(CollectionAnswer)
         .join(CollectionSubmission, CollectionSubmission.id == CollectionAnswer.submission_id)
@@ -723,18 +875,30 @@ def statistics(db: Session, collection: Collection) -> list[dict]:
         .all()
     )
     by_question: dict[int, list[CollectionAnswer]] = {}
+    by_submission: dict[int, dict[int, CollectionAnswer]] = {}
     for answer in answers:
         by_question.setdefault(answer.question_id, []).append(answer)
+        by_submission.setdefault(answer.submission_id, {})[answer.question_id] = answer
+
+    # 有显示条件的题，不是每份答卷都看得到：可见份数用于说明分母
+    visible_counts = [0] * len(questions)
+    for (submission_id,) in submissions:
+        flags = visible_flags(questions, by_submission.get(submission_id, {}))
+        for index, visible in enumerate(flags):
+            if visible:
+                visible_counts[index] += 1
 
     result = []
-    for question in questions:
+    for question_index, question in enumerate(questions):
         qtype = question.qtype or QTYPE_SINGLE
         items = by_question.get(question.id, [])
         entry = {
             "question_id": question.id,
             "title": question.title or "",
             "qtype": qtype,
+            "visible_count": visible_counts[question_index],
             "answered_count": len(items),
+            "visible_if": parse_visible_if(question.visible_if),
         }
         if qtype in CHOICE_TYPES:
             options = question_options(question)

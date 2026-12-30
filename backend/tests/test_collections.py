@@ -1309,3 +1309,208 @@ def test_response_file_hash_rejects_watermarked_pdf(cb):
     assert cb.client.get(
         f"/api/collections/{cid}/responses/{response_id}/files/0/hash"
     ).status_code == 404
+
+
+# ---------- 题目显示条件（显隐逻辑） ----------
+
+def _cond(index, op, values=None):
+    return {"question_index": index, "op": op, "values": values or []}
+
+
+def test_visible_if_validation_and_detail(cb):
+    """条件只能引用前面的题，运算符和选项必须合法；详情原样返回"""
+    good = _create(
+        cb,
+        questions=[
+            _q("single", "是否参加", options=["参加", "不参加"]),
+            {
+                **_q("short_text", "原因"),
+                "visible_if": _cond(0, "selected", [0]),
+            },
+        ],
+    )
+    detail = cb.client.get(f"/api/collections/{good['id']}").json()
+    assert detail["questions"][1]["visible_if"] == _cond(0, "selected", [0])
+
+    bad_cases = [
+        # 第一题不能有显示条件
+        [{**_q("short_text", "题"), "visible_if": _cond(0, "filled")}],
+        [
+            _q("single", "题", options=["a", "b"]),
+            {**_q("short_text", "后题"), "visible_if": _cond(1, "filled")},
+        ],
+        [
+            _q("single", "题", options=["a", "b"]),
+            {**_q("short_text", "后题"), "visible_if": _cond(0, "any", [0])},
+        ],
+        [
+            _q("single", "题", options=["a", "b"]),
+            {**_q("short_text", "后题"), "visible_if": _cond(0, "selected", [0, 1])},
+        ],
+        [
+            _q("single", "题", options=["a", "b"]),
+            {**_q("short_text", "后题"), "visible_if": _cond(0, "selected", [2])},
+        ],
+        [
+            _q("short_text", "题"),
+            {**_q("short_text", "后题"), "visible_if": _cond(0, "filled", [0])},
+        ],
+        [
+            _q("confirm", "确认"),
+            {**_q("short_text", "后题"), "visible_if": _cond(0, "checked", [0])},
+        ],
+    ]
+    for questions in bad_cases:
+        r = cb.client.post("/api/collections", json=_body(questions=questions))
+        assert r.status_code == 400, (questions, r.text)
+
+
+def test_visible_if_filters_required_and_hidden_answers(cb):
+    """隐藏题不校验必答；隐藏题就算前端传了答案也不入库；统计给出可见份数"""
+    collection = _create(
+        cb,
+        submit_quota=5,
+        questions=[
+            _q("single", "选择", options=["A", "B"]),
+            {
+                **_q("short_text", "补充", required=True),
+                "visible_if": _cond(0, "selected", [0]),
+            },
+            {
+                **_q("image", "传图", required=True),
+                "visible_if": _cond(1, "filled"),
+            },
+            {
+                **_q("file", "传附件", required=False),
+                "visible_if": _cond(2, "filled"),
+            },
+        ],
+    )
+    cid = collection["id"]
+    q0, q1, q2, q3 = [item["id"] for item in collection["questions"]]
+
+    _login(cb, VOTER, VOTER_PW)
+    # 选 B：第 2~4 题隐藏，必答不生效；硬塞第 2 题答案也会被丢掉
+    r = _submit(cb, cid, [
+        {"question_id": q0, "choices": [1]},
+        {"question_id": q1, "text": "隐藏题的答案不该入库"},
+    ])
+    assert r.status_code == 200, r.text
+    my = cb.client.get(f"/api/collections/share/{collection['share_token']}/info").json()["my_responses"][0]
+    assert [answer["question_id"] for answer in my["answers"]] == [q0]
+
+    # 选 A：第 2 题显示且必答，没填会报错
+    r = _submit(cb, cid, [{"question_id": q0, "choices": [0]}])
+    assert r.status_code == 400 and "第 2 题是必答题" in r.json()["detail"]
+
+    # 填第 2 题后，第 3 题（图片）显示且必答；上传图片后提交成功
+    image_token = cb.client.post(
+        f"/api/collections/{cid}/files",
+        files={"file": ("照片.png", PNG, "image/png")},
+    ).json()["token"]
+    r = _submit(cb, cid, [
+        {"question_id": q0, "choices": [0]},
+        {"question_id": q1, "text": "有内容"},
+        {"question_id": q2, "files": [image_token]},
+    ])
+    assert r.status_code == 200, r.text
+    latest = cb.client.get(f"/api/collections/share/{collection['share_token']}/info").json()["my_responses"][-1]
+    assert [answer["question_id"] for answer in latest["answers"]] == [q0, q1, q2]
+
+    _login(cb, CREATOR, CREATOR_PW)
+    stats = {
+        item["question_id"]: item
+        for item in cb.client.get(f"/api/collections/{cid}/statistics").json()["items"]
+    }
+    assert stats[q0]["visible_count"] == 2 and stats[q0]["answered_count"] == 2
+    assert stats[q1]["visible_count"] == 1 and stats[q1]["answered_count"] == 1
+    assert stats[q2]["visible_count"] == 1 and stats[q2]["answered_count"] == 1
+    assert stats[q3]["visible_count"] == 1 and stats[q3]["answered_count"] == 0
+    assert stats[q1]["visible_if"] == _cond(0, "selected", [0])
+
+
+def test_visible_if_multiple_and_confirm(cb):
+    """多选题的 any / none 与确认题的 checked / unchecked 条件"""
+    collection = _create(
+        cb,
+        submit_quota=5,
+        questions=[
+            _q("multiple", "多选", options=["甲", "乙", "丙"]),
+            {
+                **_q("confirm", "确认", required=False),
+                "visible_if": _cond(0, "any", [0]),
+            },
+            {
+                **_q("short_text", "确认后必答", required=True),
+                "visible_if": _cond(1, "checked"),
+            },
+            {
+                **_q("short_text", "都没选时显示", required=True),
+                "visible_if": _cond(0, "none", [0, 1]),
+            },
+        ],
+    )
+    cid = collection["id"]
+    q0, q1, q2, q3 = [item["id"] for item in collection["questions"]]
+    _login(cb, VOTER, VOTER_PW)
+
+    # 选甲：第 2 题显示；不勾确认则第 3 题隐藏，第 4 题也隐藏 → 只答了第 1 题
+    r = _submit(cb, cid, [{"question_id": q0, "choices": [0]}])
+    assert r.status_code == 200, r.text
+
+    # 勾了确认：第 3 题显示且必答
+    r = _submit(cb, cid, [
+        {"question_id": q0, "choices": [0]},
+        {"question_id": q1, "choices": [0]},
+    ])
+    assert r.status_code == 400 and "第 3 题是必答题" in r.json()["detail"]
+
+    # 选丙：第 2/3 题隐藏，第 4 题（none [甲,乙]）显示且必答
+    r = _submit(cb, cid, [{"question_id": q0, "choices": [2]}])
+    assert r.status_code == 400 and "第 4 题是必答题" in r.json()["detail"]
+    r = _submit(cb, cid, [
+        {"question_id": q0, "choices": [2]},
+        {"question_id": q3, "text": "只选丙"},
+    ])
+    assert r.status_code == 200, r.text
+
+
+def test_visible_if_condition_matrix():
+    """各题型运算符的求值矩阵（和前端 utils/collection.js 同一套语义）"""
+    from types import SimpleNamespace
+
+    from app.services.collection_service import evaluate_visible_if
+
+    def q(qtype):
+        return SimpleNamespace(qtype=qtype)
+
+    def a(choices=(), text="", rating=None, files=None):
+        return SimpleNamespace(choices=list(choices), text=text, text_value=text,
+                               rating=rating, files=files or [])
+
+    cond = lambda op, values=None: {"op": op, "values": values or []}
+    # 单选：选中 / 没有选中；未答按没有选中
+    assert evaluate_visible_if(cond("selected", [0]), q("single"), a([0]))
+    assert not evaluate_visible_if(cond("selected", [0]), q("single"), a([1]))
+    assert not evaluate_visible_if(cond("selected", [0]), q("single"), None)
+    assert evaluate_visible_if(cond("not_selected", [0]), q("single"), a([1]))
+    assert evaluate_visible_if(cond("not_selected", [0]), q("single"), None)
+    # 多选：任一 / 全部 / 一项都没选
+    assert evaluate_visible_if(cond("any", [1, 2]), q("multiple"), a([0, 2]))
+    assert not evaluate_visible_if(cond("any", [1]), q("multiple"), a([0, 2]))
+    assert evaluate_visible_if(cond("all", [0, 2]), q("multiple"), a([0, 2]))
+    assert not evaluate_visible_if(cond("all", [0, 1]), q("multiple"), a([0, 2]))
+    assert evaluate_visible_if(cond("none", [1]), q("multiple"), a([0, 2]))
+    assert not evaluate_visible_if(cond("none", [2]), q("multiple"), a([0, 2]))
+    # 确认题：已勾选 / 未勾选
+    assert evaluate_visible_if(cond("checked"), q("confirm"), a([0]))
+    assert not evaluate_visible_if(cond("checked"), q("confirm"), a([]))
+    assert evaluate_visible_if(cond("unchecked"), q("confirm"), None)
+    # 文本 / 图片 / 附件 / 评分：二元「有内容 / 空」
+    assert evaluate_visible_if(cond("filled"), q("short_text"), a(text="有字"))
+    assert not evaluate_visible_if(cond("filled"), q("short_text"), a(text="  "))
+    assert evaluate_visible_if(cond("empty"), q("short_text"), a(text=" "))
+    assert evaluate_visible_if(cond("filled"), q("image"), a(files=["t1"]))
+    assert evaluate_visible_if(cond("empty"), q("file"), None)
+    assert evaluate_visible_if(cond("filled"), q("rating"), a(rating=3))
+    assert evaluate_visible_if(cond("empty"), q("rating"), a(rating=None))

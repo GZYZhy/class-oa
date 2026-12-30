@@ -260,7 +260,12 @@
                 <el-tag size="small" type="info" effect="plain">
                   {{ QUESTION_TYPE_LABEL[item.qtype] || item.qtype }}
                 </el-tag>
-                <span class="cr-sub">{{ item.answered_count }} 份已答</span>
+                <span class="cr-sub">
+                  <template v-if="item.visible_count != null && item.visible_count !== item.answered_count">
+                    {{ item.visible_count }} 份可见 ·
+                  </template>
+                  {{ item.answered_count }} 份已答
+                </span>
               </div>
 
               <template v-if="CHOICE_TYPES.has(item.qtype)">

@@ -152,6 +152,10 @@ class CollectionQuestion(Base):
         Boolean, nullable=False, default=False, server_default=text("0"),
         comment="图片题是否只允许现场拍摄（禁用相册，电脑端走摄像头）",
     )
+    # 显示条件 JSON：{"question_index": 0, "op": "selected", "values": [1]}
+    # question_index 是题目列表里的 0 基下标，只能引用排在它前面的题目；
+    # 空串 = 始终显示（老题与没设条件的题都走这条）
+    visible_if = Column(Text, default="", comment="显示条件 JSON，空=始终显示")
 
 
 class CollectionSubmission(Base):

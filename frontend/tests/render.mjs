@@ -6428,6 +6428,92 @@ console.log('\n▶ 投票收集：双 Tab、七种题型、本人答卷与撤回
   check(oldCollection.questions[0].options[0] === '甲', '复制的是深拷贝，接着改不会动到旧收集')
   check(questionsFromCollection({ questions: [] }).length === 1, '旧收集没有题时回一道空题')
 
+  // ---------- 题目显示条件（显隐逻辑） ----------
+  const { visibleQuestionFlags, evaluateVisibleIf, visibleIfOpLabel } =
+    await server.ssrLoadModule('/src/utils/collection.js')
+  const logicQuestions = [
+    { id: 1, qtype: 'single', options: ['参加', '不参加'] },
+    { id: 2, qtype: 'short_text' },
+    { id: 3, qtype: 'image' },
+    { id: 4, qtype: 'file' },
+    { id: 5, qtype: 'rating' },
+    { id: 6, qtype: 'multiple', options: ['甲', '乙', '丙'] },
+    { id: 7, qtype: 'confirm' }
+  ]
+  const logicValues = { 1: 0, 2: '有字', 3: [{ token: 't1' }], 4: [], 5: null, 6: [0, 2], 7: true }
+  check(evaluateVisibleIf({ question_index: 0, op: 'selected', values: [0] }, logicQuestions[0], 0) &&
+    !evaluateVisibleIf({ question_index: 0, op: 'selected', values: [0] }, logicQuestions[0], 1) &&
+    evaluateVisibleIf({ question_index: 0, op: 'not_selected', values: [0] }, logicQuestions[0], null),
+  '单选题条件：选中/没有选中；未答按「没有选中」')
+  check(evaluateVisibleIf({ question_index: 0, op: 'any', values: [1, 2] }, logicQuestions[5], [0, 2]) &&
+    evaluateVisibleIf({ question_index: 0, op: 'all', values: [0, 2] }, logicQuestions[5], [0, 2]) &&
+    !evaluateVisibleIf({ question_index: 0, op: 'all', values: [0, 1] }, logicQuestions[5], [0, 2]) &&
+    evaluateVisibleIf({ question_index: 0, op: 'none', values: [1] }, logicQuestions[5], [0, 2]),
+  '多选题条件：任一 / 全部 / 一项都没选')
+  check(evaluateVisibleIf({ question_index: 0, op: 'checked' }, logicQuestions[6], true) &&
+    evaluateVisibleIf({ question_index: 0, op: 'unchecked' }, logicQuestions[6], false),
+  '确认题条件：已勾选 / 未勾选')
+  check(evaluateVisibleIf({ question_index: 0, op: 'filled' }, logicQuestions[1], '有字') &&
+    evaluateVisibleIf({ question_index: 0, op: 'empty' }, logicQuestions[1], '   ') &&
+    evaluateVisibleIf({ question_index: 0, op: 'filled' }, logicQuestions[2], [{ token: 'x' }]) &&
+    evaluateVisibleIf({ question_index: 0, op: 'empty' }, logicQuestions[2], [{ token: '' }]) &&
+    evaluateVisibleIf({ question_index: 0, op: 'empty' }, logicQuestions[3], []) &&
+    evaluateVisibleIf({ question_index: 0, op: 'filled' }, logicQuestions[4], 4) &&
+    evaluateVisibleIf({ question_index: 0, op: 'empty' }, logicQuestions[4], null),
+  '文本/图片/附件/评分只做二元的「有内容 / 空」判断')
+  check(visibleIfOpLabel('short_text', 'filled') === '有文字' &&
+    visibleIfOpLabel('short_text', 'empty') === '无字空白' &&
+    visibleIfOpLabel('image', 'filled') === '有图片上传' &&
+    visibleIfOpLabel('file', 'filled') === '有附件上传',
+  '文本/上传题的条件下拉文案区分有字、空白、有附件')
+  const chainQuestions = [
+    { id: 1, qtype: 'single', options: ['A', 'B'] },
+    {
+      id: 2,
+      qtype: 'short_text',
+      visible_if: { question_index: 0, op: 'selected', values: [0] }
+    },
+    {
+      id: 3,
+      qtype: 'short_text',
+      visible_if: { question_index: 1, op: 'filled', values: [] }
+    }
+  ]
+  const chainFlags = visibleQuestionFlags(chainQuestions, (q) => ({ 1: 0, 2: '', 3: '' })[q.id])
+  check(chainFlags[0] === true && chainFlags[1] === true && chainFlags[2] === false,
+    '显示条件按顺序求值：触发题没填，后续题目继续隐藏')
+  const hiddenTriggerFlags = visibleQuestionFlags(chainQuestions, (q) => ({ 1: 1, 2: '残留', 3: '' })[q.id])
+  check(hiddenTriggerFlags[1] === false && hiddenTriggerFlags[2] === false,
+    '触发题本身被隐藏时，它残留的草稿不算数')
+  const logicCopy = questionsFromCollection({
+    questions: [
+      { title: 'Q1', qtype: 'single', options: ['a', 'b'] },
+      {
+        title: 'Q2',
+        qtype: 'short_text',
+        visible_if: { question_index: 0, op: 'selected', values: [1] }
+      }
+    ]
+  })
+  check(logicCopy[1].visible_if.question_index === 0 &&
+    logicCopy[1].visible_if.op === 'selected' &&
+    logicCopy[1].visible_if.values[0] === 1,
+  '复用旧卷时显示条件一起复制')
+  logicCopy[1].visible_if.values[0] = 9
+  check(logicCopy[1].visible_if.values[0] === 9, '复制的是深拷贝，改条件不动原数据')
+  check(dlgSrc.includes('显示条件') && dlgSrc.includes('onVisibleSourceChange') &&
+    dlgSrc.includes('visible_if: question.visible_if') &&
+    dlgSrc.includes('function removeQuestion') && dlgSrc.includes('function removeOption'),
+  '出题弹窗可配置显示条件，删题/删选项会同步清理引用')
+  const logicBallotSrc = src('/src/components/CollectBallot.vue')
+  check(logicBallotSrc.includes('visibleQuestionFlags') && logicBallotSrc.includes('visibleQuestions') &&
+    /if \(flags\[index\] === false\) continue/.test(logicBallotSrc) &&
+    logicBallotSrc.includes('buildAnswers(flags)'),
+  '答题页只渲染、校验并提交当前显示的题目')
+  const logicAnswersSrc = src('/src/components/CollectionAnswers.vue')
+  check(logicAnswersSrc.includes('visibleQuestionFlags') && logicAnswersSrc.includes('visibleQuestions'),
+    '答卷回显也按当时的答案还原显示条件')
+
   check(dlgSrc.includes('从之前的收集复制题目（可选）') &&
     dlgSrc.includes('可填写范围也会一起复制'), '收集出卷里有复用入口，并说明范围也会复制')
   check(/getCollections\(\{ page: 1, page_size: 100 \}\)/.test(dlgSrc),

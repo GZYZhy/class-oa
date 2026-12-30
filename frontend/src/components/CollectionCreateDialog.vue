@@ -197,7 +197,7 @@
             v-model="question.qtype"
             style="width: 140px;"
             :disabled="structuralLocked"
-            @change="onTypeChange(question)"
+            @change="onTypeChange(question, index)"
           >
             <el-option
               v-for="type in QUESTION_TYPES"
@@ -252,7 +252,7 @@
               link
               type="danger"
               :disabled="structuralLocked || question.options.length <= 2"
-              @click="question.options.splice(oi, 1)"
+              @click="removeOption(index, oi)"
             >
               删除
             </el-button>
@@ -279,6 +279,81 @@
           </div>
         </template>
         <div v-else class="cc-tip">{{ typeHint(question) }}</div>
+
+        <!-- 显示条件：只能引用前面的题；不选就是始终显示 -->
+        <div v-if="index > 0" class="cc-logic">
+          <span class="cc-logic-label">显示条件</span>
+          <el-select
+            :model-value="question.visible_if ? question.visible_if.question_index : null"
+            clearable
+            placeholder="始终显示"
+            size="small"
+            :disabled="structuralLocked"
+            class="cc-logic-source"
+            @change="(value) => onVisibleSourceChange(question, index, value)"
+          >
+            <el-option
+              v-for="src in logicSourceOptions(index)"
+              :key="src.index"
+              :label="`第 ${src.index + 1} 题：${questionShortTitle(src.question, src.index)}`"
+              :value="src.index"
+            />
+          </el-select>
+          <template v-if="question.visible_if && sourceQuestion(question)">
+            <span class="cc-inline-tip">当该题</span>
+            <el-select
+              v-model="question.visible_if.op"
+              size="small"
+              :disabled="structuralLocked"
+              class="cc-logic-op"
+            >
+              <el-option
+                v-for="op in opsForSource(question)"
+                :key="op"
+                :label="visibleIfOpLabel(sourceQuestion(question).qtype, op)"
+                :value="op"
+              />
+            </el-select>
+            <template v-if="isChoiceSource(question)">
+              <span class="cc-inline-tip">时</span>
+              <el-select
+                v-if="sourceQuestion(question).qtype === 'single'"
+                :model-value="question.visible_if.values[0]"
+                size="small"
+                :disabled="structuralLocked"
+                class="cc-logic-values"
+                @update:model-value="(value) => (question.visible_if.values = [value])"
+              >
+                <el-option
+                  v-for="(option, oi) in sourceQuestion(question).options"
+                  :key="oi"
+                  :label="`${letters[oi]}. ${option || '未填选项'}`"
+                  :value="oi"
+                />
+              </el-select>
+              <el-select
+                v-else
+                :model-value="question.visible_if.values"
+                multiple
+                collapse-tags
+                collapse-tags-tooltip
+                size="small"
+                :disabled="structuralLocked"
+                class="cc-logic-values"
+                @update:model-value="(value) => (question.visible_if.values = value)"
+              >
+                <el-option
+                  v-for="(option, oi) in sourceQuestion(question).options"
+                  :key="oi"
+                  :label="`${letters[oi]}. ${option || '未填选项'}`"
+                  :value="oi"
+                />
+              </el-select>
+            </template>
+            <span class="cc-inline-tip">才显示本题</span>
+          </template>
+          <span v-else class="cc-inline-tip">不设置则始终显示</span>
+        </div>
       </div>
       <el-button
         :disabled="structuralLocked || form.questions.length >= 50"
@@ -317,11 +392,13 @@ import {
   CHOICE_TYPES,
   UPLOAD_TYPES,
   QUESTION_TYPES,
+  VISIBLE_IF_OPS,
   blankForm,
   blankQuestion,
   formFromCollection,
   hasQuestionContent,
-  questionsFromCollection
+  questionsFromCollection,
+  visibleIfOpLabel
 } from '@/utils/collection'
 import { isLeagueMember, scopeFromRows } from '@/utils/roster'
 import StudentBatchInput from '@/components/StudentBatchInput.vue'
@@ -501,7 +578,7 @@ async function reuseQuestions(id) {
   }
 }
 
-function onTypeChange(question) {
+function onTypeChange(question, index = form.questions.indexOf(question)) {
   if (CHOICE_TYPES.has(question.qtype)) {
     if (!question.options?.length) question.options = ['', '']
     question.max_choices = Math.min(Math.max(question.max_choices || 2, 2), question.options.length)
@@ -509,6 +586,85 @@ function onTypeChange(question) {
     question.options = []
     question.max_choices = 1
   }
+  // 题型变了，引用它的显示条件的运算符/选项都可能失效，直接清掉更清楚
+  form.questions.forEach((target, targetIndex) => {
+    if (targetIndex > index && target.visible_if?.question_index === index) {
+      target.visible_if = null
+    }
+  })
+}
+
+// ---------- 题目显示条件 ----------
+
+function questionShortTitle(question, index) {
+  const title = (question?.title || '').trim()
+  if (!title) return `第 ${index + 1} 题`
+  return title.length > 16 ? `${title.slice(0, 16)}…` : title
+}
+
+function logicSourceOptions(index) {
+  return form.questions.slice(0, index).map((question, sourceIndex) => ({
+    index: sourceIndex,
+    question
+  }))
+}
+
+function sourceQuestion(question) {
+  const index = question?.visible_if?.question_index
+  return Number.isInteger(index) ? form.questions[index] || null : null
+}
+
+function opsForSource(question) {
+  const source = sourceQuestion(question)
+  return source ? VISIBLE_IF_OPS[source.qtype] || [] : []
+}
+
+function isChoiceSource(question) {
+  const source = sourceQuestion(question)
+  return !!source && CHOICE_TYPES.has(source.qtype)
+}
+
+function onVisibleSourceChange(question, index, sourceIndex) {
+  if (sourceIndex === null || sourceIndex === undefined || sourceIndex === '') {
+    question.visible_if = null
+    return
+  }
+  if (sourceIndex >= index) {
+    question.visible_if = null
+    return
+  }
+  const source = form.questions[sourceIndex]
+  const op = (VISIBLE_IF_OPS[source?.qtype] || [])[0] || 'filled'
+  const values = CHOICE_TYPES.has(source?.qtype) ? [0] : []
+  question.visible_if = { question_index: sourceIndex, op, values }
+}
+
+function removeQuestion(index) {
+  form.questions.splice(index, 1)
+  form.questions.forEach((question) => {
+    const cond = question.visible_if
+    if (!cond) return
+    if (cond.question_index === index) {
+      question.visible_if = null
+    } else if (cond.question_index > index) {
+      cond.question_index -= 1
+    }
+  })
+}
+
+function removeOption(questionIndex, optionIndex) {
+  const question = form.questions[questionIndex]
+  question.options.splice(optionIndex, 1)
+  if (!CHOICE_TYPES.has(question.qtype)) return
+  // 引用这道题选项的条件里，被删的下标同步移除、后面的下标前移
+  form.questions.forEach((target, targetIndex) => {
+    if (targetIndex <= questionIndex || target.visible_if?.question_index !== questionIndex) return
+    const values = target.visible_if.values || []
+    target.visible_if.values = values
+      .filter((value) => value !== optionIndex)
+      .map((value) => (value > optionIndex ? value - 1 : value))
+    if (!target.visible_if.values.length) target.visible_if = null
+  })
 }
 
 function typeHint(question) {
@@ -543,7 +699,14 @@ function buildQuestions() {
           ? Math.min(question.max_choices || 2, question.options.length)
           : choice
             ? 1
-            : null
+            : null,
+      visible_if: question.visible_if
+        ? {
+            question_index: question.visible_if.question_index,
+            op: question.visible_if.op,
+            values: [...(question.visible_if.values || [])]
+          }
+        : null
     }
   })
 }
@@ -568,6 +731,26 @@ function firstError() {
       if (new Set(options).size !== options.length) return `第 ${i + 1} 题有重复的选项`
       if (question.qtype === 'multiple' && (question.max_choices || 0) > options.length) {
         return `第 ${i + 1} 题的「最多选几项」不能超过选项数`
+      }
+    }
+    const cond = question.visible_if
+    if (cond) {
+      if (!Number.isInteger(cond.question_index) || cond.question_index < 0 || cond.question_index >= i) {
+        return `第 ${i + 1} 题的显示条件只能引用它前面的题目`
+      }
+      const source = form.questions[cond.question_index]
+      if (!(VISIBLE_IF_OPS[source.qtype] || []).includes(cond.op)) {
+        return `第 ${i + 1} 题的显示条件与第 ${cond.question_index + 1} 题的题型不匹配`
+      }
+      if (CHOICE_TYPES.has(source.qtype)) {
+        const values = cond.values || []
+        if (!values.length) return `第 ${i + 1} 题请选择显示条件的选项`
+        if (source.qtype === 'single' && values.length !== 1) {
+          return `第 ${i + 1} 题的显示条件只能选一个选项`
+        }
+        if (values.some((value) => !Number.isInteger(value) || value < 0 || value >= source.options.length)) {
+          return `第 ${i + 1} 题的显示条件引用了不存在的选项`
+        }
       }
     }
   }
@@ -765,4 +948,32 @@ defineExpose({ open, openForEdit })
 .cc-upload-switches { flex-wrap: wrap; gap: 12px 28px; }
 .cc-upload-toggle { gap: 12px; }
 .cc-upload-toggle label { cursor: pointer; }
+.cc-logic {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: var(--el-fill-color-lighter);
+}
+
+.cc-logic-label {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.cc-logic-source {
+  width: 190px;
+}
+
+.cc-logic-op {
+  width: 130px;
+}
+
+.cc-logic-values {
+  min-width: 140px;
+  max-width: 260px;
+}
 </style>

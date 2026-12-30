@@ -8,7 +8,7 @@
 -->
 <template>
   <div class="cb">
-    <div v-for="(q, index) in collection.questions" :key="q.id" class="cb-q">
+    <div v-for="({ q, index }) in visibleQuestions" :key="q.id" class="cb-q">
       <div class="cb-q-title">
         <span class="question-stem">
           {{ index + 1 }}. <span v-html="renderQuestionStem(q.title)"></span>
@@ -148,7 +148,7 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { uploadCollectionFile } from '@/api/collection'
 import CameraCaptureDialog from '@/components/CameraCaptureDialog.vue'
@@ -164,7 +164,8 @@ import {
   RATING_MAX,
   RATING_MIN,
   TEXT_LIMITS,
-  UPLOAD_TYPES
+  UPLOAD_TYPES,
+  visibleQuestionFlags
 } from '@/utils/collection'
 import { POLL_LETTERS as letters } from '@/utils/poll'
 import { renderQuestionStem } from '@/utils/markdown'
@@ -188,6 +189,16 @@ let stalePicker = null
 /** 电脑端摄像头弹窗；同一时刻只会有题目在拍，用 cameraQuestion 记住是哪个 */
 const cameraOpen = ref(false)
 let cameraQuestion = null
+
+/** 当前可见的题目；index 保留原题号，和后端错误提示/答卷展示一致 */
+const visibleFlags = computed(() =>
+  visibleQuestionFlags(props.collection?.questions || [], (question) => draft[question.id])
+)
+const visibleQuestions = computed(() =>
+  (props.collection?.questions || [])
+    .map((q, index) => ({ q, index }))
+    .filter(({ index }) => visibleFlags.value[index] !== false)
+)
 
 function blankValue(question) {
   if (question.qtype === 'single') return null
@@ -502,11 +513,12 @@ function isEmpty(question, value) {
   return !String(value || '').trim()
 }
 
-function buildAnswers() {
+function buildAnswers(flags = visibleFlags.value) {
   const answers = []
-  for (const question of props.collection.questions) {
+  ;(props.collection.questions || []).forEach((question, index) => {
+    if (flags[index] === false) return
     const value = draft[question.id]
-    if (isEmpty(question, value)) continue
+    if (isEmpty(question, value)) return
     if (question.qtype === 'confirm') {
       answers.push({ question_id: question.id, choices: value ? [0] : [] })
     } else if (question.qtype === 'single' || question.qtype === 'multiple') {
@@ -524,15 +536,17 @@ function buildAnswers() {
     } else {
       answers.push({ question_id: question.id, text: String(value).trim() })
     }
-  }
+  })
   return answers
 }
 
 async function handleSubmit() {
   if (props.submitting) return
   const questions = props.collection.questions || []
+  const flags = visibleFlags.value
 
   for (let index = 0; index < questions.length; index += 1) {
+    if (flags[index] === false) continue
     const question = questions[index]
     const value = draft[question.id]
     if (!question.required) continue
@@ -543,6 +557,7 @@ async function handleSubmit() {
 
   // 图片/附件必须先传出 token；有还在传或失败的，整卷先别交
   for (let index = 0; index < questions.length; index += 1) {
+    if (flags[index] === false) continue
     const question = questions[index]
     if (!UPLOAD_TYPES.has(question.qtype)) continue
     const entries = draft[question.id]
@@ -556,6 +571,7 @@ async function handleSubmit() {
   }
 
   for (let index = 0; index < questions.length; index += 1) {
+    if (flags[index] === false) continue
     const question = questions[index]
     if (question.qtype === 'multiple' && draft[question.id].length > (question.max_choices || 0)) {
       return ElMessage.warning(`第 ${index + 1} 题最多选 ${question.max_choices} 项`)
@@ -568,7 +584,7 @@ async function handleSubmit() {
     }
   }
 
-  const answers = buildAnswers()
+  const answers = buildAnswers(flags)
   if (!answers.length) return ElMessage.warning('至少填写一道题')
 
   const quota = props.collection.submit_quota || 1

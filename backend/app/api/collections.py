@@ -108,6 +108,7 @@ from ..services.collection_service import (
     TEXT_LIMITS,
     UPLOAD_TYPES,
     TEXT_TYPES,
+    VISIBLE_IF_OPS,
     WHITEN_MODES,
     can_manage,
     can_submit,
@@ -131,6 +132,7 @@ from ..services.collection_service import (
     scope_label,
     statistics,
     submission_payload,
+    visible_flags,
 )
 from ..services.list_filters import keyword_like
 from ..services.share_service import share_path
@@ -287,6 +289,57 @@ def _check_questions(items: list[CollectionQuestionIn]) -> list[dict]:
         else:
             whiten_mode, camera_only = "off", False
 
+        visible_if = None
+        cond = item.visible_if
+        if cond is not None:
+            if index == 1:
+                raise HTTPException(
+                    status_code=400, detail="第 1 题不能设置显示条件"
+                )
+            source_index = cond.question_index
+            if not 0 <= source_index < index - 1:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"第 {index} 题的显示条件只能引用它前面的题目",
+                )
+            source = normalized[source_index]
+            allowed_ops = VISIBLE_IF_OPS.get(source["qtype"], ())
+            op = (cond.op or "").strip()
+            if op not in allowed_ops:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"第 {index} 题的显示条件与第 {source_index + 1} 题的题型不匹配",
+                )
+            values = list(cond.values or [])
+            if len(set(values)) != len(values):
+                raise HTTPException(
+                    status_code=400, detail=f"第 {index} 题的显示条件有重复选项"
+                )
+            if source["qtype"] in CHOICE_TYPES:
+                if source["qtype"] == QTYPE_SINGLE and len(values) != 1:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"第 {index} 题的显示条件要选一个第 {source_index + 1} 题的选项",
+                    )
+                if not values or any(
+                    not 0 <= value < len(source["options"]) for value in values
+                ):
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"第 {index} 题的显示条件引用了不存在的选项",
+                    )
+                values = sorted(values)
+            elif values:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"第 {index} 题的显示条件不需要填写选项",
+                )
+            visible_if = {
+                "question_index": source_index,
+                "op": op,
+                "values": values,
+            }
+
         normalized.append(
             {
                 "title": title,
@@ -297,6 +350,7 @@ def _check_questions(items: list[CollectionQuestionIn]) -> list[dict]:
                 "max_files": (item.max_files or FILE_MAX_FILES) if qtype in UPLOAD_TYPES else None,
                 "whiten_mode": whiten_mode,
                 "camera_only": camera_only,
+                "visible_if": visible_if,
             }
         )
     return normalized
@@ -605,6 +659,11 @@ def create_collection(
                 max_files=question["max_files"],
                 whiten_mode=question["whiten_mode"],
                 camera_only=question["camera_only"],
+                visible_if=(
+                    json.dumps(question["visible_if"], ensure_ascii=False)
+                    if question["visible_if"]
+                    else ""
+                ),
             )
             for index, question in enumerate(questions)
         ]
@@ -734,6 +793,11 @@ def update_collection(
                     max_files=question["max_files"],
                     whiten_mode=question["whiten_mode"],
                     camera_only=question["camera_only"],
+                    visible_if=(
+                        json.dumps(question["visible_if"], ensure_ascii=False)
+                        if question["visible_if"]
+                        else ""
+                    ),
                 )
                 for index, question in enumerate(questions)
             ]
@@ -999,9 +1063,14 @@ def submit_response(
             raise HTTPException(status_code=400, detail="提交了不属于本场收集的题目")
         answers_by_question[answer.question_id] = answer
 
+    # 显隐逻辑：被隐藏的题跳过校验、答案也不入库；只允许引用前面的题，
+    # 所以按顺序一次算清即可（触发题自己也被隐藏时按未答处理）
+    visible = visible_flags(questions, answers_by_question)
     prepared = []
     any_answered = False
     for index, question in enumerate(questions, start=1):
+        if not visible[index - 1]:
+            continue
         qtype = question.qtype or QTYPE_SINGLE
         answer = answers_by_question.get(question.id)
         empty = _answer_is_empty(qtype, answer)

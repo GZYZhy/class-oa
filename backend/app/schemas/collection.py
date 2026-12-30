@@ -11,6 +11,18 @@ from pydantic import BaseModel, Field, field_validator
 
 # ---------- 出卷 ----------
 
+class CollectionVisibleIf(BaseModel):
+    question_index: int = Field(..., ge=0, description="条件题目下标（0 起，必须在本题之前）")
+    op: str = Field(
+        ...,
+        description=(
+            "条件：单选题 selected/not_selected；多选题 any/all/none；"
+            "确认题 checked/unchecked；文本/图片/附件/评分题 filled/empty"
+        ),
+    )
+    values: list[int] = Field(default_factory=list, description="选择题的选项下标")
+
+
 class CollectionQuestionIn(BaseModel):
     title: str = Field(..., max_length=500, description="题干")
     qtype: str = Field(
@@ -26,6 +38,9 @@ class CollectionQuestionIn(BaseModel):
     )
     camera_only: bool = Field(
         False, description="图片题是否只允许现场拍摄（禁用相册，电脑端走摄像头）"
+    )
+    visible_if: CollectionVisibleIf | None = Field(
+        None, description="显示条件；不传=始终显示"
     )
 
 
@@ -91,6 +106,7 @@ class CollectionQuestionResponse(BaseModel):
     max_files: int | None = None
     whiten_mode: str = "off"
     camera_only: bool = False
+    visible_if: CollectionVisibleIf | None = None
 
     @field_validator("whiten_mode", mode="before")
     @classmethod

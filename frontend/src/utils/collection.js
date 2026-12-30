@@ -29,6 +29,94 @@ export const UPLOAD_TYPES = new Set(['image', 'file'])
 export const TEXT_LIMITS = { short_text: 200, long_text: 2000 }
 export const RATING_MIN = 1
 export const RATING_MAX = 5
+
+/** 每类触发题允许的显示条件运算符（和后端 collection_service.VISIBLE_IF_OPS 一致） */
+export const VISIBLE_IF_OPS = {
+  single: ['selected', 'not_selected'],
+  multiple: ['any', 'all', 'none'],
+  confirm: ['checked', 'unchecked'],
+  short_text: ['filled', 'empty'],
+  long_text: ['filled', 'empty'],
+  image: ['filled', 'empty'],
+  file: ['filled', 'empty'],
+  rating: ['filled', 'empty']
+}
+
+/** 出题页条件下拉的文案；文本/上传题按题型说人话（有字/无字空白、有附件） */
+export function visibleIfOpLabel(qtype, op) {
+  if (op === 'selected') return '选中了'
+  if (op === 'not_selected') return '没有选中'
+  if (op === 'any') return '至少选中一项'
+  if (op === 'all') return '全部选中'
+  if (op === 'none') return '一项都没选中'
+  if (op === 'checked') return '已勾选'
+  if (op === 'unchecked') return '未勾选'
+  if (qtype === 'image') return op === 'filled' ? '有图片上传' : '没有图片上传'
+  if (qtype === 'file') return op === 'filled' ? '有附件上传' : '没有附件上传'
+  if (qtype === 'rating') return op === 'filled' ? '已评分' : '未评分'
+  return op === 'filled' ? '有文字' : '无字空白'
+}
+
+/** 题目是否在出题/答题时被条件隐藏；空值/未答按「未答」处理 */
+export function evaluateVisibleIf(cond, sourceQuestion, sourceValue) {
+  if (!cond || !sourceQuestion) return true
+  const qtype = sourceQuestion.qtype || 'single'
+  const values = Array.isArray(cond.values) ? cond.values : []
+  const op = cond.op
+  if (qtype === 'single') {
+    const picked = sourceValue === null || sourceValue === undefined || sourceValue === ''
+      ? []
+      : [Number(sourceValue)]
+    const match = values.some((value) => picked.includes(value))
+    return op === 'selected' ? match : op === 'not_selected' ? !match : true
+  }
+  if (qtype === 'multiple') {
+    const picked = Array.isArray(sourceValue) ? sourceValue : []
+    const wanted = values
+    if (op === 'any') return wanted.some((value) => picked.includes(value))
+    if (op === 'all') return wanted.length > 0 && wanted.every((value) => picked.includes(value))
+    if (op === 'none') return !wanted.some((value) => picked.includes(value))
+    return true
+  }
+  if (qtype === 'confirm') {
+    const checked = sourceValue === true
+    return op === 'checked' ? checked : op === 'unchecked' ? !checked : true
+  }
+  let filled = false
+  if (TEXT_TYPES.has(qtype)) {
+    filled = String(sourceValue ?? '').trim() !== ''
+  } else if (UPLOAD_TYPES.has(qtype)) {
+    filled = Array.isArray(sourceValue) && sourceValue.some((item) =>
+      typeof item === 'string' ? item.length > 0 : !!item?.token
+    )
+  } else if (qtype === 'rating') {
+    filled = sourceValue !== null && sourceValue !== undefined && sourceValue !== ''
+  }
+  if (op === 'filled') return filled
+  if (op === 'empty') return !filled
+  return true
+}
+
+/**
+ * 按题目顺序算每道题当前是否显示
+ *
+ * valueOf(question) 返回答题者的当前值（草稿或已提交答卷）；触发的题自己也被
+ * 隐藏时，它的值按未答处理 —— 和后端 collection_service.visible_flags 同一套口径。
+ */
+export function visibleQuestionFlags(questions, valueOf) {
+  const flags = []
+  ;(questions || []).forEach((question, index) => {
+    const cond = question?.visible_if
+    let visible = true
+    if (cond && Number.isInteger(cond.question_index) && cond.question_index >= 0 && cond.question_index < index) {
+      const sourceQuestion = questions[cond.question_index]
+      const sourceValue = flags[cond.question_index] ? valueOf?.(sourceQuestion) : undefined
+      visible = evaluateVisibleIf(cond, sourceQuestion, sourceValue)
+    }
+    flags.push(visible)
+  })
+  return flags
+}
 export const IMAGE_MAX_FILES = 3
 export const IMAGE_MAX_MB = 10
 
@@ -65,7 +153,8 @@ export function blankQuestion(type = 'single') {
     max_files: 3,
     // 只对图片题生效；附件题提交时会被后端归成 off（见 api/collections.py）
     whiten_mode: 'prompt',
-    camera_only: false
+    camera_only: false,
+    visible_if: null
   }
 }
 
@@ -99,7 +188,15 @@ export function questionsFromCollection(collection) {
     max_files: question.max_files || 3,
     // 老题后端给的是 off，照抄即可；不要在这里「补成默认值」，那等于偷偷改了卷子
     whiten_mode: question.whiten_mode && question.whiten_mode !== 'off' ? 'prompt' : 'off',
-    camera_only: !!question.camera_only
+    camera_only: !!question.camera_only,
+    // 条件里的 question_index 是题目列表下标，复制/编辑都保持顺序，直接抄
+    visible_if: question.visible_if
+      ? {
+          question_index: question.visible_if.question_index,
+          op: question.visible_if.op,
+          values: [...(question.visible_if.values || [])]
+        }
+      : null
   }))
   return questions.length ? questions : [blankQuestion()]
 }

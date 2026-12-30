@@ -9,7 +9,7 @@
 -->
 <template>
   <div class="ca">
-    <div v-for="(question, index) in questions" :key="question.id" class="ca-q">
+    <div v-for="({ question, index }) in visibleQuestions" :key="question.id" class="ca-q">
       <div class="ca-title">
         <span class="question-stem">
           {{ index + 1 }}. <span v-html="renderQuestionStem(question.title)"></span>
@@ -79,7 +79,13 @@
 <script setup>
 import { computed, reactive } from 'vue'
 import FileViewer from '@/components/FileViewer.vue'
-import { CHOICE_TYPES, QUESTION_TYPE_LABEL, UPLOAD_TYPES } from '@/utils/collection'
+import {
+  CHOICE_TYPES,
+  TEXT_TYPES,
+  QUESTION_TYPE_LABEL,
+  UPLOAD_TYPES,
+  visibleQuestionFlags
+} from '@/utils/collection'
 import { POLL_LETTERS as letters } from '@/utils/poll'
 import { renderQuestionStem } from '@/utils/markdown'
 
@@ -112,6 +118,29 @@ const fileIndexes = computed(() => {
 function answerOf(question) {
   return answerMap.value[question.id]
 }
+
+/** 把已保存的答卷还原成和填写页一致的取值，供显示条件判断 */
+function answerValueOf(question) {
+  const answer = answerOf(question)
+  if (!answer) return undefined
+  if (question.qtype === 'single') return answer.choices?.[0] ?? null
+  if (question.qtype === 'multiple') return answer.choices || []
+  if (question.qtype === 'confirm') return (answer.choices || []).includes(0)
+  if (TEXT_TYPES.has(question.qtype)) return answer.text || ''
+  if (UPLOAD_TYPES.has(question.qtype)) {
+    return (answer.files || []).map((file) => file.original || file.name || '')
+  }
+  if (question.qtype === 'rating') return answer.rating ?? null
+  return undefined
+}
+
+/** 被显示条件跳过的题不渲染（条件按答卷当时保存的答案还原） */
+const visibleQuestions = computed(() => {
+  const flags = visibleQuestionFlags(props.questions || [], answerValueOf)
+  return (props.questions || [])
+    .map((question, index) => ({ question, index }))
+    .filter(({ index }) => flags[index] !== false)
+})
 
 function choiceTexts(question) {
   const choices = answerOf(question)?.choices || []

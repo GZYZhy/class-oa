@@ -181,6 +181,7 @@ NEW_COLUMNS = [
     # camera_only 同理，默认 0 = 不限制来源
     ("collection_questions", "whiten_mode", "VARCHAR(10) NOT NULL DEFAULT 'off'"),
     ("collection_questions", "camera_only", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("collection_questions", "visible_if", "TEXT DEFAULT ''"),
     # ---------- 投票的暂停 ----------
     # 可空的时刻：非空 = 这场投票被发起人临时暂停了（不是结束，暂停期间到点照常
     # 自动结束）。老行补成 NULL = 从来没暂停过，与补列前行为完全一致，不需要回填

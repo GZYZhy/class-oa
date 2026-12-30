@@ -81,6 +81,10 @@ PUT /api/collections/{collection_id}/managers
 | `questions[].max_files` | integer / null | 否 | — |
 | `questions[].whiten_mode` | string | 否 | 默认：`"off"` |
 | `questions[].camera_only` | boolean | 否 | 默认：`false` |
+| `questions[].visible_if` | CollectionVisibleIf / null | 否 | — |
+| `questions[].visible_if.question_index` | integer | 是 | 条件题目下标（0 起，必须在本题之前）；最小值：`0.0` |
+| `questions[].visible_if.op` | string | 是 | 条件：单选题 selected/not_selected；多选题 any/all/none；确认题 checked/unchecked；文本/图片/附件/评分题 filled/empty |
+| `questions[].visible_if.values` | integer[] | 否 | 选择题的选项下标 |
 
 [通用认证与错误处理](api)
 
@@ -192,6 +196,10 @@ POST /api/collections
 | `questions[].max_files` | integer / null | 否 | 图片/附件题最大上传数量，默认 3 |
 | `questions[].whiten_mode` | string | 否 | 图片题扫描开关：off 关闭正常上传；prompt 开启，每次选一张后由提交人处理或用原图；旧 force 输入兼容为 prompt；默认：`"prompt"` |
 | `questions[].camera_only` | boolean | 否 | 图片题是否只允许现场拍摄（禁用相册，电脑端走摄像头）；默认：`false` |
+| `questions[].visible_if` | CollectionVisibleIf / null | 否 | 显示条件；不传=始终显示 |
+| `questions[].visible_if.question_index` | integer | 是 | 条件题目下标（0 起，必须在本题之前）；最小值：`0.0` |
+| `questions[].visible_if.op` | string | 是 | 条件：单选题 selected/not_selected；多选题 any/all/none；确认题 checked/unchecked；文本/图片/附件/评分题 filled/empty |
+| `questions[].visible_if.values` | integer[] | 否 | 选择题的选项下标 |
 
 ### 响应
 
@@ -248,6 +256,10 @@ POST /api/collections
 | `questions[].max_files` | integer / null | 否 | — |
 | `questions[].whiten_mode` | string | 否 | 默认：`"off"` |
 | `questions[].camera_only` | boolean | 否 | 默认：`false` |
+| `questions[].visible_if` | CollectionVisibleIf / null | 否 | — |
+| `questions[].visible_if.question_index` | integer | 是 | 条件题目下标（0 起，必须在本题之前）；最小值：`0.0` |
+| `questions[].visible_if.op` | string | 是 | 条件：单选题 selected/not_selected；多选题 any/all/none；确认题 checked/unchecked；文本/图片/附件/评分题 filled/empty |
+| `questions[].visible_if.values` | integer[] | 否 | 选择题的选项下标 |
 
 [通用认证与错误处理](api)
 
@@ -319,6 +331,10 @@ GET /api/collections/share/{token}/info
 | `questions[].max_files` | integer / null | 否 | — |
 | `questions[].whiten_mode` | string | 否 | 默认：`"off"` |
 | `questions[].camera_only` | boolean | 否 | 默认：`false` |
+| `questions[].visible_if` | CollectionVisibleIf / null | 否 | — |
+| `questions[].visible_if.question_index` | integer | 是 | 条件题目下标（0 起，必须在本题之前）；最小值：`0.0` |
+| `questions[].visible_if.op` | string | 是 | 条件：单选题 selected/not_selected；多选题 any/all/none；确认题 checked/unchecked；文本/图片/附件/评分题 filled/empty |
+| `questions[].visible_if.values` | integer[] | 否 | 选择题的选项下标 |
 | `my_responses` | CollectionResponseItem[] | 否 | — |
 | `my_responses[].id` | integer | 是 | — |
 | `my_responses[].seq_no` | integer | 是 | — |
@@ -410,6 +426,10 @@ GET /api/collections/{collection_id}
 | `questions[].max_files` | integer / null | 否 | — |
 | `questions[].whiten_mode` | string | 否 | 默认：`"off"` |
 | `questions[].camera_only` | boolean | 否 | 默认：`false` |
+| `questions[].visible_if` | CollectionVisibleIf / null | 否 | — |
+| `questions[].visible_if.question_index` | integer | 是 | 条件题目下标（0 起，必须在本题之前）；最小值：`0.0` |
+| `questions[].visible_if.op` | string | 是 | 条件：单选题 selected/not_selected；多选题 any/all/none；确认题 checked/unchecked；文本/图片/附件/评分题 filled/empty |
+| `questions[].visible_if.values` | integer[] | 否 | 选择题的选项下标 |
 
 [通用认证与错误处理](api)
 
@@ -457,6 +477,10 @@ PATCH /api/collections/{collection_id}
 | `questions[].max_files` | integer / null | 否 | 图片/附件题最大上传数量，默认 3 |
 | `questions[].whiten_mode` | string | 否 | 图片题扫描开关：off 关闭正常上传；prompt 开启，每次选一张后由提交人处理或用原图；旧 force 输入兼容为 prompt；默认：`"prompt"` |
 | `questions[].camera_only` | boolean | 否 | 图片题是否只允许现场拍摄（禁用相册，电脑端走摄像头）；默认：`false` |
+| `questions[].visible_if` | CollectionVisibleIf / null | 否 | 显示条件；不传=始终显示 |
+| `questions[].visible_if.question_index` | integer | 是 | 条件题目下标（0 起，必须在本题之前）；最小值：`0.0` |
+| `questions[].visible_if.op` | string | 是 | 条件：单选题 selected/not_selected；多选题 any/all/none；确认题 checked/unchecked；文本/图片/附件/评分题 filled/empty |
+| `questions[].visible_if.values` | integer[] | 否 | 选择题的选项下标 |
 
 ### 响应
 
@@ -513,6 +537,10 @@ PATCH /api/collections/{collection_id}
 | `questions[].max_files` | integer / null | 否 | — |
 | `questions[].whiten_mode` | string | 否 | 默认：`"off"` |
 | `questions[].camera_only` | boolean | 否 | 默认：`false` |
+| `questions[].visible_if` | CollectionVisibleIf / null | 否 | — |
+| `questions[].visible_if.question_index` | integer | 是 | 条件题目下标（0 起，必须在本题之前）；最小值：`0.0` |
+| `questions[].visible_if.op` | string | 是 | 条件：单选题 selected/not_selected；多选题 any/all/none；确认题 checked/unchecked；文本/图片/附件/评分题 filled/empty |
+| `questions[].visible_if.values` | integer[] | 否 | 选择题的选项下标 |
 
 [通用认证与错误处理](api)
 
@@ -644,6 +672,10 @@ POST /api/collections/{collection_id}/pause
 | `questions[].max_files` | integer / null | 否 | — |
 | `questions[].whiten_mode` | string | 否 | 默认：`"off"` |
 | `questions[].camera_only` | boolean | 否 | 默认：`false` |
+| `questions[].visible_if` | CollectionVisibleIf / null | 否 | — |
+| `questions[].visible_if.question_index` | integer | 是 | 条件题目下标（0 起，必须在本题之前）；最小值：`0.0` |
+| `questions[].visible_if.op` | string | 是 | 条件：单选题 selected/not_selected；多选题 any/all/none；确认题 checked/unchecked；文本/图片/附件/评分题 filled/empty |
+| `questions[].visible_if.values` | integer[] | 否 | 选择题的选项下标 |
 
 [通用认证与错误处理](api)
 
@@ -720,6 +752,10 @@ POST /api/collections/{collection_id}/resume
 | `questions[].max_files` | integer / null | 否 | — |
 | `questions[].whiten_mode` | string | 否 | 默认：`"off"` |
 | `questions[].camera_only` | boolean | 否 | 默认：`false` |
+| `questions[].visible_if` | CollectionVisibleIf / null | 否 | — |
+| `questions[].visible_if.question_index` | integer | 是 | 条件题目下标（0 起，必须在本题之前）；最小值：`0.0` |
+| `questions[].visible_if.op` | string | 是 | 条件：单选题 selected/not_selected；多选题 any/all/none；确认题 checked/unchecked；文本/图片/附件/评分题 filled/empty |
+| `questions[].visible_if.values` | integer[] | 否 | 选择题的选项下标 |
 
 [通用认证与错误处理](api)
 
@@ -796,6 +832,10 @@ POST /api/collections/{collection_id}/extend
 | `questions[].max_files` | integer / null | 否 | — |
 | `questions[].whiten_mode` | string | 否 | 默认：`"off"` |
 | `questions[].camera_only` | boolean | 否 | 默认：`false` |
+| `questions[].visible_if` | CollectionVisibleIf / null | 否 | — |
+| `questions[].visible_if.question_index` | integer | 是 | 条件题目下标（0 起，必须在本题之前）；最小值：`0.0` |
+| `questions[].visible_if.op` | string | 是 | 条件：单选题 selected/not_selected；多选题 any/all/none；确认题 checked/unchecked；文本/图片/附件/评分题 filled/empty |
+| `questions[].visible_if.values` | integer[] | 否 | 选择题的选项下标 |
 
 [通用认证与错误处理](api)
 
