@@ -3,8 +3,11 @@ import io
 import json
 import re
 from zipfile import ZipFile
-from app import pdf_archive
 import pytest
+from pypdf import PdfReader, PdfWriter
+from pypdf.generic import NameObject, RectangleObject
+from reportlab.pdfgen.canvas import Canvas
+from tests.pdf_inspection import read_pdf
 from test_certificate_api import cp, FORM
 from app.utils.document_result_pdf import stamp_result_check_code
 
@@ -12,17 +15,24 @@ CODE = re.compile(r"\b[CS][0-9A-Z]{3}-[0-9A-Z]{4}-[0-9A-Z]{4}\b")
 
 
 def pdf(pages=3, rotation=0, cropped=False):
-    with pdf_archive.open() as document:
-        for index in range(pages):
-            document.new_page().insert_text((72, 72), f"Original page {index + 1}")
-        if cropped:
-            document[-1].set_cropbox(pdf_archive.Rect(20, 30, 575, 812))
-        document[-1].set_rotation(rotation)
-        return document.tobytes()
+    original = io.BytesIO()
+    canvas = Canvas(original, pagesize=(595, 842))
+    for index in range(pages):
+        canvas.drawString(72, 770, f"Original page {index + 1}")
+        canvas.showPage()
+    canvas.save()
+
+    writer = PdfWriter(clone_from=PdfReader(original))
+    if cropped:
+        writer.pages[-1].cropbox = RectangleObject((20, 30, 575, 812))
+    writer.pages[-1].rotate(rotation)
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
 
 
 def read_code(data):
-    with pdf_archive.open(stream=data, filetype="pdf") as document:
+    with read_pdf(data) as document:
         assert all(not CODE.search(page.get_text()) for page in list(document)[:-1])
         codes = CODE.findall(document[-1].get_text())
         assert len(codes) == 1
@@ -33,19 +43,32 @@ def read_code(data):
 @pytest.mark.parametrize("pages", [1, 3])
 def test_footer_is_small_light_last_page_bottom_left(rotation, pages):
     code = "C000-1234-5678"
-    with pdf_archive.open(stream=stamp_result_check_code(pdf(pages, rotation, True), code), filetype="pdf") as document:
+    with read_pdf(stamp_result_check_code(pdf(pages, rotation, True), code)) as document:
         assert len(document) == pages
         assert all(code not in page.get_text() for page in list(document)[:-1])
         page = document[-1]
-        spans = [s for b in page.get_text("dict")["blocks"] if "lines" in b for line in b["lines"] for s in line["spans"] if code in s["text"]]
+        spans = [s for line in page.text_lines for s in line["spans"] if code in s["text"]]
         assert len(spans) == 1
         span = spans[0]
         assert span["size"] == pytest.approx(7.0, abs=.1)
         assert span["color"] == 0xB0B0B0
-        visual = pdf_archive.Rect(span["bbox"])
-        assert 5 <= (visual.x0 - page.view.cropbox.x0) / 72 * 25.4 <= 7
-        assert 5 <= (page.view.cropbox.y1 - visual.y1) / 72 * 25.4 <= 7
+        visual = span["bbox"]
+        assert 5 <= (visual.x0 - page.cropbox.x0) / 72 * 25.4 <= 7
+        assert 5 <= (page.cropbox.y1 - visual.y1) / 72 * 25.4 <= 7
         assert all("第1页" not in p.get_text() and "共3页" not in p.get_text() for p in document)
+
+
+def test_footer_only_changes_last_page_when_contents_are_shared():
+    writer = PdfWriter(clone_from=PdfReader(io.BytesIO(pdf(2))))
+    writer.pages[1][NameObject("/Contents")] = writer.pages[0].raw_get("/Contents")
+    source = io.BytesIO()
+    writer.write(source)
+
+    marked = stamp_result_check_code(source.getvalue(), "C000-1234-5678")
+    with read_pdf(marked) as document:
+        assert document[0].get_text().strip() == "Original page 1"
+        assert "Original page 1" in document[1].get_text()
+        assert "C000-1234-5678" in document[1].get_text()
 
 
 @pytest.mark.parametrize("kind,endpoint", [("certificate", "certificates"), ("submission", "submissions")])

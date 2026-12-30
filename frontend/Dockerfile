@@ -9,7 +9,7 @@ COPY package*.json ./
 
 # 安装依赖
 RUN npm config set registry https://registry.npmmirror.com && \
-    npm install
+    npm ci
 
 # 复制源代码
 COPY . .
@@ -23,6 +23,11 @@ FROM nginx:alpine-slim AS runtime
 
 # 安装当前 Alpine 分支的安全更新。CI 对 runtime 禁用缓存，每次发版重新检查。
 RUN apk upgrade --no-cache
+
+# 保存运行镜像实际安装的包版本、许可证、源码包名和构建提交。
+RUN mkdir -p /usr/share/licenses/class-oa \
+    && awk '/^[PVLoc]:/ || /^$/' /lib/apk/db/installed > /usr/share/licenses/class-oa/alpine-packages.txt \
+    && cp /etc/apk/repositories /usr/share/licenses/class-oa/alpine-repositories.txt
 
 # 复制构建产物
 COPY --from=builder /app/dist /usr/share/nginx/html

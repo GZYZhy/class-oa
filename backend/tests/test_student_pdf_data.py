@@ -14,9 +14,9 @@ import zipfile
 from datetime import datetime, timedelta
 
 import httpx
-from app import pdf_archive
 import pytest
 
+from tests.pdf_inspection import read_pdf
 from conftest import png_bytes
 
 PW = "initpass123"
@@ -102,7 +102,7 @@ def _pdf_text(b, student_no, name, sections=None) -> str:
     assert download.status_code == 200
     with zipfile.ZipFile(io.BytesIO(download.content)) as zf:
         blob = zf.read(f"{student_no}-{name}-个人信息表.pdf")
-    return "".join(page.get_text() for page in pdf_archive.open(stream=blob, filetype="pdf"))
+    return "".join(page.get_text() for page in read_pdf(blob))
 
 
 def test_all_four_docket_types_reach_the_pdf(world):

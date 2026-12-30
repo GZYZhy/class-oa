@@ -5,7 +5,7 @@
 以前测的是 templates/请假审批表.docx 套模板的排版 —— 那套行高声明得太高，手写两行事由
 就顶到第二页，所以当年专门盯着「学生填写区那几行够不够矮」。现在改成 app/utils/leave_pdf.py
 用 reportlab 直接画（行高按内容自己算），「声明行高」这套东西没有了，但同一批契约还在，
-而且量得更直接：把生成出来的 PDF 用 PDF 解析器 读回来数页面、量行距、查格子。
+而且量得更直接：把生成出来的 PDF 读回来数页面、量行距、查格子。
 
 签字的图片位置、下载接口、水印在 tests/test_leave_pdf.py 与 tests/test_leave_sign_api.py，
 这个文件只管版式。
@@ -19,9 +19,9 @@ from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
-from app import pdf_archive
 import pytest
 
+from tests.pdf_inspection import Rect, read_pdf
 from app.config import settings
 
 BACKEND = Path(__file__).resolve().parent.parent
@@ -53,7 +53,7 @@ def _doc(student, leave, **kw):
     """生成 PDF 并读回来"""
     from app.utils.leave_pdf import generate_leave_pdf
 
-    return pdf_archive.open(stream=generate_leave_pdf(student, leave, **kw), filetype="pdf")
+    return read_pdf(generate_leave_pdf(student, leave, **kw))
 
 
 def _y(page, text: str) -> float:
@@ -73,8 +73,7 @@ def _x(page, text: str) -> float:
 
 def _font_of(page, text: str) -> str:
     """某段文字用的字体名（内嵌子集的 PS 名，如 NotoSerifSC-SemiBold）"""
-    for span in (s for b in page.get_text("dict")["blocks"]
-                 for line in b.get("lines", []) for s in line["spans"]):
+    for span in (s for line in page.text_lines for s in line["spans"]):
         if text in span["text"]:
             return span["font"]
     raise AssertionError(f"PDF 里找不到「{text}」")
@@ -164,8 +163,7 @@ TABLE_RIGHT = 511.65
 def _drawn_lines(page) -> list[str]:
     """页面上真正画出来的每一行（按排版行拼回整行文字）"""
     return ["".join(s["text"] for s in line["spans"])
-            for block in page.get_text("dict")["blocks"]
-            for line in block.get("lines", [])]
+            for line in page.text_lines]
 
 
 @pytest.mark.parametrize("name", ["普通"] + list(LONG_CASES))
@@ -209,9 +207,8 @@ def test_drawn_content_stays_inside_the_table(name):
         LONG_CASES[name](student, leave)
     page = _doc(student, leave)[0]
 
-    boxes = [pdf_archive.Rect(s["bbox"]) for b in page.get_text("dict")["blocks"]
-             for l in b.get("lines", []) for s in l["spans"]]
-    boxes += [pdf_archive.Rect(i["bbox"]) for i in page.get_image_info()]
+    boxes = [Rect(*s["bbox"]) for l in page.text_lines for s in l["spans"]]
+    boxes += [Rect(*i["bbox"]) for i in page.get_image_info()]
     overs = [r for r in boxes if r.x1 > TABLE_RIGHT + 0.5]
     assert not overs, f"{name}：有 {len(overs)} 处越过表格右边框，最右到 {max(r.x1 for r in overs):.1f}"
 
@@ -219,17 +216,17 @@ def test_drawn_content_stays_inside_the_table(name):
 def test_long_content_shrinks_the_font_before_turning_the_page():
     """长意见是「缩字号」换来的单页，不是把字排到格子外面
 
-    PDF 解析器 读到的字号：正常 12pt；意见写满 200 字时会逐档缩到 9pt（SHRINK 的底线）。
+    PDF 中读取的字号：正常 12pt；意见写满 200 字时会逐档缩到 9pt（SHRINK 的底线）。
     """
     student, leave = _sample()
     page = _doc(student, leave)[0]
-    normal = {s["size"] for b in page.get_text("dict")["blocks"] for l in b.get("lines", [])
+    normal = {s["size"] for l in page.text_lines
               for s in l["spans"]}
     assert 12.0 in {round(s, 1) for s in normal} - {9.0}, "正文该是 12pt"
 
     leave.advisor_opinion = "同意。" * 66
     page = _doc(student, leave)[0]
-    sizes = {round(s["size"], 1) for b in page.get_text("dict")["blocks"] for l in b.get("lines", [])
+    sizes = {round(s["size"], 1) for l in page.text_lines
              for s in l["spans"]}
     assert min(sizes) < 12.0, "200 字的意见该缩字号才对"
 
@@ -415,15 +412,13 @@ def test_check_code_is_bare_gray_bottom_right():
 
     student, leave = _sample()
     code = "ABCD-EFGH-JKMN"
-    page = pdf_archive.open(
-        stream=generate_leave_pdf(student, leave, check_code=code), filetype="pdf"
+    page = read_pdf(generate_leave_pdf(student, leave, check_code=code)
     )[0]
     text = page.get_text()
     assert text.count(code) == 1
     assert "校验码" not in text and "说明" not in text, "只印号本身，不带字样或说明"
     assert "页，共" not in text, "单页不印页码"
-    spans = [s for b in page.get_text("dict")["blocks"]
-             for line in b.get("lines", []) for s in line["spans"]
+    spans = [s for line in page.text_lines for s in line["spans"]
              if code in s["text"]]
     assert len(spans) == 1
     span = spans[0]
@@ -451,14 +446,13 @@ def test_multi_page_has_page_numbers_and_code_on_every_page():
     SimpleDocTemplate(buf, pagesize=A4).build(
         story, canvasmaker=material_canvasmaker(code),
     )
-    doc = pdf_archive.open(stream=buf.getvalue(), filetype="pdf")
+    doc = read_pdf(buf.getvalue())
     assert doc.page_count == 2
     for no, page in enumerate(doc, 1):
         text = page.get_text()
         label = f"第{no}页，共2页"
         assert code in text and label in text
-        spans = [s for b in page.get_text("dict")["blocks"]
-                 for line in b.get("lines", []) for s in line["spans"]]
+        spans = [s for line in page.text_lines for s in line["spans"]]
         code_span = next(s for s in spans if code in s["text"])
         page_span = next(s for s in spans if label in s["text"])
         assert round(code_span["size"], 1) == CHECK_CODE_SIZE

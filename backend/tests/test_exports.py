@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 import httpx
 import pytest
 
+from tests.pdf_inspection import read_pdf
 from conftest import png_bytes
 
 PW = "initpass123"
@@ -291,7 +292,6 @@ def test_personal_pdf_carries_attendance_and_dockets(export_backend):
     「导出接口确实把库里的考勤、办件查出来塞进了 PDF」这条线没断。
     这两栏现在得**申请时勾上**才印（默认只带备注）。
     """
-    from app import pdf_archive
 
     b = export_backend
     # 一次点名：甲到、乙请假
@@ -319,7 +319,7 @@ def test_personal_pdf_carries_attendance_and_dockets(export_backend):
     with zipfile.ZipFile(io.BytesIO(download.content)) as zf:
         blob = zf.read(f"{ADMIN}-甲-个人信息表.pdf")
 
-    pages = pdf_archive.open(stream=blob, filetype="pdf")
+    pages = read_pdf(blob)
     text = "".join(page.get_text() for page in pages)
     # 没勾备注，所以备注不在，考勤/办件从「六」开始编
     assert "备注" not in text
@@ -335,7 +335,6 @@ def test_personal_pdf_carries_attendance_and_dockets(export_backend):
 
 def test_pdf_sections_default_to_remark_only(export_backend):
     """不传 pdf_sections 时只带备注 —— 这是默认口径，别被顺手改成「全带」"""
-    from app import pdf_archive
 
     b = export_backend
     r = b.client.post("/api/export-requests", json={
@@ -351,14 +350,13 @@ def test_pdf_sections_default_to_remark_only(export_backend):
     download = b.client.get(f"/api/export-requests/{data['id']}/download")
     with zipfile.ZipFile(io.BytesIO(download.content)) as zf:
         blob = zf.read(f"{ADMIN}-甲-个人信息表.pdf")
-    text = "".join(p.get_text() for p in pdf_archive.open(stream=blob, filetype="pdf"))
+    text = "".join(p.get_text() for p in read_pdf(blob))
     assert "六、备注" in text
     assert "考勤记录" not in text and "办件记录" not in text and "成绩记录" not in text
 
 
 def test_pdf_sections_can_be_empty(export_backend):
     """空数组是合法的「只要登记信息」，不能当成「没传」退回默认"""
-    from app import pdf_archive
 
     b = export_backend
     r = b.client.post("/api/export-requests", json={
@@ -375,7 +373,7 @@ def test_pdf_sections_can_be_empty(export_backend):
     download = b.client.get(f"/api/export-requests/{data['id']}/download")
     with zipfile.ZipFile(io.BytesIO(download.content)) as zf:
         blob = zf.read(f"{ADMIN}-甲-个人信息表.pdf")
-    pages = pdf_archive.open(stream=blob, filetype="pdf")
+    pages = read_pdf(blob)
     text = "".join(p.get_text() for p in pages)
     assert "六、备注" not in text
     assert "考勤记录" not in text

@@ -62,13 +62,9 @@ def pdf_bytes(text: str = "Sample PDF") -> bytes:
     「打水印失败就原样下发」的兜底，验不到水印本身。正文用 ASCII：内置字体
     写不了中文，写进去提取出来是豆腐块
     """
-    from app import pdf_archive
+    from tests.pdf_inspection import make_pdf
 
-    doc = pdf_archive.open()
-    doc.new_page().insert_text((72, 72), text)
-    blob = doc.tobytes()
-    doc.close()
-    return blob
+    return make_pdf(text)
 
 
 def _free_port() -> int:

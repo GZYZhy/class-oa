@@ -42,7 +42,7 @@ PEOPLE = [
 PNG = png_bytes()
 # 附件题用：后端只看后缀和大小，不解析内容
 PDF = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< >>\n%%EOF\n"
-# 真 PDF（PDF 解析器 打得开）：验水印用得上，上面那个 stub 走的是兜底
+# 真 PDF（能解析）：验水印用得上，上面那个 stub 走的是兜底
 PDF_REAL = pdf_bytes("Sample Attachment")
 
 

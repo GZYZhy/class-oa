@@ -3,7 +3,7 @@
 三道防线，一道比一道难拆：
 
 1. **多通道**：令牌写进三个互不相干的地方 —— 正文（1pt 不可见文本，每页 12 处）、
-   XMP 元数据、文档目录的 PieceInfo 自定义键。常见的「打开 PDF 删掉那段小字」
+   XMP 元数据、文档目录的自定义键。常见的「打开 PDF 删掉那段小字」
    只能清掉第一处。
 
    **故意不写 /Info 的 Keywords 与 Subject**：那两处会直接显示在阅读器的
@@ -37,15 +37,22 @@ import hashlib
 import hmac
 import io
 import json
+import logging
 import os
 import re
 import secrets
 import time
 from urllib.parse import quote, unquote
 
-from app import pdf_archive
+from pypdf import PageObject, PdfReader, PdfWriter
+from pypdf.generic import NameObject, TextStringObject
+from pypdf.xmp import XmpInformation
+from reportlab.pdfgen.canvas import Canvas
 
 from ..config import BASE_DIR
+from ..utils.pdf_overlay import merge_overlay, open_pdf_for_overlay, write_pdf
+
+logger = logging.getLogger(__name__)
 
 # 水印令牌前缀。和旧的 OA-WM: 不同：那个没有签名，认不出真假
 TOKEN_PREFIX = "OAWM2."
@@ -241,196 +248,135 @@ def _interleave(segments: list[str]) -> str:
 
 
 XMP_NS = "https://class-oa.local/ns/wm/1.0/"
+RDF_NS = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
 
 
-def _stamp_xmp(doc, payload: str) -> None:
-    """往 XMP 里加一段 Description，尽量不动原有内容
-
-    **不能直接 set_xml_metadata 一整个新包**：那样会把原文件的 XMP 覆盖掉
-    （作者、生成工具、某些合规标记都在里面）。有现成的 <rdf:RDF> 就往里加一条，
-    没有才新建一个最小包。
-
-    失败不影响其它通道，吞掉即可。
-    """
-    marker = f'<rdf:Description rdf:about="" xmlns:oa="{XMP_NS}" oa:wm="{payload}"/>'
-    try:
-        existing = doc.get_xml_metadata() or ""
-    except Exception:  # noqa: BLE001
-        existing = ""
-
-    if existing and "</rdf:RDF>" in existing:
-        doc.set_xml_metadata(existing.replace("</rdf:RDF>", f"{marker}</rdf:RDF>", 1))
-        return
-
-    doc.set_xml_metadata(
-        '<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>'
-        '<x:xmpmeta xmlns:x="adobe:ns:meta/">'
-        '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
-        f"{marker}"
-        "</rdf:RDF></x:xmpmeta><?xpacket end=\"w\"?>"
-    )
+def _stamp_xmp(writer: PdfWriter, token: str) -> None:
+    """追加水印字段，保留原有 XMP 和其中可能存在的其它水印。"""
+    xmp = writer.xmp_metadata or XmpInformation.create()
+    document = xmp.rdf_root.ownerDocument
+    description = document.createElement("rdf:Description")
+    description.setAttribute("xmlns:rdf", RDF_NS)
+    description.setAttribute("rdf:about", "")
+    description.setAttribute("xmlns:oa", XMP_NS)
+    description.setAttribute("oa:wm", token)
+    xmp.rdf_root.appendChild(description)
+    writer.xmp_metadata = document.toxml(encoding="utf-8")
+    metadata = writer.root_object["/Metadata"]
+    metadata[NameObject("/Type")] = NameObject("/Metadata")
+    metadata[NameObject("/Subtype")] = NameObject("/XML")
 
 
 def add_invisible_watermark(
     pdf_bytes: bytes, token: str, reset_info: bool = False,
 ) -> bytes:
-    """给 PDF 打不可见水印，返回打了水印的字节
+    """在每页、XMP 和文档目录写入同一令牌。"""
+    writer = open_pdf_for_overlay(pdf_bytes)
+    if reset_info:
+        keywords = (writer.metadata or {}).get("/Keywords") or ""
+        if TOKEN_PREFIX in str(keywords) or "OA-WM:" in str(keywords):
+            writer.add_metadata({"/Keywords": "", "/Subject": ""})
 
-    `reset_info=True` 时顺手清掉 /Info 里可能残留的旧令牌。给**已经存过**的文件
-    重打水印时才需要（计票报告这类生成一次、之后反复下载的）：升级前那批把令牌
-    写在 Keywords 里，属性面板一眼就能看到，不清掉等于留下一条旧线索。
-
-    内容流：每页用 fontsize=1 + render_mode=3（既不描边也不填充），按 2 列 ×
-    6 行写段碎片，12 行正好循环覆盖三段 4 遍 —— 每页能独立拼出 4 份完整令牌，
-    裁掉一角也留得住。
-
-    **每列一次 insert_text 写多行**，不是逐行逐处写：insert_text 每次约 11ms，
-    按 24 处/页逐处写，7 页要 1.9 秒，而这是用户等首字节的路径。
-    """
     segments = _split_token(token)
 
-    doc = pdf_archive.open(stream=pdf_bytes, filetype="pdf")
+    def draw(canvas: Canvas, width: float, height: float) -> None:
+        # 每列独立一组文本，含两套完整分片。重复盖章时也可以按文本组分别读回。
+        for column in (0.25, 0.75):
+            text = canvas.beginText(width * column, height * 11 / 12)
+            text.setFont("Helvetica", 1)
+            text.setLeading(height / 6)
+            text.setTextRenderMode(3)
+            for segment in segments * 2:
+                text.textLine(segment)
+            canvas.drawText(text)
 
-    if reset_info:
-        try:
-            keywords = (doc.metadata or {}).get("keywords") or ""
-            if TOKEN_PREFIX in keywords or "OA-WM:" in keywords:
-                doc.set_metadata({"keywords": "", "subject": ""})
-        except Exception:  # noqa: BLE001 —— 清不掉就带着旧值继续，不影响新水印
-            pass
-
-    cols = 2
-    rows = 6
-    fontsize = 1.0
-    # 行内容按 1/2/3 循环，一次 insert_text 写 6 行
-    lines = "\n".join(segments[i % SEG_TOTAL] for i in range(rows))
-
-    for page in doc:
-        rect = page.rect
-        for c in range(cols):
-            x = rect.x0 + (c + 0.5) * (rect.width / cols)
-            page.insert_text(
-                (x, rect.y0 + rect.height / (2 * rows)),
-                lines,
-                fontsize=fontsize,
-                fontname="helv",
-                render_mode=3,
-                color=(0, 0, 0),
-                lineheight=rect.height / rows,
-            )
-
-    # 通道 2：XMP 元数据（Adobe 扩展块）。**不写 /Info 的 Keywords / Subject**：
-    # 那两处会直接显示在阅读器的「文档属性」里（关键帧就是一张截图：关键词一栏
-    # 明晃晃一串 ~1…），等于告诉去水印的人「这里有东西，而且是三段」
-    _stamp_xmp(doc, token)
-
-    # 通道 3：文档目录上的自定义键（PieceInfo 的用法）。阅读器不认识就原样跳过，
-    # 不影响打开；但它是文件结构的一部分，属性面板看不到，删元数据的工具一般不管
+    merge_overlay(writer.pages, draw)
     try:
-        doc.xref_set_key(doc.pdf_catalog(), "OAWM", f"({token})")
-    except Exception:  # noqa: BLE001 —— 通道失败不影响其它通道，水印少一处而已
-        pass
-
-    out = io.BytesIO()
-    # garbage=1 只清掉不再被引用的对象，够用；别用 garbage=3（在 1.7MB 的 PDF 上
-    # 实测 1485ms，而这里是每次在线查看/下载都要跑的路径，garbage=1 只要 133ms）
-    doc.save(out, deflate=True, garbage=1)
-    doc.close()
-    return out.getvalue()
-
-
-# ---------- 提取 ----------
-
-def _page_fragments(page) -> list[str]:
-    """取出页面上 1pt 的字（就是水印碎片），按列分开、每列从上到下
-
-    碎片没有标记，靠「字号 1pt + 写在哪一列」定位：
-    · 正文字号不可能这么小，按字号筛不会误伤正文；
-    · 两列各写 6 行，行序就是段序（1,2,3,1,2,3），按位置还原比看标记更可靠。
-    """
-    spans: list[tuple[float, float, str]] = []
-    try:
-        data = page.get_text("dict")
-    except Exception:  # noqa: BLE001
-        return []
-    for block in data.get("blocks", []):
-        for line in block.get("lines", []):
-            for span in line.get("spans", []):
-                text = (span.get("text") or "").strip()
-                if text and span.get("size", 99) <= 1.2:
-                    spans.append((span["bbox"][0], span["bbox"][1], text))
-    if not spans:
-        return []
-
-    mid = page.rect.width / 2
-    columns: list[list[str]] = [[], []]
-    for x0, _y0, text in sorted(spans, key=lambda it: it[1]):
-        columns[0 if x0 < mid else 1].append(text)
-    return [text for column in columns for text in column]
+        _stamp_xmp(writer, token)
+        writer.pdf_header = max(writer.pdf_header.strip(), "%PDF-1.4")
+    except Exception:
+        # 原文档的 XMP 出错时，仍保留页面和目录两路水印。
+        logger.debug("PDF 水印无法写入 XMP", exc_info=True)
+    writer.root_object[NameObject("/OAWM")] = TextStringObject(token)
+    return write_pdf(writer)
 
 
 def _tokens_from_fragments(fragments: list[str]) -> list[str]:
-    """把碎片按「每三段一组」拼回去，返回**所有**拼得出的令牌
-
-    跨列组合会拼出乱码，正则直接不认 —— 不需要额外判断列边界。
-    返回复数而不是第一个：一份文件里可能有多组（被拼接、被重复导出），
-    仲裁交给调用方，这里不做取舍。
-    """
-    out: list[str] = []
-    for start in range(0, max(len(fragments) - SEG_TOTAL + 1, 0), SEG_TOTAL):
+    """在同一文本组内合并分片。单行缺失时，仍能找到下一套完整分片。"""
+    found = []
+    for start in range(len(fragments) - SEG_TOTAL + 1):
         token = _interleave(fragments[start:start + SEG_TOTAL])
-        m = TOKEN_PATTERN.search(token)
-        if m and m.group(0) not in out:
-            out.append(m.group(0))
-    return out
+        if TOKEN_PATTERN.fullmatch(token):
+            found.append(token)
+    return found
+
+
+def _page_tokens(page: PageObject) -> list[str]:
+    """从本系统写入的 1pt 不可见文本组还原令牌。"""
+    content = page.get_contents()
+    if content is None:
+        return []
+    tokens = []
+    fragments = []
+    font_size = 0
+    render_mode = 0
+    for operands, operator in content.operations:
+        if operator == b"BT":
+            fragments = []
+            font_size = 0
+            render_mode = 0
+        elif operator == b"Tf" and len(operands) >= 2:
+            font_size = operands[1]
+        elif operator == b"Tr" and operands:
+            render_mode = operands[0]
+        elif operator == b"Tj" and font_size == 1 and render_mode == 3 and operands:
+            if isinstance(operands[0], str):
+                fragments.append(operands[0])
+        elif operator == b"ET" and fragments:
+            tokens.extend(_tokens_from_fragments(fragments))
+            fragments = []
+    return tokens
 
 
 def extract_watermarks(pdf_bytes: bytes) -> list[str]:
-    """从 PDF 里提取**全部**水印令牌（去重、按发现顺序）
-
-    三个通道都扫：正文碎片（1pt 不可见文本）→ XMP → 文档目录自定义键。
-    **/Info 的 Keywords / Subject 里没有水印**：那两处会显示在「文档属性」面板上，
-    等于直接告诉别人去哪儿删。
-
-    为什么要复数：一份文件被拼接、被两个实例各打过一次、或者只删掉了其中一处，
-    都会留下多组令牌。只报第一组等于「谁先冒出来就信谁」，反而把拼接过这件事
-    藏了起来 —— 仲裁（验签、比对、报冲突）交给调用方。
-    """
+    """按页面、XMP、目录顺序收集全部令牌并去重。验签与冲突判断由调用方处理。"""
     try:
-        doc = pdf_archive.open(stream=pdf_bytes, filetype="pdf")
+        reader = PdfReader(io.BytesIO(pdf_bytes))
+        if reader.is_encrypted:
+            return []
     except Exception:
         return []
 
-    found: list[str] = []
-
-    def add(token: str | None) -> None:
-        if token and token not in found:
-            found.append(token)
+    found: dict[str, None] = {}
+    try:
+        for page in reader.pages:
+            try:
+                found.update(dict.fromkeys(_page_tokens(page)))
+            except Exception:
+                logger.debug("无法读取 PDF 页面水印", exc_info=True)
+    except Exception:
+        logger.debug("无法读取 PDF 页树", exc_info=True)
 
     try:
-        # 1. 正文碎片
-        for page in doc:
-            for token in _tokens_from_fragments(_page_fragments(page)):
-                add(token)
+        xmp = reader.xmp_metadata
+        if xmp is not None:
+            for node in xmp.rdf_root.getElementsByTagNameNS(RDF_NS, "Description"):
+                value = node.getAttributeNS(XMP_NS, "wm")
+                if TOKEN_PATTERN.fullmatch(value):
+                    found[value] = None
+    except Exception:
+        logger.debug("无法读取 PDF 的 XMP 水印", exc_info=True)
 
-        # 2. XMP（完整令牌，可能有多条）
-        try:
-            xmp = doc.get_xml_metadata() or ""
-        except Exception:  # noqa: BLE001
-            xmp = ""
-        for m in TOKEN_PATTERN.finditer(xmp):
-            add(m.group(0))
+    try:
+        root = reader.root_object
+        if "/OAWM" in root:
+            value = root["/OAWM"]
+            if isinstance(value, str) and TOKEN_PATTERN.fullmatch(value):
+                found[value] = None
+    except Exception:
+        logger.debug("无法读取 PDF 的目录水印", exc_info=True)
 
-        # 3. 目录自定义键（完整令牌）
-        try:
-            _kind, value = doc.xref_get_key(doc.pdf_catalog(), "OAWM")
-            for m in TOKEN_PATTERN.finditer(value or ""):
-                add(m.group(0))
-        except Exception:  # noqa: BLE001
-            pass
-        return found
-    finally:
-        doc.close()
+    return list(found)
 
 
 def extract_watermark(pdf_bytes: bytes) -> str | None:

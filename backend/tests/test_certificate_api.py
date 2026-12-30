@@ -23,6 +23,7 @@ from zipfile import ZipFile
 import httpx
 import pytest
 
+from tests.pdf_inspection import read_pdf
 from conftest import pdf_bytes, png_bytes
 
 PW = "initpass123"
@@ -43,7 +44,7 @@ PNG = png_bytes()
 PDF = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< >>\n%%EOF\n"
 
 
-# 真的 PDF（PDF 解析器 打得开的那种）：上面那个 stub 打不开，走的是「打水印失败就
+# 真的 PDF（能解析的那种）：上面那个 stub 打不开，走的是「打水印失败就
 # 原样下发」的兜底，验不到水印本身
 PDF_REAL = pdf_bytes("Sample Result")
 
@@ -318,9 +319,8 @@ def test_the_pdf_result_carries_a_watermark(cp):
     assert parsed["source"] == "crt" and parsed["file_id"] == rid
     assert parsed["user_no"] == APPLICANT
     # 水印是不可见文本，正文照旧读得出来
-    from app import pdf_archive
 
-    doc = pdf_archive.open(stream=r.content, filetype="pdf")
+    doc = read_pdf(r.content)
     assert "Sample Result" in doc[0].get_text()
 
     # 管理员走同一个 /result/{index}，下到的也是打了水印的一份，令牌记的是他

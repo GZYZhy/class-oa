@@ -1,2 +1,4 @@
 pytest
 httpx
+# 用独立的 PDF 引擎核对测试产物的文字、字体与坐标。
+pdfplumber==0.11.11

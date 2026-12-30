@@ -1,8 +1,8 @@
 """管理员考勤签字 PDF：权限、当前状态、签字、版本和既有水印接入。"""
 import re
 
-from app import pdf_archive
 
+from tests.pdf_inspection import read_pdf
 from conftest import png_bytes
 from test_certificate_api import cp, ADMIN, CM, APPLICANT, CLASSMATE
 
@@ -23,7 +23,7 @@ def seed(cp):
 
 def pdf_info(response):
     assert response.status_code == 200, response.text
-    doc = pdf_archive.open(stream=response.content, filetype='pdf')
+    doc = read_pdf(response.content)
     text = ''.join(page.get_text() for page in doc)
     code = re.search(r'[RH][0-9A-Z]{3}-[0-9A-Z]{4}-[0-9A-Z]{4}', text).group()
     return doc, text, code
@@ -103,7 +103,7 @@ def test_many_students_and_long_names_stay_inside_pages():
     from app.services.attendance_pdf_service import render_sheet
     items = [{'student_no': f'26102030{i:03}', 'student_name': '阿依古丽麦麦提', 'mark': '（病假）', 'status': 'leave', 'sign_digest': ''} for i in range(65)]
     snapshot = {'title': '长名单活动', 'activity_date': '2026-12-20', 'export_date': '2099-12-31', 'items': items}
-    doc = pdf_archive.open(stream=render_sheet(snapshot, {}, 'R000-1234-5678'), filetype='pdf')
+    doc = read_pdf(render_sheet(snapshot, {}, 'R000-1234-5678'))
     assert len(doc) >= 2
     text = ''.join(p.get_text() for p in doc)
     assert '2099-12-31' not in text, '页面不再显示导出日期'
@@ -112,7 +112,9 @@ def test_many_students_and_long_names_stay_inside_pages():
         assert text.count(item['student_no']) == 1
     for page in doc:
         assert 'R000-1234-5678' in page.get_text()
-        for x0, y0, x1, y1, *_ in page.get_text('blocks'):
+        boxes = [line["bbox"] for line in page.text_lines]
+        boxes.extend(image["bbox"] for image in page.get_image_info())
+        for x0, y0, x1, y1 in boxes:
             assert x0 >= 20 and x1 <= page.rect.width - 20 and y0 >= 20 and y1 < page.rect.height
 
 

@@ -96,4 +96,4 @@ npm run dev
 
 ## 许可
 
-以 [Apache License 2.0](LICENSE) 为基础授权，并附加限制：仅允许**非商业**使用；使用者负责数据安全与合法性，软件按“现状”提供。完整条款见 [附加条款](ADDITIONAL-TERMS.md)。班级云盘使用的 FileBrowser Quantum 仍遵循其自身的 Apache License 2.0，归属记录见 [第三方软件与许可](THIRD-PARTY-NOTICES.md)。
+以 [Apache License 2.0](LICENSE) 为基础授权，并附加限制：仅允许**非商业**使用；使用者负责数据安全与合法性，软件按“现状”提供。完整条款见 [附加条款](ADDITIONAL-TERMS.md)。前后端、字体和容器使用的第三方组件依各自许可分发。许可文件的位置见 [第三方软件与许可](THIRD-PARTY-NOTICES.md)。

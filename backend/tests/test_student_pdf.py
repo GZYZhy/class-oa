@@ -16,8 +16,8 @@
 from datetime import date, datetime
 from types import SimpleNamespace
 
-from app import pdf_archive
 
+from tests.pdf_inspection import read_pdf
 from app.services.export_service import generate_student_pdf, generate_individual_pdfs
 
 
@@ -83,7 +83,7 @@ def _pdf(student=None, attendance=None, dockets=None, grades=None, sections=None
         sections=sections,
         exported_at=datetime(2026, 12, 8, 10, 0),
     )
-    return pdf_archive.open(stream=blob, filetype="pdf")
+    return read_pdf(blob)
 
 
 def test_register_page_and_record_page_are_separate_pages():
@@ -283,12 +283,11 @@ def test_markdown_headings_are_rendered_larger():
     )
     sizes = {}
     for page in doc:
-        for block in page.get_text("dict")["blocks"]:
-            for line in block.get("lines", []):
-                for span in line["spans"]:
-                    text = span["text"].strip()
-                    if text in ("大标题", "正文一行。"):
-                        sizes[text] = round(span["size"], 1)
+        for line in page.text_lines:
+            for span in line["spans"]:
+                text = span["text"].strip()
+                if text in ("大标题", "正文一行。"):
+                    sizes[text] = round(span["size"], 1)
     assert sizes.get("大标题", 0) > sizes.get("正文一行。", 99), (
         f"标题该比正文大，实际 {sizes}"
     )

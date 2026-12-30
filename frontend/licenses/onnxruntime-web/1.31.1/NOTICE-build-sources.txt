@@ -1,0 +1,22 @@
+ONNX Runtime Web 1.31.1 随包源码与说明
+
+发布版本及上游许可文件
+https://github.com/microsoft/onnxruntime/tree/v1.31.1
+
+ort-wasm-simd-threaded.wasm 的 ORT Build Info 记录的源码提交
+https://github.com/microsoft/onnxruntime/tree/41d4d61f14b9c1dd0b2ccda1e9b85dd415fd0496
+
+构建使用的上游组件版本、归档地址及校验值
+https://github.com/microsoft/onnxruntime/blob/41d4d61f14b9c1dd0b2ccda1e9b85dd415fd0496/cmake/deps.txt
+
+静态链接的 Eigen 源码（MPL-2.0）
+https://github.com/eigen-mirror/eigen/archive/1d8b82b0740839c0de7f1242a3585e3390ff5f33/eigen-1d8b82b0740839c0de7f1242a3585e3390ff5f33.zip
+ONNX Runtime 所附的 Eigen 补丁目录
+https://github.com/microsoft/onnxruntime/tree/41d4d61f14b9c1dd0b2ccda1e9b85dd415fd0496/cmake/patches/eigen
+
+补充许可及署名文件的原始位置
+https://github.com/emscripten-core/emscripten/blob/7a5d93b50f6a3a35e85a0d2fc9e667b8498e6aed/LICENSE
+https://github.com/emscripten-core/emscripten/blob/7a5d93b50f6a3a35e85a0d2fc9e667b8498e6aed/system/lib/libc/musl/COPYRIGHT
+https://github.com/onnx/onnx/blob/2bb50465112feca9003e1ed654d77f01ff1415ca/NOTICE
+https://github.com/protocolbuffers/protobuf/blob/v33.6/third_party/utf8_range/LICENSE
+https://github.com/google/re2/blob/2024-07-02/util/rune.cc

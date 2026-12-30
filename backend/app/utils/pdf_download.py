@@ -36,8 +36,7 @@ def is_pdf(filename: str | None, media_type: str | None = None) -> bool:
 def watermark_pdf_bytes(data: bytes, token: str) -> bytes:
     """打水印；失败就把原字节原样还回去
 
-    打水印只是加一层溯源，不该成为下载的前置条件：文件本身坏了、或者哪天
-    PDF 解析器 认不出这一份，都不能拦着人拿材料。少一条线索可以接受，500 不行。
+    打水印只是加一层溯源。遇到损坏或不支持的 PDF，仍需按原件下发。
     """
     try:
         return add_invisible_watermark(data, token)

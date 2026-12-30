@@ -7,7 +7,11 @@
 通知附件、资料下载、公开公告、反馈附件按口径不打水印，这里不覆盖。
 """
 
+import io
+
 import pytest
+from pypdf import PdfReader, PdfWriter
+from pypdf.generic import NameObject
 
 from conftest import pdf_bytes, png_bytes
 
@@ -150,3 +154,57 @@ def test_watermark_token_is_signed_and_instance_bound():
     assert extract_watermark(marked) == token
 
 
+def test_new_watermark_can_be_read_from_each_channel(monkeypatch):
+    from app.services import pdf_watermark_service as wm
+
+    monkeypatch.setattr(wm, "_identity_cache", ("1234abcd", b"test-watermark-instance-key"))
+    token = wm.make_watermark_token(7, "样本.账号", timestamp=1700000000)
+    source = PdfWriter(clone_from=PdfReader(io.BytesIO(PDF_REAL)))
+    source.add_metadata({"/Author": "合成样本", "/Keywords": "材料归档"})
+    source.xmp_metadata = (
+        b'<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+        b'<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+        b'<r:Description xmlns:dc="http://purl.org/dc/elements/1.1/">'
+        b'<dc:identifier>sample-original</dc:identifier>'
+        b'</r:Description></r:RDF></x:xmpmeta>'
+    )
+    source.pages[0].rotate(90)
+    marked = PdfReader(io.BytesIO(wm.add_invisible_watermark(_pdf_bytes(source), token)))
+    assert marked.metadata.author == "合成样本"
+    assert marked.metadata.keywords == "材料归档"
+    assert marked.xmp_metadata.dc_identifier == "sample-original"
+    assert marked.pages[0].rotation == 90
+
+    page_copy = PdfWriter()
+    page_copy.add_page(marked.pages[0])
+    xmp_copy = PdfWriter(clone_from=PdfReader(io.BytesIO(PDF_REAL)))
+    xmp_copy.xmp_metadata = marked.xmp_metadata
+    catalog_copy = PdfWriter(clone_from=PdfReader(io.BytesIO(PDF_REAL)))
+    catalog_copy.root_object[NameObject("/OAWM")] = marked.root_object["/OAWM"]
+
+    for single_channel in (page_copy, xmp_copy, catalog_copy):
+        assert wm.extract_watermarks(_pdf_bytes(single_channel)) == [token]
+
+
+def test_new_watermark_keeps_all_candidates_on_repeated_stamps_and_combined_pages(monkeypatch):
+    from app.services import pdf_watermark_service as wm
+
+    monkeypatch.setattr(wm, "_identity_cache", ("1234abcd", b"test-watermark-instance-key"))
+    first = wm.make_watermark_token(7, "样本1", timestamp=1700000000)
+    second = wm.make_watermark_token(8, "样本2", timestamp=1700000000)
+    first_pdf = wm.add_invisible_watermark(PDF_REAL, first)
+    repeated = wm.add_invisible_watermark(first_pdf, second)
+    second_pdf = wm.add_invisible_watermark(PDF_REAL, second)
+
+    # 逐页组合新副本，单页可以独立追溯，重复令牌合并为一个候选。
+    combined = PdfWriter()
+    for data in (first_pdf, second_pdf, second_pdf):
+        combined.add_page(PdfReader(io.BytesIO(data)).pages[0])
+    assert wm.extract_watermarks(repeated) == [first, second]
+    assert wm.extract_watermarks(_pdf_bytes(combined)) == [first, second]
+
+
+def _pdf_bytes(writer: PdfWriter) -> bytes:
+    output = io.BytesIO()
+    writer.write(output)
+    return output.getvalue()

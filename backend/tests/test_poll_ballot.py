@@ -7,6 +7,7 @@ import zipfile
 import httpx
 import pytest
 
+from tests.pdf_inspection import read_pdf
 from conftest import png_bytes
 from test_polls import ADMIN, ADMIN_PW, PEOPLE, _world
 
@@ -69,16 +70,9 @@ def _has_underline_below(page, needle: str) -> bool:
     if not hits:
         return False
     box = hits[0]
-    for drawing in page.get_drawings():
-        for item in drawing["items"]:
-            if item[0] != "l":
-                continue
-            p1, p2 = item[1], item[2]
-            if abs(p1.y - p2.y) > 0.6:
-                continue
-            left, right = sorted((p1.x, p2.x))
-            if (box.y1 - 3 <= p1.y <= box.y1 + 8
-                    and left <= box.x0 + 2 and right >= box.x1 - 2):
+    for left, y0, right, y1, _ in page.drawing_lines:
+        if abs(y0 - y1) <= 0.6 and box.y1 - 3 <= y0 <= box.y1 + 8:
+            if left <= box.x0 + 2 and right >= box.x1 - 2:
                 return True
     return False
 
@@ -293,11 +287,9 @@ def test_tally_report_pdf(b, tmp_path):
     # 报告只有标题用思源宋体 SemiBold，正文仍是朱雀仿宋（标题纯中文，换字体不挪位置；
     # 正文含 ASCII，思源宋体的 ASCII 比朱雀仿宋宽三成，换过去会重新折行 ——
     # 见 pdf_kit.TITLE_FONT_NAME）
-    from app import pdf_archive
 
-    page = pdf_archive.open(stream=generated, filetype="pdf")[0]
-    spans = [s for bl in page.get_text("dict")["blocks"]
-             for line in bl.get("lines", []) for s in line["spans"]]
+    page = read_pdf(generated)[0]
+    spans = [s for line in page.text_lines for s in line["spans"]]
     titles = [s for s in spans if round(s["size"], 1) == 22.0]  # 标题是全篇唯一的 22pt
     assert titles and all(s["font"] == "NotoSerifSC-SemiBold" for s in titles), \
         "计票报告标题该是思源宋体 SemiBold"
@@ -347,8 +339,7 @@ def test_tally_report_pdf(b, tmp_path):
     assert r.status_code == 200
     assert r.headers["content-type"] == "application/pdf"
     assert r.content[:5] == b"%PDF-"
-    from app import pdf_archive
-    doc_dl = pdf_archive.open(stream=r.content, filetype="pdf")
+    doc_dl = read_pdf(r.content)
     text_dl = "".join(page.get_text() for page in doc_dl)
     assert "计票报告" in text_dl and "监票人" in text_dl
     assert f"校验码：{code}" in text_dl
@@ -411,7 +402,6 @@ def test_tally_report_paginates():
     from datetime import datetime
     from types import SimpleNamespace
 
-    from app import pdf_archive
 
     from app.services.ballot_pdf_service import generate_tally_report_pdf
 
@@ -428,7 +418,7 @@ def test_tally_report_paginates():
         exported_at=datetime(2026, 11, 29, 14, 30),
         watermark_token="pvt.testtoken",
     )
-    doc = pdf_archive.open(stream=pdf, filetype="pdf")
+    doc = read_pdf(pdf)
     assert doc.page_count > 2, "200 名候选人不该只排得一两页"
 
     seen = 0
@@ -437,8 +427,7 @@ def test_tally_report_paginates():
         lines = [line.strip() for line in text.splitlines() if line.strip()]
         # 水印是交错拆段的碎片，完整令牌不会出现在页面文本里；按 1pt 文本判断
         tiny = [
-            span["text"] for block in page.get_text("dict")["blocks"]
-            for line in block.get("lines", []) for span in line.get("spans", [])
+            span["text"] for line in page.text_lines for span in line.get("spans", [])
             if span.get("size", 99) <= 1.2 and span["text"].strip()
         ]
         assert len(tiny) >= 3, f"第{i + 1}页没有水印碎片"
@@ -468,7 +457,6 @@ def test_tally_report_title_fit():
     from datetime import datetime
     from types import SimpleNamespace
 
-    from app import pdf_archive
 
     from app.services.ballot_pdf_service import generate_tally_report_pdf
 
@@ -484,10 +472,9 @@ def test_tally_report_title_fit():
             supervisor_name="张三", counter_name="李四",
             exported_at=datetime(2026, 11, 29, 14, 30), watermark_token="pvt.tk",
         )
-        page = pdf_archive.open(stream=pdf, filetype="pdf")[0]
+        page = read_pdf(pdf)[0]
         spans = [
-            s for bl in page.get_text("dict")["blocks"]
-            for line in bl.get("lines", []) for s in line["spans"]
+            s for line in page.text_lines for s in line["spans"]
         ]
         big = [s for s in spans if s["size"] >= 15]  # 标题 22pt，缩字号后最小 16pt
         ys = sorted({round(s["bbox"][1], 1) for s in big})
@@ -539,7 +526,6 @@ def test_tally_report_external_signer(b, tmp_path):
     - 有签字图就印在落款，且**图与姓名同一行、整块靠右**；
     - 没签字图也照样能选，落款留手写横线。
     """
-    from app import pdf_archive
 
     report_path = tmp_path / "tally_reports"
     ext, ext2 = "demo_teacher", "demo_teacher2"
@@ -587,23 +573,17 @@ def test_tally_report_external_signer(b, tmp_path):
     assert r.status_code == 200, r.text
     assert (report_path / f"{poll['id']}.pdf").read_bytes()[:4] == b"%PDF"
 
-    page = pdf_archive.open(stream=r.content, filetype="pdf")[0]
+    page = read_pdf(r.content)[0]
     text = "".join(page.get_text().split())
     # 两个域外账号都印上了姓名（一个带图、一个只有手写横线）
     assert f"监票人：{name}" in text
     assert f"计票人：{name2}" in text
 
     # 图与姓名同一行：两块的垂直区间有重叠，且都落在页面右半边
-    blocks = page.get_text("dict")["blocks"]
-    images = [bl for bl in blocks if bl["type"] == 1]
-    names = [
-        bl for bl in blocks
-        if bl["type"] == 0 and name in "".join(
-            span["text"] for line in bl["lines"] for span in line["spans"]
-        )
-    ]
+    images = page.get_image_info()
+    names = page.search_for(name)
     assert images and names
-    img_box, name_box = images[0]["bbox"], names[0]["bbox"]
+    img_box, name_box = images[0]["bbox"], names[0]
     assert min(img_box[3], name_box[3]) - max(img_box[1], name_box[1]) > 0, "图与姓名不在同一行"
     assert img_box[0] > page.rect.width / 2, "落款没有靠右"
 
@@ -722,8 +702,7 @@ def test_ballot_pdf_zip_named_and_anonymous(b):
         assert names == [f"{PEOPLE[0][0]}_学生02_选票.pdf"]
         pdf = zf.read(names[0])
         assert pdf.startswith(b"%PDF")
-        from app import pdf_archive
-        doc = pdf_archive.open(stream=pdf, filetype="pdf")
+        doc = read_pdf(pdf)
         # 一张票 = 一页封面 + 一页票面；封面不占页数，所以票面是「第1页，共1页」
         assert doc.page_count == 2, "选票 PDF 应该是封面加票面两页"
         cover = doc[0].get_text()
@@ -772,8 +751,7 @@ def test_ballot_pdf_zip_named_and_anonymous(b):
     r = b.client.get(f"/api/polls/{anonymous['id']}/ballots/pdf")
     with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
         assert zf.namelist() == ["选票_0001.pdf"]
-        from app import pdf_archive
-        anonymous_doc = pdf_archive.open(stream=zf.read("选票_0001.pdf"), filetype="pdf")
+        anonymous_doc = read_pdf(zf.read("选票_0001.pdf"))
         anonymous_text = anonymous_doc[1].get_text()  # 第 1 页是封面
         assert "投票人姓名" not in anonymous_text
         assert "第1页，共1页" in anonymous_text
@@ -796,8 +774,7 @@ def test_ballot_blank_pdf_download(b):
     assert r.headers["content-type"].startswith("application/pdf")
     assert r.headers["content-disposition"].startswith("attachment")
 
-    from app import pdf_archive
-    doc = pdf_archive.open(stream=r.content, filetype="pdf")
+    doc = read_pdf(r.content)
     assert doc.page_count == 2, "空白票也是封面加票面两页"
     page = doc[1].get_text()
     assert "测试党支部委员会委员选票" in page
@@ -829,7 +806,7 @@ def test_ballot_blank_pdf_download(b):
     # 不记名场次的空白票连名字位都不印：印了就是要求署名
     anonymous = _create(b, anonymous=True)
     blank = b.client.get(f"/api/polls/{anonymous['id']}/ballots/blank.pdf").content
-    assert "投票人姓名" not in pdf_archive.open(stream=blank, filetype="pdf")[1].get_text()
+    assert "投票人姓名" not in read_pdf(blank)[1].get_text()
 
     # 非选举模式的投票没有空白票
     now = datetime.now()
@@ -886,11 +863,10 @@ def test_check_code_roundtrip():
 
 
 def _flat_text(pdf: bytes) -> str:
-    from app import pdf_archive
 
     return "".join(
         "".join(page.get_text().split())
-        for page in pdf_archive.open(stream=pdf, filetype="pdf")
+        for page in read_pdf(pdf)
     )
 
 
@@ -956,8 +932,7 @@ def test_code_lookup_endpoint(b, tmp_path):
     with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
         pdf = zf.read(zf.namelist()[0])
 
-    from app import pdf_archive
-    flat = "".join("".join(p.get_text().split()) for p in pdf_archive.open(stream=pdf, filetype="pdf"))
+    flat = "".join("".join(p.get_text().split()) for p in read_pdf(pdf))
     code = re.search(r"校验码：([0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4})", flat).group(1)
     kind, poll_id, record_id, _digest = parse_check_code(code)
     assert kind == "ballot" and poll_id == poll["id"]
@@ -978,7 +953,7 @@ def test_code_lookup_endpoint(b, tmp_path):
     r = b.client.get("/api/admin/code-lookup/pdf", params={"code": code})
     assert r.status_code == 200 and r.content[:4] == b"%PDF"
     copy_flat = "".join(
-        "".join(p.get_text().split()) for p in pdf_archive.open(stream=r.content, filetype="pdf")
+        "".join(p.get_text().split()) for p in read_pdf(r.content)
     )
     assert "候选人甲" in copy_flat and "○" in copy_flat and "×" in copy_flat
     assert f"校验码：{code}" in copy_flat
@@ -1007,7 +982,7 @@ def test_code_lookup_endpoint(b, tmp_path):
         anon_pdf = zf.read(zf.namelist()[0])
     anon_code = re.search(
         r"校验码：([0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4})",
-        "".join("".join(p.get_text().split()) for p in pdf_archive.open(stream=anon_pdf, filetype="pdf")),
+        "".join("".join(p.get_text().split()) for p in read_pdf(anon_pdf)),
     ).group(1)
     body = b.client.get("/api/admin/code-lookup", params={"code": anon_code}).json()
     assert body["anonymous"] is True and body["owner"] is None
@@ -1028,7 +1003,7 @@ def test_code_lookup_endpoint(b, tmp_path):
         r"校验码：([0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4})",
         "".join(
             "".join(p.get_text().split())
-            for p in pdf_archive.open(stream=doomed_pdf, filetype="pdf")
+            for p in read_pdf(doomed_pdf)
         ),
     ).group(1)
     assert b.client.delete(f"/api/polls/{doomed['id']}").status_code == 200
@@ -1093,7 +1068,6 @@ def test_ballot_pdf_stamp_says_invalid():
     """无效票的戳写「无效票」；张数、计票日期都跟这张票自己对得上"""
     from types import SimpleNamespace
 
-    from app import pdf_archive
 
     from app.services.ballot_pdf_service import generate_ballot_pdf
 
@@ -1117,7 +1091,7 @@ def test_ballot_pdf_stamp_says_invalid():
         # 否则拿旧纸核「按码重排」的副本，日期先对不上
         exported_at=datetime(2026, 12, 15, 14, 30), index=3, total=9,
     )
-    cover = pdf_archive.open(stream=pdf, filetype="pdf")[0].get_text()
+    cover = read_pdf(pdf)[0].get_text()
     flat = cover.replace("　", "").replace(" ", "")
     assert "本张选票为第3张，共收到9张" in flat
     assert "计票时间：2026年11月29日" in flat
@@ -1134,7 +1108,6 @@ def test_ballot_pdf_cover_long_heading_wraps_at_word():
     """
     from types import SimpleNamespace
 
-    from app import pdf_archive
 
     from app.services.ballot_pdf_service import generate_ballot_pdf
 
@@ -1151,13 +1124,9 @@ def test_ballot_pdf_cover_long_heading_wraps_at_word():
     pdf = generate_ballot_pdf(
         poll, config, cands, None, exported_at=datetime(2026, 11, 29, 14, 30),
     )
-    cover = pdf_archive.open(stream=pdf, filetype="pdf")[0]
-    rows = []
-    for block in cover.get_text("dict")["blocks"]:
-        for line in block.get("lines", []):
-            txt = "".join(span["text"] for span in line["spans"]).strip()
-            if txt:
-                rows.append(txt)
+    cover = read_pdf(pdf)[0]
+    rows = ["".join(span["text"] for span in line["spans"]).strip()
+            for line in cover.text_lines]
     assert "中共北方工业大学理学院委员会" in rows, f"机构名断在了词中间：{rows}"
     assert "第一次党员代表大会筹备工作领导小组" in rows, f"机构名第二行不对：{rows}"
     assert "北方工业大学理学院" in rows, f"票名断在了词中间：{rows}"
@@ -1216,8 +1185,7 @@ def test_ballot_pdf_six_per_row_and_breaks_pages(b):
     r = b.client.get(f"/api/polls/{poll['id']}/ballots/pdf")
     assert r.status_code == 200, r.text
     with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
-        from app import pdf_archive
-        doc = pdf_archive.open(stream=zf.read(zf.namelist()[0]), filetype="pdf")
+        doc = read_pdf(zf.read(zf.namelist()[0]))
         assert doc.page_count >= 3, "40 名候选人加封面，至少三页"
         text = "".join(page.get_text() for page in doc)
         # 7 张表共 7 个「另选他人」行标签，说明每行不超过 6 人

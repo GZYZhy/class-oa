@@ -8,10 +8,10 @@ import io
 from urllib.parse import unquote
 
 import httpx
-from app import pdf_archive
 import pytest
 from PIL import Image
 
+from tests.pdf_inspection import Rect, make_pdf, read_pdf
 from app.services.pdf_watermark_service import extract_watermark, parse_watermark_token
 from tests.test_scan_api import ADMIN, ADMIN_PW
 
@@ -23,13 +23,6 @@ def picture(size, color):
     buf = io.BytesIO()
     Image.new("RGB", size, color).save(buf, "JPEG")
     return buf.getvalue()
-
-
-def pdf_document():
-    doc = pdf_archive.open()
-    page = doc.new_page(width=300, height=200)
-    page.insert_text((20, 40), "license")
-    return doc.tobytes()
 
 
 @pytest.fixture
@@ -66,9 +59,9 @@ def submit(client, files):
 
 
 def image_rect(page):
-    images = page.get_images()
+    images = page.get_image_info()
     assert len(images) == 1
-    return page.get_image_rects(images[0][0])[0]
+    return Rect(*images[0]["bbox"])
 
 
 def test_copy_pdf_geometry_text_source_and_watermark(b):
@@ -90,7 +83,7 @@ def test_copy_pdf_geometry_text_source_and_watermark(b):
     assert r.headers["cache-control"] == "no-store"
     assert "行驶证复印件" in unquote(r.headers["content-disposition"])
 
-    doc = pdf_archive.open(stream=r.content, filetype="pdf")
+    doc = read_pdf(r.content)
     assert len(doc) == 1
     page = doc[0]
     assert abs(page.rect.width - 595.28) < 1 and abs(page.rect.height - 841.89) < 1  # A4 竖版
@@ -98,10 +91,8 @@ def test_copy_pdf_geometry_text_source_and_watermark(b):
     # 不要标题；姓名学号标在左上角
     assert "电动车行驶证复印件" not in text
     assert "乙" in text and MEMBER in text
-    meta = next(block for block in page.get_text("dict")["blocks"]
-                if block.get("lines") and "乙" in "".join(
-                    span["text"] for line in block["lines"] for span in line["spans"]))
-    meta_span = meta["lines"][0]["spans"][0]
+    meta_span = next(span for line in page.text_lines for span in line["spans"]
+                     if "乙" in span["text"])
     # 左对齐：起点就是左页边距 20mm（56.7pt），不是居中
     assert abs(meta_span["bbox"][0] - 20 * 72 / 25.4) < 2
 
@@ -114,7 +105,7 @@ def test_copy_pdf_geometry_text_source_and_watermark(b):
     # 默认取扫描处理图；选原图时改用原图（竖图，比例对得上）
     r2 = b.client.get(url, params={"source": "original"})
     assert r2.status_code == 200, r2.text
-    rect2 = image_rect(pdf_archive.open(stream=r2.content, filetype="pdf")[0])
+    rect2 = image_rect(read_pdf(r2.content)[0])
     assert abs((rect2.width / rect2.height) - (600 / 900)) < 0.02
 
     # 水印：来源是 evcp、file_id 是这条申请、账号是下这份文件的管理员
@@ -133,11 +124,11 @@ def test_copy_pdf_falls_back_and_accepts_pdf_license(b):
     ])
     r = b.client.get(f"/api/ev-passes/{only['id']}/copy-pdf", params={"source": "original"})
     assert r.status_code == 200, r.text
-    assert len(pdf_archive.open(stream=r.content, filetype="pdf")[0].get_images()) == 1
+    assert len(read_pdf(r.content)[0].get_image_info()) == 1
 
     # 行驶证本身是 PDF 的不提供复印件
     pdf_license = submit(member, [
-        ("license_file", ("行驶证.pdf", pdf_document(), "application/pdf")),
+        ("license_file", ("行驶证.pdf", make_pdf("license", pagesize=(300, 200), position=(20, 40)), "application/pdf")),
     ])
     r = b.client.get(f"/api/ev-passes/{pdf_license['id']}/copy-pdf")
     assert r.status_code == 400

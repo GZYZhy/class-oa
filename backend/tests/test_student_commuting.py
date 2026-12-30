@@ -8,12 +8,12 @@
   - 班委能用它筛选（is_poor 那种 403 不能照搬）；
   - 统计里的分布放顶层，不在 include_sensitive 里。
 """
+from tests.pdf_inspection import read_pdf
 import io
 import zipfile
 from types import SimpleNamespace
 
 import httpx
-from app import pdf_archive
 import pytest
 
 PW = "initpass123"
@@ -180,7 +180,7 @@ def test_personal_pdf_shows_commuting(world):
     with zipfile.ZipFile(io.BytesIO(download.content)) as zf:
         blob = zf.read(f"{TARGET}-丁-个人信息表.pdf")
 
-    text = "".join(page.get_text() for page in pdf_archive.open(stream=blob, filetype="pdf"))
+    text = "".join(page.get_text() for page in read_pdf(blob))
     assert "是否走读" in text
     assert "是" in text
 

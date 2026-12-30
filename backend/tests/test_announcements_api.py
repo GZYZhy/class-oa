@@ -21,10 +21,10 @@ import time
 from datetime import datetime, timedelta
 
 import pytest
-from app.pdf_archive import open as open_pdf
 
 from app.services import add_invisible_watermark
 from app.services.log_service import FILE_ACCESS_KEEP_DAYS
+from tests.pdf_inspection import make_pdf
 
 PW = "initpass123"
 ADMIN = "2024000001"     # 管理员：传、删、取文件，都是他
@@ -39,14 +39,8 @@ EXTRACT = "/api/admin/file-access-logs/extract"
 # ---------- 小工具 ----------
 
 def _pdf() -> bytes:
-    """一张真的单页 PDF
-
-    不能用 b"%PDF-1.4\\n" 那种空壳：文件公开的**每一次下发都要现打水印**，
-    PDF 解析器 打不开的字节会当场 500（请假那边能拿空壳凑数是因为它压根不解流）。
-    """
-    doc = open_pdf()          # 不带参数 = 新建空文档
-    doc.new_page()
-    return doc.tobytes()
+    """用于上传和下载的一页有效 PDF。"""
+    return make_pdf()
 
 
 def upload(b, title: str, doc_number: str = "", publish_date: str = "2026-10-01") -> dict:

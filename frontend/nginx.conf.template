@@ -169,6 +169,11 @@ server {
         return 302 "/#/my-info?tab=account";
     }
 
+    location ^~ /licenses/ {
+        charset utf-8;
+        try_files $uri =404;
+    }
+
     # SPA 路由：所有不存在的路径都返回 index.html
     location / {
         try_files $uri $uri/ /index.html;

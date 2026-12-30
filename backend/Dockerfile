@@ -44,6 +44,11 @@ RUN pip install --no-cache-dir --upgrade pip==26.3 \
 # 复制应用代码
 COPY . .
 
+# 将当前环境的第三方许可和 Debian 二进制包、源码包版本保存在镜像中。
+RUN python scripts/third_party_licenses.py /usr/share/licenses/class-oa/python.txt \
+    && dpkg-query -W -f='${binary:Package}\t${Version}\t${source:Package}\t${source:Version}\n' \
+        > /usr/share/licenses/class-oa/debian-packages.tsv
+
 # 创建数据目录
 RUN mkdir -p /app/data
 

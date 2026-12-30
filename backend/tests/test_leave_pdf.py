@@ -10,12 +10,12 @@
 （见 [[pydantic-model-construct-ignores-extra]]）。
 """
 
+from tests.pdf_inspection import Rect, read_pdf
 import io
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
-from app import pdf_archive
 import pytest
 from PIL import Image
 
@@ -62,7 +62,7 @@ def _page(student, leave, applicant=None, advisor=None, college=None):
         student, leave,
         applicant_sign=applicant, advisor_sign=advisor, college_sign=college,
     )
-    return pdf_archive.open(stream=blob, filetype="pdf")
+    return read_pdf(blob)
 
 
 # ---------- 图在不在、画成了多大 ----------
@@ -127,14 +127,9 @@ def test_no_signature_covers_any_text(tmp_path):
         advisor=_sign(tmp_path / "advisor.png", 400, 130),
     )[0]
 
-    texts = [
-        pdf_archive.Rect(span["bbox"])
-        for block in page.get_text("dict")["blocks"]
-        for line in block.get("lines", [])
-        for span in line["spans"]
-    ]
+    texts = page.text_boxes()
     for info in page.get_image_info():
-        box = pdf_archive.Rect(info["bbox"])
+        box = Rect(*info["bbox"])
         covered = [t for t in texts if box.intersects(t)]
         assert not covered, f"签字图压住了 {len(covered)} 处文字：{covered[:3]}"
 

@@ -18,11 +18,11 @@
 EV_PASS_DIR 与照片目录都被 conftest 隔离到 tmp_path 了（见 conftest 里的注释），
 所以这里能直接数盘上有什么 —— 「有没有留下孤儿」只有看盘才作数。
 """
-from app import pdf_archive
 import httpx
 import pytest
 from types import SimpleNamespace
 
+from tests.pdf_inspection import read_pdf
 from conftest import pdf_bytes, png_bytes
 
 PW = "initpass123"
@@ -115,13 +115,8 @@ def names_in(ev_dir) -> list[str]:
 
 
 def pdf_images(pdf: bytes) -> list[bytes]:
-    """PDF 里嵌入图的原始字节
-
-    用 get_image_info(xrefs=True) 而不是 get_images()：前者按**绘制次数**算。
-    这里要的是「表上到底印了几张图」，同一张图印两次也该算两张
-    """
-    doc = pdf_archive.open(stream=pdf, filetype="pdf")
-    return [doc.extract_image(i["xref"])["image"] for i in doc[0].get_image_info(xrefs=True)]
+    """逐次绘制读取嵌入图，同一张图被画两次也计两次。"""
+    return read_pdf(pdf)[0].image_data()
 
 
 def access_log_rows(b) -> int:
@@ -687,7 +682,7 @@ def test_the_status_filter_has_a_closed_bucket(ep):
 
 def _pdf_flat(data: bytes) -> str:
     return "".join("".join(page.get_text().split())
-                   for page in pdf_archive.open(stream=data, filetype="pdf"))
+                   for page in read_pdf(data))
 
 
 def _pdf_code(data: bytes) -> str:

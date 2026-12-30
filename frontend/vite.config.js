@@ -4,6 +4,7 @@ import Components from 'unplugin-vue-components/vite'
 import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
 import { fileURLToPath, URL } from 'node:url'
 import { readFileSync } from 'node:fs'
+import { thirdPartyLicenses } from './scripts/third-party-licenses.mjs'
 
 /** 项目根目录（frontend/ 的上一层）。根 .env 就在这里，后端也读它 */
 const PROJECT_ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -29,6 +30,7 @@ const SITE_KEYS = [
 
 /** 可选的 <head> 注入内容（统计 / 跟踪器）。不是品牌值，原样插入、不转义 */
 const HEAD_KEY = 'HEAD_INJECT'
+const licenses = thirdPartyLicenses()
 
 /**
  * 把文本里的 ${SITE_X} 换成 .env 里的值
@@ -133,8 +135,10 @@ export default defineConfig(({ mode }) => ({
           })
         ]),
 
-    siteBrand()
+    siteBrand(),
+    licenses.site
   ],
+  worker: { plugins: () => [licenses.worker()] },
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url))

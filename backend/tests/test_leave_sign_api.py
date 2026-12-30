@@ -14,13 +14,15 @@
 请假文件的目录被隔离了（conftest 给后端指了 tmp_path/leaves），所以可以直接数盘上
 有什么 —— 「副本落没落盘」「提交失败留没留孤儿」只有看盘才作数。
 """
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
 import pytest
-from app.pdf_archive import open as open_pdf
+from pypdf import PdfReader
 
+from tests.pdf_inspection import read_pdf
 from conftest import pdf_bytes, png_bytes
 
 PW = "initpass123"
@@ -132,7 +134,7 @@ def images_in(pdf_bytes) -> int:
     用 get_image_info（**逐次绘制**）而不是 get_images：同一张图在两处画出来
     在 PDF 里只有一个 XObject，get_images 只报一次，两处签字会数成一处。
     """
-    return sum(len(page.get_image_info()) for page in open_pdf(stream=pdf_bytes, filetype="pdf"))
+    return sum(len(page.get_image_info()) for page in read_pdf(pdf_bytes))
 
 
 def last_log(b):
@@ -418,7 +420,7 @@ def test_student_and_admin_get_exactly_the_same_file(sp):
     theirs = sp.b.client.get(f"/api/leaves/{lid}/pdf").content
 
     assert images_in(mine) == images_in(theirs) == 3
-    assert len(open_pdf(stream=mine, filetype="pdf")) == len(open_pdf(stream=theirs, filetype="pdf"))
+    assert len(read_pdf(mine)) == len(read_pdf(theirs))
 
 
 def test_the_signature_survives_touching_the_original(sp):
@@ -699,7 +701,7 @@ def test_college_signature_requires_opinion_or_signer(sp):
 
 def _pdf_flat(data: bytes) -> str:
     return "".join("".join(page.get_text().split())
-                   for page in open_pdf(stream=data, filetype="pdf"))
+                   for page in read_pdf(data))
 
 
 def _pdf_code(data: bytes) -> str:
@@ -795,14 +797,17 @@ def test_revoked_leave_still_renders_marked_copy(sp):
     assert "已撤销" in flat, "撤销后的应有材料必须标注已撤销"
     assert code in flat and "同意" in flat
     # 标记必须用嵌入字体，浏览器 PDF.js 才能显示「已撤销」
-    marked = open_pdf(stream=r.content, filetype="pdf")
+    marked = read_pdf(r.content)
     mark_spans = [
-        span for block in marked[0].get_text("dict")["blocks"]
-        for line in block.get("lines", []) for span in line["spans"]
+        span for line in marked[0].text_lines for span in line["spans"]
         if "已撤销" in span["text"]
     ]
     assert mark_spans and "Zhuque" in mark_spans[0]["font"]
-    assert not any(
-        font[1] == "n/a" and font[2] == "Type0"
-        for font in marked[0].get_fonts(full=True)
+    fonts = PdfReader(BytesIO(r.content)).pages[0]["/Resources"]["/Font"]
+    assert all(
+        any(entry in descendant.get_object()["/FontDescriptor"]
+            for entry in ("/FontFile", "/FontFile2", "/FontFile3"))
+        for ref in fonts.values()
+        if (font := ref.get_object()).get("/Subtype") == "/Type0"
+        for descendant in font["/DescendantFonts"]
     ), "撤销标记不能引用未嵌入的中文字体"

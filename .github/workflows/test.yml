@@ -100,6 +100,12 @@ jobs:
         working-directory: frontend
         run: npm test
 
+      - name: 构建并验证随站点分发的许可
+        working-directory: frontend
+        run: |
+          npm run build
+          test -s dist/licenses/third-party.txt
+
   coverage:
     name: 核对分片覆盖
     needs: backend

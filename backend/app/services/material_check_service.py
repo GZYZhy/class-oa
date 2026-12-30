@@ -19,7 +19,12 @@ import hashlib
 import json
 from pathlib import Path
 
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfgen.canvas import Canvas
+
 from ..config import settings
+from ..utils.pdf_kit import _font
+from ..utils.pdf_overlay import merge_overlay, open_pdf_for_overlay, write_pdf
 from .ballot_pdf_service import make_check_code
 
 KIND_LEAVE_FORM = "leave_form"
@@ -351,25 +356,18 @@ def build_ev_promise_pdf(student, req, *, db=None, **kwargs) -> bytes:
 
 
 def mark_pdf_revoked(pdf_bytes: bytes) -> bytes:
-    """给校验码查出来的「应有材料」副本盖可见的「已撤销」斜向标记
+    """给校验码核对用的副本盖半透明斜章，使用可在浏览器显示的嵌入字体。"""
+    def draw(canvas: Canvas, width: float, height: float) -> None:
+        font = _font()
+        size = min(width, height) * 0.22
+        ascent, descent = pdfmetrics.getAscentDescent(font, size)
+        canvas.translate(width / 2, height / 2)
+        canvas.rotate(35)
+        canvas.setFont(font, size)
+        canvas.setFillColorRGB(0.86, 0.15, 0.15, alpha=0.22)
+        canvas.drawCentredString(0, -(ascent + descent) / 2, "已撤销")
 
-    只用于管理员核对旧材料时的展示，不改库里正常下载/导出的文件。用 PDF 解析器 自带的
-    中文字体（不嵌入整份字库），半透明浅红斜着压在页面中间，不影响核对内容与右下角校验码。
-    """
-    from app import pdf_archive
-
-    from ..utils.pdf_kit import FONT_PATH
-
-    doc = pdf_archive.open(stream=pdf_bytes, filetype="pdf")
-    for page in doc:
-        rect = page.rect
-        size = min(rect.width, rect.height) * 0.22
-        # 必须用嵌入字体：内置 china-s 不嵌入字库，浏览器 PDF.js 显示不出来
-        page.insert_text(
-            (rect.width * 0.38, rect.height * 0.53), "已撤销",
-            fontsize=size, fontname="ZhuqueFangsong", fontfile=str(FONT_PATH),
-            color=(0.86, 0.15, 0.15), fill_opacity=0.22,
-            morph=(pdf_archive.Point(rect.width / 2, rect.height / 2), pdf_archive.Matrix(35)),
-        )
-    doc.subset_fonts()
-    return doc.tobytes(garbage=4, deflate=True)
+    writer = open_pdf_for_overlay(pdf_bytes)
+    writer.pdf_header = max(writer.pdf_header.strip(), "%PDF-1.4")
+    merge_overlay(writer.pages, draw)
+    return write_pdf(writer)

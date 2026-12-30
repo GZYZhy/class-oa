@@ -15,10 +15,10 @@ from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
-from app import pdf_archive
 import pytest
 from PIL import Image
 
+from tests.pdf_inspection import Rect, read_pdf
 from app.config import settings
 from app.utils.ev_pass_pdf import (
     PASS_BATCH_TEXT, PASS_COL_W, PASS_CONTENT_W, PASS_GRID_W, PASS_MARGIN_LR, PASS_TITLE,
@@ -60,21 +60,20 @@ def _pass_page(student, req, sign=None):
     from app.utils.ev_pass_pdf import generate_pass_pdf
 
     blob = generate_pass_pdf(student, req, committee_sign=sign)
-    return pdf_archive.open(stream=blob, filetype="pdf")
+    return read_pdf(blob)
 
 
 def _promise_page(student, req, sign=None):
     from app.utils.ev_pass_pdf import generate_promise_pdf
 
     blob = generate_promise_pdf(student, req, applicant_sign=sign)
-    return pdf_archive.open(stream=blob, filetype="pdf")
+    return read_pdf(blob)
 
 
 def _spans(page):
     return [
         span
-        for block in page.get_text("dict")["blocks"]
-        for line in block.get("lines", [])
+        for line in page.text_lines
         for span in line["spans"]
     ]
 
@@ -101,18 +100,13 @@ def _line_tops(page) -> list:
     空行是**取不到**的：Spacer 一个字都不印。所以「空了几行」只能靠相邻两行之间的
     空白量反推 —— 比正常行距大一截的，就是中间夹了空行。
     """
-    return sorted({round(line["bbox"][1], 1) for b in page.get_text("dict")["blocks"]
-                   for line in b.get("lines", [])})
+    return sorted({round(line["bbox"][1], 1) for line in page.text_lines})
 
 
 def _hline_lengths(page) -> list:
     """页面上所有横线的长度（表格框线、下划线都算）"""
-    out = []
-    for drawing in page.get_drawings():
-        for item in drawing["items"]:
-            if item[0] == "l" and abs(item[1].y - item[2].y) < 0.1:
-                out.append(abs(item[2].x - item[1].x))
-    return out
+    return [abs(x1 - x0) for x0, y0, x1, y1, _ in page.drawing_lines
+            if abs(y0 - y1) < 0.1]
 
 
 def _sentinel_branding():
@@ -180,7 +174,7 @@ def test_pass_table_has_thin_grid_lines():
     """表框线是后加的（模板走 Normal Table，一格线都没有），线宽 0.5pt"""
     student, req = _sample()
     page = _pass_page(student, req)[0]
-    widths = [d.get("width") for d in page.get_drawings()]
+    widths = [width for *_, width in page.drawing_lines]
     assert any(w is not None and abs(w - PASS_GRID_W) < 0.01 for w in widths), \
         f"没找到 {PASS_GRID_W}pt 的框线，实际线宽有：{sorted(set(widths), key=str)}"
 
@@ -230,8 +224,8 @@ def test_pass_only_uses_its_own_font_sizes(tmp_path):
 
 def _table_hlines(page) -> list:
     """表格的横线（从上到下）—— 顶边、两行之间、底边"""
-    return sorted({round(it[1].y, 1) for d in page.get_drawings() for it in d["items"]
-                   if it[0] == "l" and abs(it[1].y - it[2].y) < 0.1})
+    return sorted({round(y0, 1) for _, y0, _, y1, _ in page.drawing_lines
+                   if abs(y0 - y1) < 0.1})
 
 
 def _table_row_text(page, row: int) -> str:
@@ -321,7 +315,7 @@ def test_committee_signature_sits_between_tail_and_date(tmp_path):
     date = page.search_for("2026年10月12日")
     assert tail and date, "落款或日期不见了"
 
-    img = pdf_archive.Rect(page.get_image_info()[0]["bbox"])
+    img = Rect(*page.get_image_info()[0]["bbox"])
     assert img.y0 >= tail[0].y1 - 0.5, "签字图冒上去压住落款了"
     assert img.y1 <= date[0].y0 + 0.5, "签字图压住日期了"
 
@@ -399,7 +393,7 @@ def test_promise_signature_drops_onto_the_line(tmp_path):
     page = _promise_page(student, req, sign=_sign(tmp_path / "sign.png", 300, 120))[0]
 
     assert len(page.get_image_info()) == 1
-    img = pdf_archive.Rect(page.get_image_info()[0]["bbox"])
+    img = Rect(*page.get_image_info()[0]["bbox"])
     for rect in page.search_for("本人签字："):
         assert not img.intersects(rect), "签字图压住「本人签字：」了"
 
@@ -486,13 +480,12 @@ def test_check_code_is_bare_gray_bottom_right(kind):
     from app.utils.ev_pass_pdf import generate_pass_pdf, generate_promise_pdf
     blob = (generate_pass_pdf(student, req, check_code=code) if kind == "pass"
             else generate_promise_pdf(student, req, check_code=code))
-    page = pdf_archive.open(stream=blob, filetype="pdf")[0]
+    page = read_pdf(blob)[0]
     text = page.get_text()
     assert text.count(code) == 1
     assert "校验码" not in text and "说明" not in text, "只印号本身，不带字样或说明"
     assert "页，共" not in text, "单页不印页码"
-    span = next(s for b in page.get_text("dict")["blocks"]
-                for line in b.get("lines", []) for s in line["spans"]
+    span = next(s for line in page.text_lines for s in line["spans"]
                 if code in s["text"])
     assert round(span["size"], 1) == CHECK_CODE_SIZE
     assert span["color"] == int(CHECK_CODE_COLOR.hexval(), 16)
