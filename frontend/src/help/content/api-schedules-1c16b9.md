@@ -1312,13 +1312,15 @@ GET /api/schedules/ical/{token}.ics
 
 iCal 订阅端点（公开接口，通过 URL 中的 token 鉴权）
 
-返回标准 .ics 文件内容。
+返回标准 .ics 文件内容。默认内联返回，日历客户端按订阅 URL 拉取；在链接后
+加 `?download=1` 才按附件下载。支持 ETag / If-None-Match 返回 304。
 
 ### 路径与查询参数
 
 | 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
 | --- | --- | --- | --- | --- |
 | `token` | path | 是 | string | — |
+| `download` | query | 否 | boolean | 默认：`false` |
 
 ### 响应
 
