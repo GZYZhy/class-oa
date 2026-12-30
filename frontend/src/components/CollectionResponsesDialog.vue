@@ -73,6 +73,8 @@
           </el-button>
           <el-button
             size="small"
+            type="primary"
+            plain
             :loading="reminding === 'unfilled'"
             :disabled="!canRemind || pending.unfilled_count === 0"
             @click="handleRemind('unfilled')"
@@ -82,6 +84,7 @@
           <el-button
             size="small"
             type="primary"
+            plain
             :loading="reminding === 'partial'"
             :disabled="!canRemind || pending.partial_count === 0"
             @click="handleRemind('partial')"
@@ -849,10 +852,9 @@ onBeforeUnmount(stopPolling)
 
 .cr-head {
   display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 10px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
   margin-bottom: 8px;
 }
 
@@ -871,8 +873,14 @@ onBeforeUnmount(stopPolling)
 
 .cr-actions {
   display: flex;
+  justify-content: flex-end;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* 依赖 flex gap 控制间距，别再叠 Element Plus 自带的按钮左外边距 */
+.cr-actions .el-button {
+  margin-left: 0;
 }
 
 .cr-toolbar {

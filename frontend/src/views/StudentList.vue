@@ -347,7 +347,7 @@
         <el-pagination
           v-model:current-page="currentPage"
           v-model:page-size="pageSize"
-          :page-sizes="[10, 20, 36, 50]"
+          :page-sizes="[20, 40, 80, 100]"
           :total="total"
           :layout="isMobile ? 'total, prev, pager, next' : 'total, sizes, prev, pager, next, jumper'"
           :pager-count="isMobile ? 5 : 7"
@@ -1642,7 +1642,7 @@ const loading = ref(false)
 const loadError = ref('')
 const listRequest = useLatestRequest()
 const currentPage = ref(1)
-const pageSize = ref(20)
+const pageSize = ref(40)
 const filterOptions = ref(null)
 
 const filterForm = reactive({

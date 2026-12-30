@@ -6360,6 +6360,11 @@ console.log('\n▶ 投票收集：双 Tab、七种题型、本人答卷与撤回
   check(/command="extend"[\s\S]{0,120}?延长5分钟/.test(voteSrc) && /extendPoll/.test(voteSrc),
     '投票管理里也能延长5分钟')
 
+  const studentListSrc = src('/src/views/StudentList.vue')
+  check(studentListSrc.includes(':page-sizes="[20, 40, 80, 100]"') &&
+    /const pageSize = ref\(40\)/.test(studentListSrc),
+  '学生信息默认每页 40 条，可选 20/40/80/100')
+
   const panelSrc = src('/src/views/CollectPanel.vue')
   check(panelSrc.includes('label="标题" min-width="230" align="left"'),
     '收集列表的标题和详情靠左，不跟全局表格规则居中')
@@ -6580,15 +6585,21 @@ console.log('\n▶ 投票收集：双 Tab、七种题型、本人答卷与撤回
     { modelValue: true, collection: { id: 1, title: '新生信息收集' } }
   )
   const respText = stripComments(respHtml)
+  const respSrc = src('/src/components/CollectionResponsesDialog.vue')
   check(respText.includes('导出 Excel'), '详情里有导出')
   check(respText.includes('新生信息收集 · 答卷详情'),
     '自定义头部把「收集名 · 答卷详情」渲染出来，标题取列表里那条的 name')
   check(respText.includes('提醒未填（0）') && respText.includes('提醒未填满（0）'),
     '未填和未填满是两个独立入口')
   check(respText.includes('复制未填名单（0）'), '未填名单旁有复制入口')
+  check(/\.cr-head \{[\s\S]{0,120}?flex-direction: column/.test(respSrc) &&
+    /\.cr-actions \{[\s\S]{0,150}?justify-content: flex-end/.test(respSrc) &&
+    /\.cr-actions \.el-button \{[\s\S]{0,40}?margin-left: 0/.test(respSrc),
+  '答卷详情顶部按钮单独占一行并排整齐，不再出现三个一行、最后一个掉到下一行')
+  check((respSrc.match(/type="primary"\s*\n\s*plain/g) || []).length === 2,
+    '两个提醒按钮使用同一套样式，不再一浅一深')
   check(respText.includes('答卷（0）') && respText.includes('未填满（0）') &&
     respText.includes('统计'), '三个页签都在')
-  const respSrc = src('/src/components/CollectionResponsesDialog.vue')
   check(/hasUploadQuestions/.test(respSrc) && /isZip/.test(respSrc) &&
     /saveBlob\(blob/.test(respSrc),
   '导出有图片/附件时是 zip、纯文本仍是 xlsx，扩展名跟内容走')
