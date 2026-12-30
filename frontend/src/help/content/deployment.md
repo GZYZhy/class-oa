@@ -27,29 +27,38 @@ ghcr.io/gzyzhy/class-oa-frontend:latest
 
 ## 2. 目录结构
 
-服务器上只需要两个文件，不需要源码和构建链：
+服务器上只需要 Compose 文件和配套目录，不需要源码和构建链：
 
 ```
 class-oa/
 ├── docker-compose.yml
+├── integrations/        # 云盘初始化脚本、配置模板与网关脚本，随同版本 Compose 一起取
+│   └── work-archive/
 ├── .env                 # 配置与机密，不提交、不进镜像
 └── data/
     ├── backend/         # 数据库、照片、资料、附件、密钥
     └── frontend/        # 可选的自定义 nginx 配置
 ```
 
-`data/` 是默认数据卷位置，重建容器时保留。完整备份还必须包含 `.env`、实际使用的 Compose 文件及自定义配置；使用外部 MySQL 时另备数据库。不要把包含机密的备份提交到 Git。
+`docker-compose.yml` 会直接挂载 `integrations/work-archive/` 下的文件，缺少该目录时班级云盘服务无法启动。
+
+`data/` 是默认数据卷位置，重建容器时保留。完整备份还必须包含 `.env`、实际使用的 Compose 文件、`integrations/` 及自定义配置；使用外部 MySQL 时另备数据库。不要把包含机密的备份提交到 Git。
 
 ## 3. 五分钟部署
 
 ### 3.1 取文件
 
+推荐下载对应版本的源码包，解压后直接用其中的 Compose 文件和配套目录；镜像仍从 GHCR 拉取，不需要自己构建：
+
 ```bash
-git clone https://github.com/GZYZhy/class-oa.git
+VERSION=5.1.6   # 换成要部署的版本号（版本标签去掉开头的 v）
+curl -L -o class-oa-$VERSION.tar.gz https://github.com/GZYZhy/class-oa/archive/refs/tags/v$VERSION.tar.gz
+tar xzf class-oa-$VERSION.tar.gz
+mv class-oa-$VERSION class-oa
 cd class-oa
 ```
 
-也可以只下载仓库里的 `docker-compose.yml` 与 `.env.example`。
+也可以克隆仓库（`git clone https://github.com/GZYZhy/class-oa.git`）。如果只取所需文件，必须同时带上同版本的 `docker-compose.yml`、`.env.example` 和整个 `integrations/work-archive/` 目录：5.0 起 Compose 直接挂载该目录，只下载前两个文件会导致云盘服务启动失败。
 
 ### 3.2 写配置
 
@@ -204,6 +213,10 @@ PWA 图标先用 `python3 scripts/make_pwa_icons.py <新校徽.png> data/fronten
 
 考勤范围升级会在补列后一次性保存历史标记：旧导入与升级时班级人数比较，旧签到按升级时名单判定，后续启动不重算。升级前请先核对学生名单，并备份数据库；新记录在发起时即保存标记。
 
+### 4.x 升级到 5.x
+
+5.0 起完整 Compose 默认增加「班级云盘」，除了 `docker-compose.yml`，还需要同版本的 `integrations/work-archive/` 目录。升级前先备份数据（`data/`）和配置（`.env`、`docker-compose.yml`、`integrations/`），再下载新版本源码包，合并新的 `docker-compose.yml` 和整个 `integrations/` 目录，最后执行 `docker compose pull && docker compose up -d`。只拉镜像不会加上云盘服务；缺少 `integrations/work-archive/` 时 Compose 会启动失败。不想启用云盘可在启动后于「运行维护 → 全局配置 → 班级云盘」关闭功能。
+
 ### 4.3.0 升级提示
 
 本版增加独立宽限期、迟到期和现场刷新二维码签到。升级前备份数据库、上传目录和 `.env`，然后同时更新前后端，避免新旧接口字段不一致。后端启动时自动补齐签到方式、刷新间隔、二维码代次、出勤人工更正标识等字段，并创建扫码资格表；旧签到保持固定链接方式，两个新时段均默认关闭，不会自动改成现场扫码。
@@ -247,7 +260,7 @@ IMAGE_TAG=3.8.1
 ```bash
 # 先停后端，保证 SQLite 与文件处于一致状态
 docker compose stop backend
-tar czf class-oa-backup-$(date +%F-%H%M%S).tgz data .env docker-compose.yml
+tar czf class-oa-backup-$(date +%F-%H%M%S).tgz data .env docker-compose.yml integrations
 docker compose start backend
 ```
 
@@ -256,7 +269,7 @@ docker compose start backend
 ```bash
 docker compose down
 mv data data-before-restore-$(date +%F-%H%M%S)
-# 先另存现有 .env 和 docker-compose.yml，再从已核对的备份恢复
+# 先另存现有 .env、docker-compose.yml 和 integrations/，再从已核对的备份恢复
 tar xzf class-oa-backup-YYYY-MM-DD-HHMMSS.tgz
 docker compose up -d
 ```
