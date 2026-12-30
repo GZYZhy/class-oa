@@ -38,6 +38,7 @@ from ..schemas import (
     LeaveRequestCreate,
     LeaveRequestResponse,
     LeaveRejectRequest,
+    FileHashResponse,
 )
 from ..services import (
     TOKEN_SOURCE_LEAVE,
@@ -73,6 +74,7 @@ from ..services.material_check_service import (
 )
 from ..utils.media_type import guess_media_type
 from ..utils.pdf_download import watermarked_download_response
+from ..utils.file_digest import ensure_stable_download, file_hash_payload
 from .deps import (
     admin_required,
     committee_required,
@@ -483,6 +485,34 @@ def my_proof(
         ),
         disposition="attachment" if download else "inline",
     )
+
+
+@router.get(
+    "/{leave_id}/proof/hash",
+    response_model=FileHashResponse,
+    summary="我的请假证明文件哈希（仅非水印文件）",
+)
+def my_proof_hash(
+    leave_id: int,
+    student: Student = Depends(get_current_student),
+    db: Session = Depends(get_db),
+):
+    """权限同下载；PDF 下载时会盖水印，不提供哈希"""
+    leave = db.query(LeaveRequest).filter(LeaveRequest.id == leave_id).first()
+    if not leave or leave.student_id != student.id:
+        raise HTTPException(status_code=404, detail="请假记录不存在")
+    if leave.batch_no:
+        raise HTTPException(
+            status_code=403, detail="这条是班委代提的，证明材料请向代提人或管理员索取",
+        )
+    if not leave.proof_file:
+        raise HTTPException(status_code=404, detail="没有证明文件")
+    file_path = LEAVE_DIR / leave.proof_file
+    if not file_path.exists():
+        raise HTTPException(status_code=404, detail="证明文件不存在")
+    display_name = leave.proof_original_name or leave.proof_file
+    ensure_stable_download(display_name, leave.proof_file)
+    return file_hash_payload(file_path, display_name)
 
 
 # ---------- 管理员端 ----------
@@ -1202,6 +1232,30 @@ def admin_proof(
         ),
         disposition="attachment" if download else "inline",
     )
+
+
+@router.get(
+    "/{leave_id}/proof/admin/hash",
+    response_model=FileHashResponse,
+    summary="请假证明文件哈希（班委及以上，仅非水印文件）",
+)
+def admin_proof_hash(
+    leave_id: int,
+    _: User = Depends(committee_required),
+    db: Session = Depends(get_db),
+):
+    """权限同 admin_proof；PDF 下载时会盖水印，不提供哈希"""
+    leave = db.query(LeaveRequest).filter(LeaveRequest.id == leave_id).first()
+    if not leave:
+        raise HTTPException(status_code=404, detail="请假记录不存在")
+    if not leave.proof_file:
+        raise HTTPException(status_code=404, detail="没有证明文件")
+    file_path = LEAVE_DIR / leave.proof_file
+    if not file_path.exists():
+        raise HTTPException(status_code=404, detail="证明文件不存在")
+    display_name = leave.proof_original_name or leave.proof_file
+    ensure_stable_download(display_name, leave.proof_file)
+    return file_hash_payload(file_path, display_name)
 
 
 @router.post("/{leave_id}/accept", response_model=LeaveRequestResponse, summary="受理请假申请")

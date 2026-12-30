@@ -22,8 +22,10 @@ from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
 from ..config import BASE_DIR
+from ..utils.file_digest import file_hash_payload
 from ..database import get_db
 from ..models import ExportRequest, Student, User
+from ..schemas.file_hash import FileHashResponse
 from ..schemas.export import (
     ExportDetailField,
     ExportRequestCreate,
@@ -603,6 +605,37 @@ def download_file(
             "Content-Length": str(len(content)),
         },
     )
+
+
+@router.get(
+    "/{req_id}/download/hash",
+    response_model=FileHashResponse,
+    summary="导出文件哈希（md5 / sha1 / sha256）",
+)
+def download_file_hash(
+    req_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(committee_required),
+):
+    """权限、状态和过期口径同下载；只算哈希，不记下载日志、不清理已读"""
+    req = db.query(ExportRequest).filter(ExportRequest.id == req_id).first()
+    if not req:
+        raise HTTPException(status_code=404, detail="申请不存在")
+    if req.student_no != user.student_no and user.role != "admin":
+        raise HTTPException(status_code=403, detail="无权下载")
+    if req.status not in ("generated", "approved"):
+        raise HTTPException(status_code=400, detail=f"文件未生成或已被驳回（当前状态：{req.status}）")
+    if _is_expired(req):
+        raise HTTPException(
+            status_code=410,
+            detail="下载已过期：导出批准后 24 小时内有效，请重新提交申请",
+        )
+    if not req.file_name:
+        raise HTTPException(status_code=400, detail="文件不存在")
+    fpath = EXPORT_DIR / req.file_name
+    if not fpath.exists():
+        raise HTTPException(status_code=404, detail="文件已被清理")
+    return file_hash_payload(fpath, req.file_original_name or fpath.name)
 
 
 # ---------------------------------------------------------------------------

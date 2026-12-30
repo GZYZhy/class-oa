@@ -31,6 +31,7 @@ from ..schemas import (
     EvPassRejectRequest,
     EvPassRequestResponse,
     EvPassSignature,
+    FileHashResponse,
 )
 from ..services import (
     TOKEN_SOURCE_EV_APPLY,
@@ -75,6 +76,7 @@ from .deps import (
 from ..utils.ev_pass_pdf import generate_copy_pdf
 from ..utils.media_type import guess_media_type
 from ..utils.pdf_download import watermarked_download_response
+from ..utils.file_digest import ensure_stable_download, file_hash_payload
 
 router = APIRouter(prefix="/api/ev-passes", tags=["电动车通行证"])
 
@@ -306,6 +308,33 @@ def my_license(
         ),
         disposition="attachment" if download else "inline",
     )
+
+
+@router.get(
+    "/{req_id}/license/hash",
+    response_model=FileHashResponse,
+    summary="我的行驶证哈希（仅非水印文件）",
+)
+def my_license_hash(
+    req_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """权限同 my_license；PDF 下载时会盖水印，不提供哈希"""
+    req = db.query(EvPassRequest).filter(EvPassRequest.id == req_id).first()
+    if not req:
+        raise HTTPException(status_code=404, detail="申请不存在")
+    student = db.query(Student).filter(Student.student_no == user.student_no).first()
+    if not student or req.student_id != student.id:
+        raise HTTPException(status_code=403, detail="无权查看")
+    if not req.license_file:
+        raise HTTPException(status_code=404, detail="没有行驶证文件")
+    file_path = EV_PASS_DIR / Path(req.license_file).name
+    if not file_path.exists():
+        raise HTTPException(status_code=404, detail="行驶证文件不存在")
+    display_name = req.license_original_name or req.license_file
+    ensure_stable_download(display_name, req.license_file)
+    return file_hash_payload(file_path, display_name)
 
 
 @router.put("/{req_id}", response_model=EvPassRequestResponse, summary="修改申请（未办结时）")
@@ -984,3 +1013,27 @@ def admin_license(
         ),
         disposition="attachment" if download else "inline",
     )
+
+
+@router.get(
+    "/{req_id}/license/admin/hash",
+    response_model=FileHashResponse,
+    summary="行驶证哈希（班委及以上，仅非水印文件）",
+)
+def admin_license_hash(
+    req_id: int,
+    _: User = Depends(committee_required),
+    db: Session = Depends(get_db),
+):
+    """权限同 admin_license；PDF 下载时会盖水印，不提供哈希"""
+    req = db.query(EvPassRequest).filter(EvPassRequest.id == req_id).first()
+    if not req:
+        raise HTTPException(status_code=404, detail="申请不存在")
+    if not req.license_file:
+        raise HTTPException(status_code=404, detail="没有行驶证文件")
+    file_path = EV_PASS_DIR / Path(req.license_file).name
+    if not file_path.exists():
+        raise HTTPException(status_code=404, detail="行驶证文件不存在")
+    display_name = req.license_original_name or req.license_file
+    ensure_stable_download(display_name, req.license_file)
+    return file_hash_payload(file_path, display_name)

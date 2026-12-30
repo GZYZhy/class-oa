@@ -1,6 +1,6 @@
 # API · 证明开具
 
-[返回 API 总览](api) · 19 个接口。访问条件来自依赖声明，额外数据范围和状态限制见接口说明。
+[返回 API 总览](api) · 22 个接口。访问条件来自依赖声明，额外数据范围和状态限制见接口说明。
 
 ## 我的证明申请
 
@@ -183,6 +183,41 @@ GET /api/certificates/{req_id}/attachment/{index}
 
 ---
 
+## 证明申请附件哈希（本人，仅非水印文件）
+
+```http
+GET /api/certificates/{req_id}/attachment/{index}/hash
+```
+
+**访问条件：** 需登录
+
+权限同 my_attachment；PDF 下载时会盖水印，不提供哈希
+
+### 路径与查询参数
+
+| 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
+| --- | --- | --- | --- | --- |
+| `req_id` | path | 是 | integer | — |
+| `index` | path | 是 | integer | 附件下标；最小值：`0` |
+
+### 响应
+
+**200 · 成功**
+
+媒体类型：`application/json`；模型：`FileHashResponse`。
+
+| 字段路径 | 类型 | 必需 | 说明 / 约束 |
+| --- | --- | --- | --- |
+| `name` | string | 是 | 原始文件名（下载时的显示名） |
+| `size` | integer | 是 | 文件字节数 |
+| `md5` | string | 是 | MD5，32 位小写十六进制 |
+| `sha1` | string | 是 | SHA-1，40 位小写十六进制 |
+| `sha256` | string | 是 | SHA-256，64 位小写十六进制 |
+
+[通用认证与错误处理](api)
+
+---
+
 ## 修改证明申请（未办结时）
 
 ```http
@@ -354,6 +389,41 @@ DELETE /api/certificates/{req_id}/result/{index}
 
 ---
 
+## 成品证明哈希（本人或管理员，仅非水印文件）
+
+```http
+GET /api/certificates/{req_id}/result/{index}/hash
+```
+
+**访问条件：** 需登录
+
+权限同 download_result；PDF 下载时会加印校验码并盖水印，不提供哈希
+
+### 路径与查询参数
+
+| 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
+| --- | --- | --- | --- | --- |
+| `req_id` | path | 是 | integer | — |
+| `index` | path | 是 | integer | — |
+
+### 响应
+
+**200 · 成功**
+
+媒体类型：`application/json`；模型：`FileHashResponse`。
+
+| 字段路径 | 类型 | 必需 | 说明 / 约束 |
+| --- | --- | --- | --- |
+| `name` | string | 是 | 原始文件名（下载时的显示名） |
+| `size` | integer | 是 | 文件字节数 |
+| `md5` | string | 是 | MD5，32 位小写十六进制 |
+| `sha1` | string | 是 | SHA-1，40 位小写十六进制 |
+| `sha256` | string | 是 | SHA-256，64 位小写十六进制 |
+
+[通用认证与错误处理](api)
+
+---
+
 ## 打包下载成品证明（本人或管理员）
 
 ```http
@@ -414,6 +484,41 @@ GET /api/certificates/{req_id}/attachment/{index}/admin
 媒体类型：`application/json`；模型：`未声明`。
 
 此响应未声明字段模型，请结合接口说明与实际响应使用；不能据此认定为空响应。
+
+[通用认证与错误处理](api)
+
+---
+
+## 证明申请附件哈希（管理员，仅非水印文件）
+
+```http
+GET /api/certificates/{req_id}/attachment/{index}/admin/hash
+```
+
+**访问条件：** 管理员
+
+权限同 admin_attachment；PDF 下载时会盖水印，不提供哈希
+
+### 路径与查询参数
+
+| 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
+| --- | --- | --- | --- | --- |
+| `req_id` | path | 是 | integer | — |
+| `index` | path | 是 | integer | 附件下标；最小值：`0` |
+
+### 响应
+
+**200 · 成功**
+
+媒体类型：`application/json`；模型：`FileHashResponse`。
+
+| 字段路径 | 类型 | 必需 | 说明 / 约束 |
+| --- | --- | --- | --- |
+| `name` | string | 是 | 原始文件名（下载时的显示名） |
+| `size` | integer | 是 | 文件字节数 |
+| `md5` | string | 是 | MD5，32 位小写十六进制 |
+| `sha1` | string | 是 | SHA-1，40 位小写十六进制 |
+| `sha256` | string | 是 | SHA-256，64 位小写十六进制 |
 
 [通用认证与错误处理](api)
 

@@ -23,6 +23,7 @@ from ..config import BASE_DIR, settings
 from ..database import get_db
 from ..models import Notice, Student, User
 from ..schemas import (
+    FileHashResponse,
     ICalTokenResponse,
     NoticeResponse,
     NoticeReadStatus,
@@ -51,6 +52,7 @@ from ..services import notice_rss_service as nrs
 from ..services import schedule_service as ss
 from ..utils.links import full_url
 from ..utils.media_type import guess_media_type
+from ..utils.file_digest import file_hash_payload
 from ..utils.notify_text import markdown_to_text
 from .deps import (
     committee_required,
@@ -241,13 +243,8 @@ def remind_unread(
 
 
 # ---------- 附件下载（无需登录即可下载，通知是公开的） ----------
-@router.get("/{notice_id}/attachments/{index}", summary="下载通知附件")
-def download_attachment(
-    notice_id: int,
-    index: int,
-    db: Session = Depends(get_db),
-):
-    """按通知 id 和附件下标下载；通知是公开的，所有人（含未登录）都能下载"""
+def _attachment_target(db: Session, notice_id: int, index: int):
+    """按通知 id 和附件下标定位文件；下载和取哈希共用同一套校验"""
     notice = db.query(Notice).filter(Notice.id == notice_id).first()
     if not notice:
         raise HTTPException(status_code=404, detail="通知不存在")
@@ -265,6 +262,17 @@ def download_attachment(
         raise HTTPException(status_code=404, detail="附件文件不存在")
 
     display_name = item.get("name", safe_name)
+    return file_path, display_name, safe_name
+
+
+@router.get("/{notice_id}/attachments/{index}", summary="下载通知附件")
+def download_attachment(
+    notice_id: int,
+    index: int,
+    db: Session = Depends(get_db),
+):
+    """按通知 id 和附件下标下载；通知是公开的，所有人（含未登录）都能下载"""
+    file_path, display_name, safe_name = _attachment_target(db, notice_id, index)
     # 文件名交给 FileResponse 按 RFC 5987 编码，别手拼 Content-Disposition：
     # HTTP 头只装得下 latin-1，中文名塞进 filename="..." 会当场 UnicodeEncodeError，
     # 整个接口 500 —— feedback.py 里那句「别手拼」说的就是这个坑。
@@ -276,6 +284,21 @@ def download_attachment(
         filename=display_name,
         content_disposition_type="attachment",
     )
+
+
+@router.get(
+    "/{notice_id}/attachments/{index}/hash",
+    response_model=FileHashResponse,
+    summary="通知附件哈希（md5 / sha1 / sha256）",
+)
+def attachment_hash(
+    notice_id: int,
+    index: int,
+    db: Session = Depends(get_db),
+):
+    """通知附件原样下发、不加水印，返回的就是下载到的同一份文件的哈希"""
+    file_path, display_name, _safe = _attachment_target(db, notice_id, index)
+    return file_hash_payload(file_path, display_name)
 
 
 # ---------- RSS 订阅 ----------

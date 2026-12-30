@@ -1245,3 +1245,67 @@ def test_legacy_questions_default_to_whiten_off(cb, backend):
     item = upgraded.client.get(f'/api/collections/{collection["id"]}').json()
     assert item["questions"][0]["whiten_mode"] == "off"
     assert item["questions"][0]["camera_only"] is False
+
+
+# ---------- 附件哈希 ----------
+
+def test_response_file_hash_rejects_watermarked_pdf(cb):
+    """图片原样下发：返回 md5 / sha1 / sha256 + size + name；PDF 会打水印，不提供哈希"""
+    import hashlib
+
+    collection = _create(
+        cb,
+        questions=[
+            _q("image", "照片"),
+            _q("file", "附件"),
+        ],
+    )
+    cid = collection["id"]
+    image_q, file_q = [question["id"] for question in collection["questions"]]
+
+    _login(cb, VOTER, VOTER_PW)
+    image_token = cb.client.post(
+        f"/api/collections/{cid}/files",
+        files={"file": ("证明.png", PNG, "image/png")},
+    ).json()["token"]
+    pdf_token = cb.client.post(
+        f"/api/collections/{cid}/files",
+        data={"kind": "file"},
+        files={"file": ("材料.pdf", PDF_REAL, "application/pdf")},
+    ).json()["token"]
+    assert _submit(cb, cid, [
+        {"question_id": image_q, "files": [image_token]},
+        {"question_id": file_q, "files": [pdf_token]},
+    ]).status_code == 200
+
+    _login(cb, CREATOR, CREATOR_PW)
+    response_id = cb.client.get(f"/api/collections/{cid}/responses").json()["items"][0]["id"]
+
+    # 第 0 个是图片：哈希就是下载到的同一份字节
+    h = cb.client.get(
+        f"/api/collections/{cid}/responses/{response_id}/files/0/hash"
+    )
+    assert h.status_code == 200, h.text
+    data = h.json()
+    assert data == {
+        "name": "证明.png",
+        "size": len(PNG),
+        "md5": hashlib.md5(PNG).hexdigest(),
+        "sha1": hashlib.sha1(PNG).hexdigest(),
+        "sha256": hashlib.sha256(PNG).hexdigest(),
+    }
+    file_resp = cb.client.get(f"/api/collections/{cid}/responses/{response_id}/files/0")
+    assert file_resp.status_code == 200
+    assert hashlib.sha256(file_resp.content).hexdigest() == data["sha256"]
+
+    # 第 1 个是 PDF：下载会盖水印、字节会变，不提供哈希
+    p = cb.client.get(
+        f"/api/collections/{cid}/responses/{response_id}/files/1/hash"
+    )
+    assert p.status_code == 400 and "水印" in p.json()["detail"]
+
+    # 越权口径同下载：范围外的人一律 404
+    _login(cb, OTHER, OTHER_PW)
+    assert cb.client.get(
+        f"/api/collections/{cid}/responses/{response_id}/files/0/hash"
+    ).status_code == 404

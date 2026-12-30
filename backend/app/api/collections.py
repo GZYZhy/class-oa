@@ -73,6 +73,7 @@ from ..schemas import (
     CollectionTargetList,
     CollectionUpdate,
     CollectionWithdrawResponse,
+    FileHashResponse,
 )
 from ..services import (
     TOKEN_SOURCE_COLLECTION,
@@ -135,6 +136,7 @@ from ..services.list_filters import keyword_like
 from ..services.share_service import share_path
 from ..utils.media_type import guess_media_type
 from ..utils.pdf_download import watermarked_download_response
+from ..utils.file_digest import ensure_stable_download, file_hash_payload
 from .deps import (
     admin_required,
     committee_required,
@@ -1314,23 +1316,10 @@ def upload_file(
     }
 
 
-@router.get(
-    "/{collection_id}/responses/{response_id}/files/{index}",
-    summary="读取答卷图片（发起人/管理员）",
-)
-def get_response_file(
-    collection_id: int,
-    response_id: int,
-    index: int,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    """发起人/管理员可看；答题人也能看**自己**答卷里的图片（回显用）
-
-    附件是 PDF 时盖隐写水印（来源码 col，file_id 指向 collections.id）：
-    指向的是「哪场收集」而不是某一份答卷 —— 匿名口径下也不该从水印里反查是谁交的。
-    图片按原字节发。
-    """
+def _response_file_target(
+    db: Session, collection_id: int, response_id: int, index: int, user: User
+) -> tuple[Collection, Path, dict]:
+    """定位答卷里的第 index 个附件；权限和下标口径与下载接口共用"""
     collection = _get_collection(db, collection_id)
     submission = (
         db.query(CollectionSubmission)
@@ -1361,20 +1350,64 @@ def get_response_file(
             path = COLLECTION_FILE_DIR / str(collection.id) / Path(meta["name"]).name
             if not path.is_file():
                 raise HTTPException(status_code=404, detail="图片不存在")
-            # 答卷里的附件可能是 PDF，一样要能溯源：是 PDF 就盖水印，
-            # 图片照旧原样给（见 utils/pdf_download）。
-            # **不记下发日志**：一场收集几十份附件，一次批阅就是几十条，日志里
-            # 全是它 —— 这类材料的水印只能凭令牌本身认人，见 admin.py 的说明
-            return watermarked_download_response(
-                path,
-                media_type=guess_media_type(meta.get("original"), meta["name"]),
-                filename=meta.get("original") or meta["name"],
-                token=make_watermark_token(
-                    collection.id, user.student_no, source=TOKEN_SOURCE_COLLECTION,
-                ),
-            )
+            return collection, path, meta
         index -= len(files)
     raise HTTPException(status_code=404, detail="图片不存在")
+
+
+@router.get(
+    "/{collection_id}/responses/{response_id}/files/{index}",
+    summary="读取答卷图片（发起人/管理员）",
+)
+def get_response_file(
+    collection_id: int,
+    response_id: int,
+    index: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """发起人/管理员可看；答题人也能看**自己**答卷里的图片（回显用）
+
+    附件是 PDF 时盖隐写水印（来源码 col，file_id 指向 collections.id）：
+    指向的是「哪场收集」而不是某一份答卷 —— 匿名口径下也不该从水印里反查是谁交的。
+    图片按原字节发。
+    """
+    collection, path, meta = _response_file_target(
+        db, collection_id, response_id, index, user
+    )
+    # 答卷里的附件可能是 PDF，一样要能溯源：是 PDF 就盖水印，
+    # 图片照旧原样给（见 utils/pdf_download）。
+    # **不记下发日志**：一场收集几十份附件，一次批阅就是几十条，日志里
+    # 全是它 —— 这类材料的水印只能凭令牌本身认人，见 admin.py 的说明
+    return watermarked_download_response(
+        path,
+        media_type=guess_media_type(meta.get("original"), meta["name"]),
+        filename=meta.get("original") or meta["name"],
+        token=make_watermark_token(
+            collection.id, user.student_no, source=TOKEN_SOURCE_COLLECTION,
+        ),
+    )
+
+
+@router.get(
+    "/{collection_id}/responses/{response_id}/files/{index}/hash",
+    response_model=FileHashResponse,
+    summary="答卷附件哈希（md5 / sha1 / sha256，仅非水印文件）",
+)
+def get_response_file_hash(
+    collection_id: int,
+    response_id: int,
+    index: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """权限与下标同下载接口；PDF 下载时会加水印、字节会变，不提供哈希"""
+    _collection, path, meta = _response_file_target(
+        db, collection_id, response_id, index, user
+    )
+    display_name = meta.get("original") or meta["name"]
+    ensure_stable_download(display_name, meta["name"])
+    return file_hash_payload(path, display_name)
 
 
 # ---------- 管理端答卷 ----------

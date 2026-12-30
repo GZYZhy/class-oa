@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..models import User
-from ..schemas import ResourceShareCreate, ResourceShareCreated, ResourceShareInfo
+from ..schemas import FileHashResponse, ResourceShareCreate, ResourceShareCreated, ResourceShareInfo
 from ..services import (
     SHARE_DAY_CHOICES,
     SHARE_DAY_LABELS,
@@ -37,6 +37,7 @@ from ..services import (
 )
 from ..utils.links import full_url
 from ..utils.media_type import guess_media_type
+from ..utils.file_digest import file_hash_payload
 from .deps import get_client_ip, get_current_user
 
 router = APIRouter(prefix="/api/resources", tags=["资料下载"])
@@ -102,6 +103,27 @@ def serve_resource(
         filename=download_name(row),
         content_disposition_type="attachment" if download else "inline",
     )
+
+
+@router.get(
+    "/file/{file_name}/hash",
+    response_model=FileHashResponse,
+    summary="资料文件哈希（md5 / sha1 / sha256，需登录）",
+)
+def resource_hash(
+    file_name: str,
+    _: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """和下载走同一份白名单；只算哈希，不计下载次数。外链不提供此接口"""
+    safe_name = os.path.basename(file_name)
+    row = get_by_file_name(db, safe_name)
+    if not row:
+        raise HTTPException(status_code=404, detail="资料不存在")
+    file_path = RESOURCE_DIR / safe_name
+    if not file_path.exists():
+        raise HTTPException(status_code=404, detail="资料文件丢失")
+    return file_hash_payload(file_path, download_name(row))
 
 
 # ==================== 分享外链 ====================

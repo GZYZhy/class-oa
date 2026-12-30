@@ -33,6 +33,7 @@ from ..schemas import (
     BatchDeleteRequest,
     student_response,
     student_list_item,
+    FileHashResponse,
 )
 from ..services import (
     TOKEN_SOURCE_STUDENT_REMARK,
@@ -58,6 +59,7 @@ from ..services.archive_access_service import (
 from ..services.review_flow import STATUS_PENDING, UNFINISHED
 from ..utils.media_type import guess_media_type
 from ..utils.pdf_download import watermarked_download_response
+from ..utils.file_digest import ensure_stable_download, file_hash_payload
 from ..utils.student_fields import describe_changes
 from ..services.student_import_service import (
     parse_excel,
@@ -754,6 +756,36 @@ def download_remark_attachment(
         ),
         disposition="attachment" if download else "inline",
     )
+
+
+@router.get(
+    "/{student_id}/remark-attachments/{index}/hash",
+    response_model=FileHashResponse,
+    summary="备注附件哈希（仅非水印文件）",
+)
+def remark_attachment_hash(
+    student_id: int,
+    index: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """权限同下载；PDF 下载时会盖水印，不提供哈希"""
+    student = get_student(db, student_id)
+    if not student:
+        raise HTTPException(status_code=404, detail="学生不存在")
+    _ensure_can_view(user, student)
+    items = _parse_remark_attachments(student)
+    if index < 0 or index >= len(items):
+        raise HTTPException(status_code=404, detail="附件不存在")
+    item = items[index]
+    store_name = item.get("file", "")
+    safe_name = Path(store_name).name
+    file_path = REMARK_ATTACH_DIR / safe_name
+    if not file_path.exists():
+        raise HTTPException(status_code=404, detail="附件文件不存在")
+    display_name = item.get("name", safe_name)
+    ensure_stable_download(display_name, safe_name)
+    return file_hash_payload(file_path, display_name)
 
 
 @router.delete("/{student_id}", summary="删除学生（仅管理员）")

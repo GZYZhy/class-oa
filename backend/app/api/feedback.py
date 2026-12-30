@@ -23,10 +23,11 @@ from ..config import BASE_DIR
 from ..utils.attachments import MAX_ATTACHMENT_BYTES
 from ..database import get_db
 from ..models import Feedback, Student, User
-from ..schemas import FeedbackReply, FeedbackResponse
+from ..schemas import FeedbackReply, FeedbackResponse, FileHashResponse
 from ..services import display_name
 from ..services.list_filters import created_between, keyword_like
 from ..utils.media_type import guess_media_type
+from ..utils.file_digest import file_hash_payload
 from .deps import (
     committee_required,
     get_current_student,
@@ -204,18 +205,8 @@ def my_feedback_detail(
 
 # ---------- 附件下载（学生看自己的，班委及以上看全部） ----------
 
-@router.get("/{feedback_id}/attachments/{index}", summary="下载反馈附件")
-def download_attachment(
-    feedback_id: int,
-    index: int,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    """班委及以上能下任意反馈的附件，普通学生只能下自己那条
-
-    越权时用 404 而不是 403：不泄露「这条反馈存在，只是不属于你」
-    （同 my_feedback_detail 的处理）。
-    """
+def _attachment_target(db: Session, feedback_id: int, index: int, user: User):
+    """权限与下标校验：下载和取哈希共用"""
     fb = db.query(Feedback).filter(Feedback.id == feedback_id).first()
     if not fb:
         raise HTTPException(status_code=404, detail="反馈不存在")
@@ -237,6 +228,22 @@ def download_attachment(
     file_path = FEEDBACK_DIR / Path(store_name).name
     if not file_path.exists():
         raise HTTPException(status_code=404, detail="附件文件不存在")
+    return file_path, item, store_name
+
+
+@router.get("/{feedback_id}/attachments/{index}", summary="下载反馈附件")
+def download_attachment(
+    feedback_id: int,
+    index: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """班委及以上能下任意反馈的附件，普通学生只能下自己那条
+
+    越权时用 404 而不是 403：不泄露「这条反馈存在，只是不属于你」
+    （同 my_feedback_detail 的处理）。
+    """
+    file_path, item, store_name = _attachment_target(db, feedback_id, index, user)
 
     # 交给 FileResponse 处理文件名：它会按 RFC 5987 编码，中文名才不会炸
     # （别手拼 Content-Disposition，announcements.py 那个写法在这个项目踩过坑）
@@ -247,6 +254,22 @@ def download_attachment(
         media_type=guess_media_type(item.get("name"), store_name),
         filename=item.get("name") or store_name,
     )
+
+
+@router.get(
+    "/{feedback_id}/attachments/{index}/hash",
+    response_model=FileHashResponse,
+    summary="反馈附件哈希（md5 / sha1 / sha256）",
+)
+def attachment_hash(
+    feedback_id: int,
+    index: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """反馈附件原样下发，不加水印；权限同下载"""
+    file_path, item, store_name = _attachment_target(db, feedback_id, index, user)
+    return file_hash_payload(file_path, item.get("name") or store_name)
 
 
 # ---------- 班委端 ----------

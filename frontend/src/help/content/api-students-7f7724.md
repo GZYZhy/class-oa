@@ -1,6 +1,6 @@
 # API · 学生信息
 
-[返回 API 总览](api) · 19 个接口。访问条件来自依赖声明，额外数据范围和状态限制见接口说明。
+[返回 API 总览](api) · 20 个接口。访问条件来自依赖声明，额外数据范围和状态限制见接口说明。
 
 ## 学生列表（支持筛选、搜索、排序）
 
@@ -714,6 +714,41 @@ GET /api/students/{student_id}/remark-attachments/{index}
 媒体类型：`application/json`；模型：`未声明`。
 
 此响应未声明字段模型，请结合接口说明与实际响应使用；不能据此认定为空响应。
+
+[通用认证与错误处理](api)
+
+---
+
+## 备注附件哈希（仅非水印文件）
+
+```http
+GET /api/students/{student_id}/remark-attachments/{index}/hash
+```
+
+**访问条件：** 需登录
+
+权限同下载；PDF 下载时会盖水印，不提供哈希
+
+### 路径与查询参数
+
+| 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
+| --- | --- | --- | --- | --- |
+| `student_id` | path | 是 | integer | — |
+| `index` | path | 是 | integer | — |
+
+### 响应
+
+**200 · 成功**
+
+媒体类型：`application/json`；模型：`FileHashResponse`。
+
+| 字段路径 | 类型 | 必需 | 说明 / 约束 |
+| --- | --- | --- | --- |
+| `name` | string | 是 | 原始文件名（下载时的显示名） |
+| `size` | integer | 是 | 文件字节数 |
+| `md5` | string | 是 | MD5，32 位小写十六进制 |
+| `sha1` | string | 是 | SHA-1，40 位小写十六进制 |
+| `sha256` | string | 是 | SHA-256，64 位小写十六进制 |
 
 [通用认证与错误处理](api)
 

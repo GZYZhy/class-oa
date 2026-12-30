@@ -12,6 +12,7 @@ from .student import (
     student_list_item,
 )
 from .announcement import AnnouncementResponse
+from .file_hash import FileHashResponse
 from .notice import NoticeCreate, NoticeResponse, NoticeReadRow, NoticeReadStatus, NoticeAttachment
 from .auth import (
     LoginRequest,

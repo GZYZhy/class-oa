@@ -33,6 +33,7 @@ from ..schemas import (
     CertificateCorrectRequest,
     CertificateRejectRequest,
     CertificateRequestResponse,
+    FileHashResponse,
 )
 from ..services import (
     TOKEN_SOURCE_CERTIFICATE,
@@ -68,6 +69,7 @@ from .deps import (
 )
 from ..services.document_result_check_service import checked_result_pdf
 from ..utils.media_type import guess_media_type
+from ..utils.file_digest import ensure_stable_download, file_hash_payload
 from ..utils.pdf_download import (
     is_pdf,
     watermark_pdf_bytes,
@@ -447,6 +449,36 @@ def create_document_workflow(model, *, kind="certificate", label="证明开具")
         )
 
 
+    @router.get(
+        "/{req_id}/attachment/{index}/hash",
+        response_model=FileHashResponse,
+        summary=f"{noun}申请附件哈希（本人，仅非水印文件）",
+    )
+    def my_attachment_hash(
+        req_id: int,
+        index: int = PathParam(..., ge=0, description="附件下标"),
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ):
+        """权限同 my_attachment；PDF 下载时会盖水印，不提供哈希"""
+        req = db.query(RequestModel).filter(RequestModel.id == req_id).first()
+        if not req:
+            raise HTTPException(status_code=404, detail="申请不存在")
+        student = db.query(Student).filter(Student.student_no == user.student_no).first()
+        if not student or req.student_id != student.id:
+            raise HTTPException(status_code=403, detail="无权查看")
+        items = _load_attachments(req)
+        if index >= len(items):
+            raise HTTPException(status_code=404, detail="附件不存在")
+        item = items[index]
+        file_path = ATTACH_DIR / item["file"]
+        if not file_path.exists():
+            raise HTTPException(status_code=404, detail="附件文件不存在")
+        display_name = item["name"]
+        ensure_stable_download(display_name, item["file"])
+        return file_hash_payload(file_path, display_name)
+
+
     @router.put("/{req_id}", response_model=CertificateRequestResponse, summary=f"修改{noun}申请（未办结时）")
     async def update_application(
         req_id: int,
@@ -629,6 +661,28 @@ def create_document_workflow(model, *, kind="certificate", label="证明开具")
         )
 
 
+    @router.get(
+        "/{req_id}/result/{index}/hash",
+        response_model=FileHashResponse,
+        summary=f"成品{noun}哈希（本人或管理员，仅非水印文件）",
+    )
+    def download_result_hash(
+        req_id: int,
+        index: int,
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ):
+        """权限同 download_result；PDF 下载时会加印校验码并盖水印，不提供哈希"""
+        req = db.query(RequestModel).filter(RequestModel.id == req_id).first()
+        if not req:
+            raise HTTPException(status_code=404, detail="申请不存在")
+        _ensure_result_visible(db, req, user)
+        item = _result_item(req, index)
+        display_name = item["name"]
+        ensure_stable_download(display_name, item.get("file"))
+        return file_hash_payload(item["path"], display_name)
+
+
     @router.get("/{req_id}/results/zip", summary=f"打包下载成品{noun}（本人或管理员）")
     def download_results_zip(
         req_id: int,
@@ -804,6 +858,33 @@ def create_document_workflow(model, *, kind="certificate", label="证明开具")
             ),
             disposition="attachment" if download else "inline",
         )
+
+
+    @router.get(
+        "/{req_id}/attachment/{index}/admin/hash",
+        response_model=FileHashResponse,
+        summary=f"{noun}申请附件哈希（管理员，仅非水印文件）",
+    )
+    def admin_attachment_hash(
+        req_id: int,
+        index: int = PathParam(..., ge=0, description="附件下标"),
+        _: User = Depends(admin_required),
+        db: Session = Depends(get_db),
+    ):
+        """权限同 admin_attachment；PDF 下载时会盖水印，不提供哈希"""
+        req = db.query(RequestModel).filter(RequestModel.id == req_id).first()
+        if not req:
+            raise HTTPException(status_code=404, detail="申请不存在")
+        items = _load_attachments(req)
+        if index >= len(items):
+            raise HTTPException(status_code=404, detail="附件不存在")
+        item = items[index]
+        file_path = ATTACH_DIR / item["file"]
+        if not file_path.exists():
+            raise HTTPException(status_code=404, detail="附件文件不存在")
+        display_name = item["name"]
+        ensure_stable_download(display_name, item["file"])
+        return file_hash_payload(file_path, display_name)
 
 
     @router.get("/{req_id}/attachments/zip", summary="打包下载依据/范本（申请人本人或管理员）")
