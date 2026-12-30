@@ -68,7 +68,6 @@
               <span>{{ row.title }}</span>
               <!-- 记名不标注、不记名要标出来（用户口径） -->
               <el-tag v-if="row.anonymous" type="warning" size="small" effect="plain">不记名</el-tag>
-              <el-tag v-if="row.mode === 'ballot'" type="success" size="small" effect="plain">选举</el-tag>
             </div>
             <div v-if="row.description" class="vt-sub">{{ markdownPreview(row.description) }}</div>
           </template>

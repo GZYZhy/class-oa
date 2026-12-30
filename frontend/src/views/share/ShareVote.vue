@@ -29,7 +29,6 @@
           <h2 class="sv-title">{{ poll.title }}</h2>
           <el-tag :type="statusTag(poll.status)" size="small">{{ statusLabel(poll.status) }}</el-tag>
           <el-tag v-if="poll.anonymous" type="warning" size="small" effect="plain">不记名</el-tag>
-          <el-tag v-if="poll.mode === 'ballot'" type="success" size="small" effect="plain">选票</el-tag>
         </div>
 
         <!-- 公开信息：标题、完整描述（Markdown）、范围、时间、人数 -->

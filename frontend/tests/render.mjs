@@ -6683,6 +6683,12 @@ console.log('\n▶ 投票收集：双 Tab、七种题型、本人答卷与撤回
     !/command="tally"/.test(voteListSrc) && !/command="roster"/.test(voteListSrc),
   '实时票数 / 投票名单合并在「状态与导出」一个入口里')
   check(/command="openSharePage"/.test(voteListSrc), '管理下拉仍保留去投票页的入口')
+  const voteSharePageSrc = src('/src/views/share/ShareVote.vue')
+  check(!/row\.mode === 'ballot'[^>]*>选举</.test(voteListSrc) &&
+    !/poll\.mode === 'ballot'[^>]*>选票</.test(voteSharePageSrc),
+  '投票列表与投票分享页不再显示区分选举和问卷的徽章')
+  check(!/mode === 'ballot'[^>]*>选举</.test(voteListSrc),
+  '投票列表页不显示选举徽章')
   check(voteListSrc.includes('复制未投名单') &&
     /const unvotedRows = computed\(\s*\(\) => ballots\.value\.rows\.filter\(\(r\) => !r\.voted && !r\.frozen\)\s*\)/.test(voteListSrc) &&
     /function copyUnvoted\(\)[\s\S]{0,260}?copyText\(rows\.map\([\s\S]{0,120}?\.join\('\\n'\)\)/.test(voteListSrc),
