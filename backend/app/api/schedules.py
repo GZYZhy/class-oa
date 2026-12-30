@@ -11,7 +11,9 @@
 - 批量导入的日程写入每个目标学生自己的日程表，不是全局表
 """
 
-from datetime import date, datetime, time, timedelta
+import hashlib
+from datetime import date, datetime, time, timedelta, timezone
+from email.utils import format_datetime as http_date, parsedate_to_datetime
 from pathlib import Path
 from typing import Optional
 
@@ -28,6 +30,7 @@ from fastapi import (
     UploadFile,
 )
 from fastapi.responses import PlainTextResponse
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from types import SimpleNamespace
@@ -1259,15 +1262,31 @@ def reset_ical_token(
     return {"token": token, "url": url, "last_accessed_at": None}
 
 
+def _etag_matches(header: str, etag: str) -> bool:
+    """If-None-Match 是否命中当前 ETag（支持逗号列表、* 和 W/ 弱校验前缀）"""
+    for item in header.split(","):
+        item = item.strip()
+        if item == "*":
+            return True
+        if item.startswith("W/"):
+            item = item[2:]
+        if item == etag:
+            return True
+    return False
+
+
 # 注意：这个接口不走登录会话，纯 token 鉴权（放在 api_router 里但手动鉴权）
 @router.get("/ical/{token}.ics")
 def ical_feed(
     token: str,
+    request: Request,
+    download: bool = False,
     db: Session = Depends(get_db),
 ):
     """iCal 订阅端点（公开接口，通过 URL 中的 token 鉴权）
 
-    返回标准 .ics 文件内容。
+    返回标准 .ics 文件内容。默认内联返回，日历客户端按订阅 URL 拉取；在链接后
+    加 `?download=1` 才按附件下载。支持 ETag / If-None-Match 返回 304。
     """
     result = ss.get_student_by_ical_token(db, token)
     if not result:
@@ -1282,12 +1301,44 @@ def ical_feed(
     db.commit()  # 提交 last_accessed_at 的更新
 
     content = sics.generate_ical(db, student.id, student.name)
+    etag = '"' + hashlib.sha256(content.encode("utf-8")).hexdigest()[:32] + '"'
+    headers = {
+        "ETag": etag,
+        # 令牌在 URL 里，不让共享缓存保存；建议客户端 1 小时刷新一次
+        "Cache-Control": "private, max-age=3600",
+    }
+
+    # 最近一次修改时刻作 Last-Modified（库里是本地时间，按 Asia/Shanghai 换算成 UTC）
+    modified = (
+        db.query(func.max(Schedule.updated_at))
+        .filter(Schedule.student_id == student_id)
+        .scalar()
+    )
+    if modified is not None:
+        modified_utc = sics.as_utc(modified)
+        headers["Last-Modified"] = http_date(modified_utc, usegmt=True)
+        modified_utc = modified_utc.replace(microsecond=0)
+
+    # 条件请求：ETag 优先，没有 ETag 再看 If-Modified-Since
+    if_none_match = request.headers.get("if-none-match")
+    if if_none_match:
+        not_modified = _etag_matches(if_none_match, etag)
+    else:
+        since = request.headers.get("if-modified-since")
+        try:
+            not_modified = bool(
+                since and modified is not None
+                and modified_utc <= parsedate_to_datetime(since).astimezone(timezone.utc)
+            )
+        except (TypeError, ValueError):
+            not_modified = False
+    if not_modified:
+        return Response(status_code=304, headers=headers)
+
+    if download:
+        headers["Content-Disposition"] = 'attachment; filename="schedule.ics"'
     return Response(
         content=content,
         media_type="text/calendar; charset=utf-8",
-        headers={
-            "Content-Disposition": f'attachment; filename="schedule.ics"',
-            # 建议客户端 1 小时刷新一次
-            "Cache-Control": "max-age=3600",
-        },
+        headers=headers,
     )

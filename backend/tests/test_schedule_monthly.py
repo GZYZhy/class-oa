@@ -51,7 +51,8 @@ def test_monthly_rule_survives_occurrence_changes(b, method, scope, start, selec
     assert sorted(page) == expected_days
     assert page["2026-03-31"].hour == march_hour
     events = Calendar.from_ical(_ical_text(b)).walk("VEVENT")
-    feed_starts = [event.decoded("DTSTART") for event in events]
+    # DTSTART 带 TZID 解出来是上海时区的 aware 时间，和页面本地时间比时去掉时区
+    feed_starts = [event.decoded("DTSTART").replace(tzinfo=None) for event in events]
     assert sorted(feed_starts) == sorted(page.values())
 
     engine = create_engine(f"sqlite:///{b.db}")

@@ -6,7 +6,8 @@ cd backend && python -m pytest tests/test_schedules.py -q
 """
 import re
 from io import BytesIO
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 from typing import Optional
 
 import httpx
@@ -1094,8 +1095,8 @@ def test_ical_repeat_dtstart_matches_page(b):
     text = _ical_text(b)
     # 第 10 周（11/09–11/15）是双周、第 11 周起没有周次号，都只有这一次
     assert _ical_dates(text)["单双周课"] == ["2026-11-03"], text
-    assert "DTSTART:20261103T080000" in text
-    assert "DTEND:20261103T090000" in text
+    assert "DTSTART;TZID=Asia/Shanghai:20261103T080000" in text
+    assert "DTEND;TZID=Asia/Shanghai:20261103T090000" in text
     assert "RRULE" not in text
     # 只发生一次 → UID 沿用不带日期的那种（不给订阅端制造无谓的「删了再加」）
     assert f"UID:schedule-{sid}@class-oa" in text
@@ -1185,12 +1186,12 @@ def test_ical_weekly_still_uses_rrule(b):
     text = _ical_text(b)
     event, = Calendar.from_ical(text).walk("VEVENT")
     assert event["UID"] == f"schedule-{r.json()['id']}@class-oa"
-    assert "DTSTART:20261012T190000" in text
-    # UNTIL 与 DTSTART 同为浮动本地时间（给浮动时间配 Z 的 UNTIL 不合 RFC5545）
+    assert "DTSTART;TZID=Asia/Shanghai:20261012T190000" in text
+    # DTSTART 带 TZID 时 RFC5545 要求 UNTIL 写成 UTC：北京时间 19:00 → 11:00Z
     assert event["RRULE"]["FREQ"] == ["WEEKLY"]
     assert event["RRULE"]["INTERVAL"] == [1]
     assert event["RRULE"]["BYDAY"] == ["MO"]
-    assert event["RRULE"]["UNTIL"] == [datetime(2026, 11, 30, 19)]
+    assert event["RRULE"]["UNTIL"] == [datetime(2026, 11, 30, 11, tzinfo=timezone.utc)]
 
     # 全天事件：DTSTART 和 UNTIL 都是 DATE
     b.client.post("/api/schedules", json=_make_schedule(
@@ -1220,9 +1221,11 @@ def test_ical_weekly_cross_day_until_uses_start_time(b):
 
     text = _ical_text(b)
     event, = Calendar.from_ical(text).walk("VEVENT")
-    assert event.decoded("DTSTART") == datetime(2026, 10, 12, 22)
-    assert event.decoded("DTEND") == datetime(2026, 10, 13, 1)
-    assert event["RRULE"]["UNTIL"] == [datetime(2026, 11, 30, 22)]
+    shanghai = ZoneInfo("Asia/Shanghai")
+    assert event.decoded("DTSTART") == datetime(2026, 10, 12, 22, tzinfo=shanghai)
+    assert event.decoded("DTEND") == datetime(2026, 10, 13, 1, tzinfo=shanghai)
+    # UNTIL 用开始时刻换算成 UTC：22:00 CST → 14:00Z
+    assert event["RRULE"]["UNTIL"] == [datetime(2026, 11, 30, 14, tzinfo=timezone.utc)]
 
 
 def test_ical_degenerate_weekly_writes_nothing(b):
@@ -1277,7 +1280,7 @@ def test_ical_odd_week_outside_coverage_is_absent(b):
 
     text = _ical_text(b)
     assert "下学期单周课" not in text
-    assert "DTSTART:20261116T190000" not in text
+    assert "DTSTART;TZID=Asia/Shanghai:20261116T190000" not in text
     # 连 UID 都不该出现：只查某个时刻的话，半对不半对的订阅还能蒙混过去
     assert f"schedule-{sid}@class-oa" not in text
     assert f"schedule-{sid}-" not in text
@@ -1342,6 +1345,95 @@ def test_ical_alarm_absolute_for_all_day(b):
     assert events["校运会"]["TRIGGER"] == "20261115T155000Z"
     # 普通日程不受影响，还是相对的
     assert events["班委会"]["TRIGGER"] == "-PT30M"
+
+
+def test_ical_uses_tzid_with_vtimezone(b):
+    """事件时间带 TZID=Asia/Shanghai 并配 VTIMEZONE，不再是会被客户端乱解释的浮动时间"""
+    r = b.client.post("/api/schedules", json=_make_schedule(
+        title="早读", start="2026-10-12T08:00:00", end="2026-10-12T09:00:00"))
+    assert r.status_code == 200, r.text
+    text = _ical_text(b)
+    cal = Calendar.from_ical(text)
+    tz, = cal.walk("VTIMEZONE")
+    assert tz["TZID"] == "Asia/Shanghai"
+    standard, = tz.walk("STANDARD")
+    assert standard["TZOFFSETTO"].to_ical() == "+0800"
+
+    event, = cal.walk("VEVENT")
+    assert event["DTSTART"].params["TZID"] == "Asia/Shanghai"
+    assert event["DTEND"].params["TZID"] == "Asia/Shanghai"
+    assert "DTSTART;TZID=Asia/Shanghai:20261012T080000" in text
+    assert event.decoded("DTSTART") == datetime(
+        2026, 10, 12, 8, tzinfo=ZoneInfo("Asia/Shanghai"))
+    assert event.decoded("DTEND") == datetime(
+        2026, 10, 12, 9, tzinfo=ZoneInfo("Asia/Shanghai"))
+
+    # 全天事件仍然是纯日期，不带 TZID
+    b.client.post("/api/schedules", json=_make_schedule(
+        title="全天", start="2026-10-13T00:00:00", end="2026-10-13T23:59:00", all_day=True))
+    text = _ical_text(b)
+    assert "DTSTART;VALUE=DATE:20261013" in text
+
+
+def test_ical_modified_sequence_and_refresh_hint(b):
+    """修改日程后 LAST-MODIFIED / SEQUENCE 跟着变；服务端给出刷新间隔建议"""
+    r = b.client.post("/api/schedules", json=_make_schedule(title="例会"))
+    assert r.status_code == 200, r.text
+    sid = r.json()["id"]
+    b.run("UPDATE schedules SET updated_at='2026-12-30 10:00:00' WHERE id=?", sid)
+
+    cal = Calendar.from_ical(_ical_text(b))
+    event, = cal.walk("VEVENT")
+    modified = datetime(2026, 12, 30, 2, 0, tzinfo=timezone.utc)  # 上海 10:00
+    assert event["LAST-MODIFIED"].dt == modified
+    assert event.decoded("DTSTAMP") == modified
+    first_seq = int(event["SEQUENCE"])
+    assert first_seq > 0
+    assert cal["REFRESH-INTERVAL"].dt == timedelta(hours=1)
+    assert str(cal["X-PUBLISHED-TTL"]) == "PT1H"
+
+    # 再改一次：两个字段都要变大，客户端才会覆盖旧事件
+    b.run("UPDATE schedules SET updated_at='2026-12-30 10:05:00' WHERE id=?", sid)
+    event2, = Calendar.from_ical(_ical_text(b)).walk("VEVENT")
+    assert event2["LAST-MODIFIED"].dt == datetime(2026, 12, 30, 2, 5, tzinfo=timezone.utc)
+    assert int(event2["SEQUENCE"]) > first_seq
+
+
+def test_ical_feed_http_cache_and_inline(b):
+    """订阅端点内联返回，ETag / Last-Modified 命中返回 304，只有 ?download=1 才作附件"""
+    r = b.client.post("/api/schedules", json=_make_schedule(title="缓存测试"))
+    assert r.status_code == 200, r.text
+    sid = r.json()["id"]
+    token = b.client.get("/api/schedules/ical/token").json()["token"]
+    base = str(b.client.base_url).rstrip("/")
+    url = f"{base}/api/schedules/ical/{token}.ics"
+
+    r = httpx.get(url)
+    assert r.status_code == 200
+    assert "content-disposition" not in r.headers
+    assert r.headers["ETag"] and r.headers["Last-Modified"]
+    assert "private" in r.headers["cache-control"]
+    etag = r.headers["ETag"]
+
+    # 数据没变：同一个 ETag（含 W/ 弱校验写法）或 Last-Modified 都返回 304，正文为空
+    r2 = httpx.get(url, headers={"If-None-Match": etag})
+    assert r2.status_code == 304 and r2.content == b""
+    assert r2.headers["ETag"] == etag
+    assert httpx.get(url, headers={"If-None-Match": f"W/{etag}"}).status_code == 304
+    assert httpx.get(url, headers={"If-Modified-Since": r.headers["Last-Modified"]}).status_code == 304
+    # 对不上的 ETag 照常返回 200
+    assert httpx.get(url, headers={"If-None-Match": '"stale"'}).status_code == 200
+
+    # 改动日程后 ETag 变化，带旧 ETag 也能拿到新正文
+    b.run("UPDATE schedules SET title='缓存测试（改）' WHERE id=?", sid)
+    r3 = httpx.get(url, headers={"If-None-Match": etag})
+    assert r3.status_code == 200 and r3.headers["ETag"] != etag
+    assert "缓存测试（改）" in r3.text
+
+    # 只有加 download=1 才带附件头
+    r4 = httpx.get(url + "?download=1")
+    assert r4.status_code == 200
+    assert r4.headers["content-disposition"] == 'attachment; filename="schedule.ics"'
 
 
 # ---------- 日程提醒的推送正文 ----------

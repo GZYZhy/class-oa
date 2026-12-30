@@ -2,16 +2,22 @@
 
 import json
 from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
-from icalendar import Alarm, Calendar, Event, vUri
+from icalendar import Alarm, Calendar, Event, Timezone, vUri
 from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..models.schedule import REPEAT_WEEKLY, Schedule
 from .schedule_service import Period, list_semester_periods, occurrences_between
 
-_LOCAL_TZ = timezone(timedelta(hours=8))
+# 事件时间统一写成带 TZID 的 Asia/Shanghai 本地时间（配 VTIMEZONE），
+# 不再用浮动时间：浮动时间会被客户端按设备或日历时区解释，换个时区就整体平移
+_TZID = "Asia/Shanghai"
+_TZ = ZoneInfo(_TZID)
 _WEEKDAYS = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
+# SEQUENCE 用的起点：库里没有版本号，用「更新时间 - 这个起点」的秒数当单调递增的序号
+_SEQUENCE_EPOCH = datetime(2020, 1, 1)
 
 
 def _load_geo_titles(raw: str) -> dict[tuple[float, float], str]:
@@ -69,14 +75,31 @@ def generate_ical(db: Session, student_id: int, student_name: str) -> str:
     calendar.add("version", "2.0")
     calendar.add("prodid", "-//class-oa//My Schedule//CN")
     calendar.add("x-wr-calname", f"{student_name}的日程")
-    calendar.add("x-wr-timezone", "Asia/Shanghai")
+    calendar.add("x-wr-timezone", _TZID)
     calendar.add("calscale", "GREGORIAN")
     calendar.add("method", "PUBLISH")
+    # 给订阅端的刷新建议（Apple 日历会参考；不认识的客户端忽略）
+    calendar.add("refresh-interval", timedelta(hours=1), parameters={"VALUE": "DURATION"})
+    calendar.add("x-published-ttl", "PT1H")
+    calendar.add_component(_vtimezone())
 
     periods = list_semester_periods(db, student_id)
     for template in templates:
         _add_schedule(calendar, template, periods)
     return calendar.to_ical().decode("utf-8")
+
+
+def _vtimezone() -> Timezone:
+    """Asia/Shanghai 的 VTIMEZONE（配 TZID 必须有）
+
+    从 1992 年起算：中国 1991 年后不再有夏令时，范围内只剩一个 +0800 的 STANDARD，
+    省掉 zoneinfo 里 1986–1991 年的历史夏令时规则，组件更短。
+    """
+    tz = Timezone.from_tzinfo(
+        _TZ, tzid=_TZID, first_date=date(1992, 1, 1), last_date=date(2100, 1, 1),
+    )
+    tz.pop("COMMENT", None)  # 库自动加的「只在该日期范围有效」提示，对客户端无意义
+    return tz
 
 
 def _add_schedule(calendar: Calendar, template: Schedule, periods: list[Period]) -> None:
@@ -90,14 +113,14 @@ def _add_schedule(calendar: Calendar, template: Schedule, periods: list[Period])
     if template.repeat_type == REPEAT_WEEKLY:
         event = _build_event(template, days[0], _uid(template.id))
         if template.repeat_end_date:
-            # UNTIL 和 DTSTART 都用日期或浮动本地时间，时刻取每次发生的开始时刻。
+            # RFC 5545：DTSTART 带 TZID 时，UNTIL 必须写成 UTC 时刻（日期型全天事件仍用 DATE）。
             end_date = template.repeat_end_date
             event.add("rrule", {
                 "freq": "weekly",
                 "interval": 1,
                 "byday": _WEEKDAYS[start.weekday()],
-                "until": end_date if template.all_day else datetime.combine(
-                    end_date, template.start_time.time()
+                "until": end_date if template.all_day else as_utc(
+                    datetime.combine(end_date, template.start_time.time())
                 ),
             })
         calendar.add_component(event)
@@ -118,11 +141,18 @@ def _uid(schedule_id: int, day: date | None = None) -> str:
 def _build_event(template: Schedule, day: date, uid: str) -> Event:
     event = Event()
     event.add("uid", uid)
-    created_at = template.created_at or datetime.now(_LOCAL_TZ)
-    event.add("dtstamp", _as_utc(created_at))
     event.add("summary", template.title)
 
-    start = datetime.combine(day, template.start_time.time())
+    # DTSTAMP / LAST-MODIFIED / SEQUENCE 都取日程的最近修改时刻（不改动时不变）：
+    # 客户端靠它们判断「这条改过」以覆盖旧事件；同时正文必须稳定，
+    # 订阅端点的 ETag / 304 才有意义（每次生成都变的 DTSTAMP 会让 ETag 永远不命中）。
+    modified = template.updated_at or template.created_at
+    event.add("dtstamp", as_utc(modified) if modified is not None else datetime.now(timezone.utc))
+    if modified is not None:
+        event.add("last-modified", as_utc(modified))
+        event.add("sequence", max(0, int((modified - _SEQUENCE_EPOCH).total_seconds())))
+
+    start = datetime.combine(day, template.start_time.time(), tzinfo=_TZ)
     if template.all_day:
         event.add("dtstart", day)
         event.add("dtend", day + timedelta(days=1))
@@ -161,7 +191,7 @@ def _build_event(template: Schedule, day: date, uid: str) -> Event:
         advance = timedelta(minutes=template.notify_minutes_before or 10)
         if template.all_day:
             # 用绝对时刻兼容不能处理全天事件相对闹钟的客户端。
-            alarm.add("trigger", _as_utc(start - advance), parameters={"VALUE": "DATE-TIME"})
+            alarm.add("trigger", as_utc(start - advance), parameters={"VALUE": "DATE-TIME"})
         else:
             alarm.add("trigger", -advance)
         event.add_component(alarm)
@@ -169,7 +199,7 @@ def _build_event(template: Schedule, day: date, uid: str) -> Event:
     return event
 
 
-def _as_utc(dt: datetime) -> datetime:
+def as_utc(dt: datetime) -> datetime:
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=_LOCAL_TZ)
+        dt = dt.replace(tzinfo=_TZ)
     return dt.astimezone(timezone.utc)
