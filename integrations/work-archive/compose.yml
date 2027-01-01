@@ -14,7 +14,7 @@ services:
         /projects/management /projects/announcement &&
         sh /init-secret.sh /secrets/.sync_secret "${ARCHIVE_UID:-1000}:${ARCHIVE_GID:-1000}"
   quantum:
-    image: ghcr.io/gtsteffaniak/filebrowser:2.1.0-stable-slim
+    image: ghcr.io/gtsteffaniak/filebrowser:2.1.1-stable-slim
     user: "${ARCHIVE_UID:-1000}:${ARCHIVE_GID:-1000}"
     environment:
       FILEBROWSER_CONFIG: /config/quantum.yml
