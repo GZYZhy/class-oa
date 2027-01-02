@@ -223,7 +223,7 @@ def webhook_targets(
     query = (
         db.query(
             User.student_no, User.webhook_url, User.webhook_template,
-            User.webhook_headers, User.display_name,
+            User.webhook_headers, User.webhook_auto_read, User.display_name,
             Student.name, Student.phone, Student.email, Student.qq,
         )
         .outerjoin(Student, Student.student_no == User.student_no)
@@ -240,7 +240,7 @@ def webhook_targets(
         query = query.filter(User.student_no != exclude_no)
 
     targets = []
-    for (student_no, url, template, headers_text, display_name,
+    for (student_no, url, template, headers_text, auto_read, display_name,
          name, phone, email, qq) in query.all():
         try:
             headers = parse_headers(headers_text or "")
@@ -254,6 +254,9 @@ def webhook_targets(
             "context": profile_context(
                 student_no, name or display_name or "", phone, email, qq
             ),
+            # 用于把发送结果按人对应回「推送成功即标记已读」
+            "student_no": student_no,
+            "auto_read": bool(auto_read),
         })
     if len(targets) > MAX_TARGETS:
         print(
@@ -317,20 +320,25 @@ def global_webhook_targets(db: Session, inbox: list[str]) -> list[dict]:
     return targets[:MAX_GLOBAL_TARGETS]
 
 
-def push(
+def _result_key(target: dict, index: int) -> str:
+    """结果字典的键：优先用收件人学号，测试或临时目标退回下标"""
+    return str(target.get("student_no") or index)
+
+
+def push_results(
     targets: list[dict], title: str, body: str,
     level: str = "active", page: str | None = None,
-) -> bool:
-    """把通知 POST 给每个地址；失败只打印一行日志，绝不抛出
+) -> dict[str, bool]:
+    """逐个地址发送并返回 {键: 是否成功}，给「推送成功即标记已读」用
 
-    调用方是 Starlette 的后台任务，异常抛出去没人接，只会污染日志。
-    返回值只给「发送测试」用 —— 那个场景用户正等着看结果。
-
-    level 参数收下但不用：webhook 渠道的口径是「所有通知都发」，不分等级。
-    保留是为了和 bark_push / web_push 签名一致，将来要按等级过滤时不用改调用方。
+    level 收下但不用：webhook 渠道的口径是「所有通知都发」，不分等级。
+    单条成功判据是对方返回 HTTP 200（不是任意 2xx）。
     """
+    keys = [_result_key(target, index) for index, target in enumerate(targets)]
+    results = {key: False for key in keys}
+    if not targets:
+        return results
     try:
-        ok = True
         deadline = time.monotonic() + BUDGET
         for index, target in enumerate(targets):
             if time.monotonic() > deadline:
@@ -339,13 +347,26 @@ def push(
                     f"[Webhook] 超出 {BUDGET} 秒预算，剩余 {len(targets) - index} 个地址未发送",
                     flush=True,
                 )
-                return False
-            ok = _send(target, title, body, page) and ok
-        return ok
+                break
+            results[keys[index]] = _send(target, title, body, page)
     except Exception as exc:
         # 最外层兜底：后台任务的异常没人接，会变成响应发完之后的一整段 traceback
         print(f"[Webhook] 发送异常：{exc!r}", flush=True)
-        return False
+    return results
+
+
+def push(
+    targets: list[dict], title: str, body: str,
+    level: str = "active", page: str | None = None,
+) -> bool:
+    """把通知 POST 给每个地址；失败只打印一行日志，绝不抛出
+
+    调用方是 Starlette 的后台任务，异常抛出去没人接，只会污染日志。
+    返回值只给「发送测试」用 —— 那个场景用户正等着看结果。
+    """
+    if not targets:
+        return True
+    return all(push_results(targets, title, body, level, page).values())
 
 
 def _send(target: dict, title: str, body: str, page: str | None) -> bool:
@@ -382,7 +403,8 @@ def _send(target: dict, title: str, body: str, page: str | None) -> bool:
             code = response.status
             # 成功就到此为止，**不读响应体** —— 对方可能回一个几百兆的东西，
             # 而我们对它的内容没有任何用处
-        if 200 <= code < 300:
+        # 需求约定：只有 HTTP 200 才算推送成功（201/204 等不算，避免误标已读）
+        if code == 200:
             return True
         print(f"[Webhook] {host} 返回 HTTP {code}", flush=True)
         return False

@@ -8808,20 +8808,32 @@ console.log('\n▶ 消息通知：PushPlus / Server酱 / Webhook 请求头 / 管
   '共用组件按渠道调用 PushPlus / Server酱 各自接口')
   check(tokenSetting.includes('解除绑定') && tokenSetting.includes('发送测试'),
     '可发送测试与解除绑定')
+  check(tokenSetting.includes('v-model="form.auto_read"') &&
+    tokenSetting.includes('推送成功即标记已读') &&
+    tokenSetting.includes('autoRead'),
+  'PushPlus / Server酱 绑定后可选择推送成功即标记已读')
 
   const webhookSetting = read('/src/components/WebhookSetting.vue')
   check(webhookSetting.includes('v-model="form.headers"') && webhookSetting.includes('请求头'),
     'Webhook 设置里可填写自定义请求头')
   check(webhookSetting.includes('Host、Content-Type 等系统请求头不可自定义'),
     '请求头输入框说明安全限制')
+  check(webhookSetting.includes('v-model="form.auto_read"') &&
+    webhookSetting.includes('推送成功即标记已读') &&
+    webhookSetting.includes('HTTP 200'),
+  'Webhook 可选择推送成功即标记已读，并写明以 HTTP 200 为成功判据')
   check(webhookSetting.includes('{{name}}') && webhookSetting.includes('{{student_no}}') &&
     webhookSetting.includes('{{phone}}') && webhookSetting.includes('{{email}}') &&
     webhookSetting.includes('{{qq}}'),
   'Webhook 模板说明包含收件人档案占位符')
   const notifyApi = read('/src/api/notifyChannels.js')
-  check(/export function saveWebhookSetting\(url, template, enabled, headers = ''\)/.test(notifyApi) &&
-    notifyApi.includes('data: { url, template, enabled, headers }'),
-  '保存 Webhook 时一并提交 headers')
+  check(/export function saveWebhookSetting\(url, template, enabled, headers = '', autoRead = false\)/.test(notifyApi) &&
+    notifyApi.includes('data: { url, template, enabled, headers, auto_read: autoRead }'),
+  '保存 Webhook 时一并提交 headers 与 auto_read')
+  check(/export function savePushPlusSetting\(token, autoRead = false\)/.test(notifyApi) &&
+    /export function saveServerChanSetting\(token, autoRead = false\)/.test(notifyApi) &&
+    notifyApi.includes('data: { token, auto_read: autoRead }'),
+  'PushPlus / Server酱 保存时提交 auto_read')
   check(notifyApi.includes("url: '/auth/pushplus'") && notifyApi.includes("url: '/auth/pushplus/test'") &&
     notifyApi.includes("url: '/auth/serverchan'") && notifyApi.includes("url: '/auth/serverchan/test'"),
   'PushPlus / Server酱 接口路径与后端一致')

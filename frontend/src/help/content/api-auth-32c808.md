@@ -672,6 +672,7 @@ PUT /api/auth/pushplus
 | 字段路径 | 类型 | 必需 | 说明 / 约束 |
 | --- | --- | --- | --- |
 | `token` | string | 否 | PushPlus Token 或 Server酱 SendKey；空 = 解除绑定；默认：`""`；最长长度：`128` |
+| `auto_read` | boolean / null | 否 | 推送成功后是否自动标记站内信已读 |
 
 ### 响应
 
@@ -742,6 +743,7 @@ PUT /api/auth/serverchan
 | 字段路径 | 类型 | 必需 | 说明 / 约束 |
 | --- | --- | --- | --- |
 | `token` | string | 否 | PushPlus Token 或 Server酱 SendKey；空 = 解除绑定；默认：`""`；最长长度：`128` |
+| `auto_read` | boolean / null | 否 | 推送成功后是否自动标记站内信已读 |
 
 ### 响应
 
@@ -951,6 +953,7 @@ PUT /api/auth/webhook
 | `template` | string | 否 | 请求体 JSON 模板；空 = 用内置默认模板；默认：`""` |
 | `headers` | string | 否 | 自定义请求头 JSON 对象；空 = 不带额外请求头；默认：`""` |
 | `enabled` | boolean / null | 否 | 是否往这个地址发通知；不传 = 沿用旧规则 |
+| `auto_read` | boolean / null | 否 | webhook 推送成功后是否自动标记站内信已读 |
 
 ### 响应
 

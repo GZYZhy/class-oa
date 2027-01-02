@@ -12,8 +12,8 @@ export function getWebhookSetting() {
  * 保存 webhook 设置；enabled 决定发不发，url 决定发到哪（url 为空时后端会归一成关闭）。
  * headers 是 JSON 对象字符串（自定义请求头），留空表示不带额外头
  */
-export function saveWebhookSetting(url, template, enabled, headers = '') {
-  return request({ url: '/auth/webhook', method: 'put', data: { url, template, enabled, headers } })
+export function saveWebhookSetting(url, template, enabled, headers = '', autoRead = false) {
+  return request({ url: '/auth/webhook', method: 'put', data: { url, template, enabled, headers, auto_read: autoRead } })
 }
 
 /**
@@ -47,9 +47,9 @@ export function getPushPlusSetting() {
   return request({ url: '/auth/pushplus', method: 'get' })
 }
 
-/** 保存 PushPlus Token；传空串表示解除绑定 */
-export function savePushPlusSetting(token) {
-  return request({ url: '/auth/pushplus', method: 'put', data: { token } })
+/** 保存 PushPlus Token 与推送成功即已读开关；传空串表示解除绑定 */
+export function savePushPlusSetting(token, autoRead = false) {
+  return request({ url: '/auth/pushplus', method: 'put', data: { token, auto_read: autoRead } })
 }
 
 /** 发一条 PushPlus 测试推送 */
@@ -62,9 +62,9 @@ export function getServerChanSetting() {
   return request({ url: '/auth/serverchan', method: 'get' })
 }
 
-/** 保存 Server酱 SendKey；传空串表示解除绑定 */
-export function saveServerChanSetting(token) {
-  return request({ url: '/auth/serverchan', method: 'put', data: { token } })
+/** 保存 Server酱 SendKey 与推送成功即已读开关；传空串表示解除绑定 */
+export function saveServerChanSetting(token, autoRead = false) {
+  return request({ url: '/auth/serverchan', method: 'put', data: { token, auto_read: autoRead } })
 }
 
 /** 发一条 Server酱（Turbo）测试推送 */

@@ -168,11 +168,15 @@ class WebhookSettingRequest(BaseModel):
     # 什么都不改、只点一下「保存」，正在收通知的 webhook 就被静默关掉了。
     # None 表示「旧前端没传」，接口那边按老规则（有地址就是开着）处理
     enabled: Optional[bool] = Field(None, description="是否往这个地址发通知；不传 = 沿用旧规则")
+    # None = 旧前端没传，保留原有自动已读设置；true 但没填地址会被拒绝
+    auto_read: Optional[bool] = Field(None, description="webhook 推送成功后是否自动标记站内信已读")
 
 
 class NotifyTokenRequest(BaseModel):
     """PushPlus / Server酱（Turbo）的凭据保存请求；传空串表示解除绑定"""
     token: str = Field("", max_length=128, description="PushPlus Token 或 Server酱 SendKey；空 = 解除绑定")
+    # 不传时保持原设置（旧前端兼容）；传 true 但没有凭据会被接口拒绝
+    auto_read: Optional[bool] = Field(None, description="推送成功后是否自动标记站内信已读")
 
 
 class QqAvatarSettingRequest(BaseModel):

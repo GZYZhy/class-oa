@@ -29,8 +29,9 @@ from app.utils.url_guard import (
 
 
 class _Resp:
-    def __init__(self, payload):
+    def __init__(self, payload, status=200):
         self._body = json.dumps(payload).encode()
+        self._status = status
 
     def __enter__(self):
         return self
@@ -43,7 +44,7 @@ class _Resp:
 
     @property
     def status(self):
-        return 204
+        return self._status
 
 
 # ---------- 域名白名单 ----------
@@ -140,6 +141,26 @@ def test_webhook_send_uses_custom_headers_and_profile_context(monkeypatch):
     assert captured["body"]["who"] == "张三/2024000001/13800138000/a@example.com/10001"
 
 
+def test_webhook_success_requires_http_200(monkeypatch):
+    monkeypatch.setattr(
+        webhook_service, "is_allowed_webhook_url", lambda url, **kw: (True, ""),
+    )
+    for code in (201, 202, 204, 301):
+        monkeypatch.setattr(
+            webhook_service, "_OPENER",
+            type("FakeOpener", (), {
+                "open": lambda self, request, timeout=0, _c=code: _Resp({}, status=_c)
+            })(),
+        )
+        target = {"url": "https://hook.example.com/x", "template": {}, "headers": {}}
+        assert webhook_service.push([target], "标题", "正文") is False, code
+    monkeypatch.setattr(
+        webhook_service, "_OPENER",
+        type("FakeOpener", (), {"open": lambda self, request, timeout=0: _Resp({}, status=200)})(),
+    )
+    assert webhook_service.push([target], "标题", "正文") is True
+
+
 def test_default_global_template_renders_all_profile_fields():
     ctx = webhook_service._context(
         "通知", "正文", "/page",
@@ -227,7 +248,9 @@ def _db_with_users():
              serverchan_key="SCTkey-1", webhook_enabled=True,
              webhook_url="https://hook.example.com/u",
              webhook_template='{"name":"{{name}}","qq":"{{qq}}"}',
-             webhook_headers='{"Authorization": "Bearer u"}'),
+             webhook_headers='{"Authorization": "Bearer u"}',
+             pushplus_auto_read=True, serverchan_auto_read=True,
+             webhook_auto_read=True),
         User(student_no="external", password_hash="x", password_salt="y",
              role="student", is_external=True, display_name="外聘",
              pushplus_token="pp-token-2", serverchan_key="SCTkey-2",
@@ -265,6 +288,8 @@ def test_webhook_targets_carry_headers_and_profile(monkeypatch):
     assert first["headers"] == {"Authorization": "Bearer u"}
     assert first["context"]["name"] == "张三"
     assert first["context"]["qq"] == "10001"
+    assert first["student_no"] == "2024000001"
+    assert first["auto_read"] is True
     external = next(t for t in targets if t["context"]["student_no"] == "external")
     assert external["context"]["name"] == "外聘"
 
@@ -335,9 +360,15 @@ def test_recipients_build_global_webhook_from_real_database(monkeypatch):
 def test_recipients_include_new_channels_and_global_webhook(monkeypatch):
     monkeypatch.setattr(notify_service, "bark_targets", lambda db, **kw: [])
     monkeypatch.setattr(notify_service, "web_subscriptions", lambda db, **kw: [])
-    monkeypatch.setattr(notify_service, "pushplus_targets", lambda db, **kw: ["pp"])
-    monkeypatch.setattr(notify_service, "serverchan_targets", lambda db, **kw: ["sc"])
-    monkeypatch.setattr(notify_service, "webhook_targets", lambda db, **kw: [{"url": "u"}])
+    monkeypatch.setattr(notify_service, "pushplus_targets", lambda db, **kw: [
+        pushplus_service.PushplusTarget("pp", "2024000001", True),
+    ])
+    monkeypatch.setattr(notify_service, "serverchan_targets", lambda db, **kw: [
+        serverchan_service.ServerchanTarget("sc", "2024000001", True),
+    ])
+    monkeypatch.setattr(notify_service, "webhook_targets", lambda db, **kw: [
+        {"url": "u", "student_no": "2024000001", "auto_read": True},
+    ])
     monkeypatch.setattr(notify_service, "global_webhook_targets", lambda db, inbox=None: [{"url": "g"}])
     monkeypatch.setattr(notify_service, "email_targets", lambda db, **kw: [])
     monkeypatch.setattr(notify_service, "recipient_nos", lambda db, **kw: ["2024000001"])
@@ -345,7 +376,26 @@ def test_recipients_include_new_channels_and_global_webhook(monkeypatch):
     targets = notify_service.recipients(None)
     assert targets.pushplus == ["pp"]
     assert targets.serverchan == ["sc"]
+    assert targets.pushplus_auto_read == [("pp", "2024000001")]
+    assert targets.serverchan_auto_read == [("sc", "2024000001")]
+    assert targets.webhook_auto_read == [("2024000001", "2024000001")]
     assert targets.global_webhook == [{"url": "g"}]
-    assert targets.webhook == [{"url": "u"}]
+    assert targets.webhook == [{"url": "u", "student_no": "2024000001", "auto_read": True}]
     assert bool(targets) is True
     assert targets.inbox == ["2024000001"]
+
+
+def test_pushplus_and_serverchan_targets_carry_auto_read_flag(monkeypatch):
+    db = _db_with_users()
+    monkeypatch.setattr(settings, "notify_pushplus_enabled", True)
+    monkeypatch.setattr(settings, "notify_serverchan_enabled", True)
+    pp = pushplus_service.pushplus_targets(db)
+    sc = serverchan_service.serverchan_targets(db)
+    assert [(t.token, t.student_no, t.auto_read) for t in pp] == [
+        ("pp-token-1", "2024000001", True),
+        ("pp-token-2", "external", False),
+    ]
+    assert [(t.key, t.student_no, t.auto_read) for t in sc] == [
+        ("SCTkey-1", "2024000001", True),
+        ("SCTkey-2", "external", False),
+    ]

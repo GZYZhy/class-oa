@@ -31,6 +31,12 @@
               :placeholder="placeholder"
             />
           </el-form-item>
+          <el-form-item v-if="savedToken" label="已读设置">
+            <el-checkbox v-model="form.auto_read">推送成功即标记已读</el-checkbox>
+            <div class="desc">
+              服务返回推送成功后，把对应的站内信自动标为已读；推送失败时仍保留未读。
+            </div>
+          </el-form-item>
         </el-form>
 
         <div class="hint-note">{{ hint }}</div>
@@ -88,7 +94,7 @@ const props = defineProps({
 
 // 空数组 = 默认收起，和通知设置页其它渠道保持一致
 const active = ref([])
-const form = reactive({ token: '' })
+const form = reactive({ token: '', auto_read: false })
 // 库里已保存的凭据，只用于角标与「解除绑定」按钮，不参与提交
 const savedToken = ref('')
 const available = ref(true)
@@ -116,6 +122,7 @@ async function load() {
   try {
     const data = await api().get()
     form.token = data.token || ''
+    form.auto_read = !!data.auto_read
     savedToken.value = data.token || ''
     available.value = data.available !== false
   } catch (e) {
@@ -125,8 +132,10 @@ async function load() {
 
 async function doSave() {
   const token = form.token.trim()
-  const res = await api().save(token)
+  const autoRead = !!form.auto_read && !!token
+  const res = await api().save(token, autoRead)
   form.token = token
+  form.auto_read = autoRead
   savedToken.value = token
   return res
 }
@@ -166,6 +175,7 @@ async function handleUnbind() {
   try {
     const res = await api().save('')
     form.token = ''
+    form.auto_read = false
     savedToken.value = ''
     ElMessage.success(res.message || '已解除绑定')
   } catch (e) {
@@ -183,6 +193,14 @@ onMounted(load)
 .panel-sub {
   margin-bottom: 12px;
   font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.desc {
+  width: 100%;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.6;
   color: var(--el-text-color-secondary);
 }
 

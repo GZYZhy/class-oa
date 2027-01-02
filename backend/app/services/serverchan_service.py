@@ -13,6 +13,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from dataclasses import dataclass
 
 from sqlalchemy.orm import Session
 
@@ -29,33 +30,59 @@ TITLE_LIMIT = 32
 MAX_CONTENT_LEN = 4000
 
 
+@dataclass(frozen=True)
+class ServerchanTarget:
+    """一个 Server酱 SendKey 及其归属账号；auto_read 表示推送成功即标记已读"""
+    key: str
+    student_no: str
+    auto_read: bool = False
+
+
 def serverchan_targets(
     db: Session,
     roles: list[str] | None = None,
     only_no: str | None = None,
     exclude_no: str | None = None,
-) -> list[str]:
-    """查收件人的 Server酱 SendKey；全局开关关闭时直接返回空列表"""
+) -> list[ServerchanTarget]:
+    """查收件人的 Server酱目标（SendKey、学号、自动已读开关）；全局开关关闭时返回空"""
     if not settings.notify_serverchan_enabled:
         return []
-    query = db.query(User.serverchan_key).filter(
-        User.serverchan_key.isnot(None), User.serverchan_key != "",
-    )
+    query = db.query(
+        User.serverchan_key, User.student_no, User.serverchan_auto_read,
+    ).filter(User.serverchan_key.isnot(None), User.serverchan_key != "")
     if roles:
         query = query.filter(User.role.in_(roles))
     if only_no:
         query = query.filter(User.student_no == only_no)
     if exclude_no:
         query = query.filter(User.student_no != exclude_no)
-    keys = [str(key).strip() for (key,) in query.all() if key and str(key).strip()]
-    unique = list(dict.fromkeys(keys))
-    if len(unique) > MAX_TARGETS:
+
+    targets = [
+        ServerchanTarget(key=str(key).strip(), student_no=no, auto_read=bool(auto))
+        for key, no, auto in query.all()
+        if key and str(key).strip()
+    ]
+    if len(targets) > MAX_TARGETS:
         print(
             f"[ServerChan] 收件人多于 {MAX_TARGETS} 个，只发前 {MAX_TARGETS} 个"
-            f"（共 {len(unique)} 个）",
+            f"（共 {len(targets)} 个）",
             flush=True,
         )
-    return unique[:MAX_TARGETS]
+    return targets[:MAX_TARGETS]
+
+
+def serverchan_keys(
+    db: Session,
+    roles: list[str] | None = None,
+    only_no: str | None = None,
+    exclude_no: str | None = None,
+) -> list[str]:
+    """兼容旧调用方：只取 SendKey 列表"""
+    return [
+        target.key for target in serverchan_targets(
+            db, roles=roles, only_no=only_no, exclude_no=exclude_no,
+        )
+    ]
 
 
 def _content(body: str, page: str | None) -> str:
@@ -104,16 +131,16 @@ def _send(key: str, title: str, body: str, page: str | None) -> bool:
         return False
 
 
-def push(
+def push_results(
     keys: list[str], title: str, body: str,
     level: str = "active", page: str | None = None,
-) -> bool:
-    """给所有 SendKey 各发一条；返回是否全部成功。level 收下不用，保持渠道签名一致"""
+) -> dict[str, bool]:
+    """逐 SendKey 发送并返回 {SendKey: 是否成功}，给「推送成功即标记已读」用"""
+    unique = list(dict.fromkeys(key for key in keys if key))
+    results = {key: False for key in unique}
+    if not unique:
+        return results
     try:
-        unique = list(dict.fromkeys(key for key in keys if key))
-        if not unique:
-            return True
-        ok = True
         deadline = time.monotonic() + BUDGET
         for index, key in enumerate(unique):
             if time.monotonic() > deadline:
@@ -121,9 +148,18 @@ def push(
                     f"[ServerChan] 超出 {BUDGET} 秒预算，剩余 {len(unique) - index} 个未发送",
                     flush=True,
                 )
-                return False
-            ok = _send(key, title, body, page) and ok
-        return ok
+                break
+            results[key] = _send(key, title, body, page)
     except Exception as exc:
         print(f"[ServerChan] 发送异常：{type(exc).__name__}", flush=True)
-        return False
+    return results
+
+
+def push(
+    keys: list[str], title: str, body: str,
+    level: str = "active", page: str | None = None,
+) -> bool:
+    """给所有 SendKey 各发一条；返回是否全部成功。level 收下不用，保持渠道签名一致"""
+    if not keys:
+        return True
+    return all(push_results(keys, title, body, level, page).values())

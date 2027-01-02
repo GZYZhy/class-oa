@@ -989,10 +989,26 @@ def _token_of(user: User, attr: str) -> str:
     return getattr(user, attr) or ""
 
 
+def _set_token_channel(
+    user: User, token_attr: str, auto_attr: str, token: str,
+    auto_read: bool | None, label: str,
+) -> None:
+    """保存 PushPlus / Server酱凭据与自动已读开关（同 Bark 的兼容口径）"""
+    if not token and auto_read:
+        raise HTTPException(status_code=400, detail=f"请先绑定 {label}")
+    setattr(user, token_attr, token)
+    if not token:
+        setattr(user, auto_attr, False)
+    elif auto_read is not None:
+        setattr(user, auto_attr, bool(auto_read))
+
+
 @router.get("/pushplus", summary="读取我的 PushPlus 设置")
 def get_pushplus(user: User = Depends(get_current_user)):
+    token = _token_of(user, "pushplus_token")
     return {
-        "token": _token_of(user, "pushplus_token"),
+        "token": token,
+        "auto_read": bool(token and user.pushplus_auto_read),
         "available": bool(settings.notify_pushplus_enabled),
     }
 
@@ -1006,7 +1022,10 @@ def set_pushplus(
     token = (data.token or "").strip()
     if token and not _TOKEN_PATTERN.match(token):
         raise HTTPException(status_code=400, detail="Token 格式不对，请从 PushPlus 官网复制完整 Token")
-    user.pushplus_token = token
+    _set_token_channel(
+        user, "pushplus_token", "pushplus_auto_read", token,
+        data.auto_read, "PushPlus Token",
+    )
     db.commit()
     return {"message": "已保存" if token else "已解除绑定"}
 
@@ -1032,8 +1051,10 @@ def test_pushplus(user: User = Depends(get_current_user)):
 
 @router.get("/serverchan", summary="读取我的 Server酱（Turbo）设置")
 def get_serverchan(user: User = Depends(get_current_user)):
+    key = _token_of(user, "serverchan_key")
     return {
-        "token": _token_of(user, "serverchan_key"),
+        "token": key,
+        "auto_read": bool(key and user.serverchan_auto_read),
         "available": bool(settings.notify_serverchan_enabled),
     }
 
@@ -1047,7 +1068,10 @@ def set_serverchan(
     key = (data.token or "").strip()
     if key and not _TOKEN_PATTERN.match(key):
         raise HTTPException(status_code=400, detail="SendKey 格式不对，请从 Server酱控制台复制完整 SendKey")
-    user.serverchan_key = key
+    _set_token_channel(
+        user, "serverchan_key", "serverchan_auto_read", key,
+        data.auto_read, "Server酱 SendKey",
+    )
     db.commit()
     return {"message": "已保存" if key else "已解除绑定"}
 
@@ -1162,6 +1186,7 @@ def get_webhook(user: User = Depends(get_current_user)):
         "template": user.webhook_template or "",
         "headers": user.webhook_headers or "",
         "enabled": bool(user.webhook_enabled),
+        "auto_read": bool(user.webhook_url and user.webhook_auto_read),
         "available": bool(settings.notify_webhook_enabled),
         # 给前端当文本框的 placeholder，和实际生效的那份必须同一个常量
         "default_template": DEFAULT_TEMPLATE_TEXT,
@@ -1218,10 +1243,16 @@ def set_webhook(
     else:
         enabled = bool(data.enabled) and bool(url)
 
+    if not url and data.auto_read:
+        raise HTTPException(status_code=400, detail="请先保存 webhook 地址")
     user.webhook_url = url
     user.webhook_template = template
     user.webhook_headers = headers_text
     user.webhook_enabled = enabled
+    if not url:
+        user.webhook_auto_read = False
+    elif data.auto_read is not None:
+        user.webhook_auto_read = bool(data.auto_read)
     db.commit()
 
     if not url:

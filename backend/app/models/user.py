@@ -69,6 +69,11 @@ class User(Base):
         Boolean, nullable=False, default=False, server_default=text("0"),
         comment="是否往自定义 webhook 地址发送通知",
     )
+    # 自定义 webhook 推送成功后把对应站内信标为已读（以对方返回 HTTP 200 为成功）
+    webhook_auto_read = Column(
+        Boolean, nullable=False, default=False, server_default=text("0"),
+        comment="webhook 推送成功后自动把对应站内信标为已读",
+    )
     # ---------- 电子邮件渠道 ----------
     # 收件地址的**覆盖值**。空 = 回退用学生档案里的 students.email。
     # 之所以不直接改学生表：学生档案只能走「修改申请 → 班委审批」那条路改，
@@ -93,6 +98,15 @@ class User(Base):
     serverchan_key = Column(
         String(128), nullable=False, default="", server_default=text("''"),
         comment="Server酱（Turbo）SendKey，空 = 未开启",
+    )
+    # PushPlus / Server酱 推送成功后自动把对应站内信标为已读（同 Bark）
+    pushplus_auto_read = Column(
+        Boolean, nullable=False, default=False, server_default=text("0"),
+        comment="PushPlus 推送成功后自动把对应站内信标为已读",
+    )
+    serverchan_auto_read = Column(
+        Boolean, nullable=False, default=False, server_default=text("0"),
+        comment="Server酱推送成功后自动把对应站内信标为已读",
     )
     # ---------- 以下几列仅域外账号用 ----------
     # 展示用户名：同时用作姓名、水印名、日志操作人、通知/公告发布人。

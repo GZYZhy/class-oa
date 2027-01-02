@@ -56,6 +56,12 @@
               JSON 键值对，值只能使用可见 ASCII 字符；Host、Content-Type 等系统请求头不可自定义。
             </span>
           </el-form-item>
+          <el-form-item v-if="saved.url" label="已读设置">
+            <el-checkbox v-model="form.auto_read">推送成功即标记已读</el-checkbox>
+            <div class="desc" style="width: 100%; margin-top: 4px;">
+              webhook 返回 HTTP 200 时，把对方这次的站内信自动标为已读；其他状态码或失败时仍保留未读。
+            </div>
+          </el-form-item>
           <el-form-item label="开启通知">
             <el-switch v-model="form.enabled" />
             <span class="desc" style="margin-left: 12px;">打开后才会往这个地址发</span>
@@ -86,7 +92,7 @@ import { getWebhookSetting, saveWebhookSetting, testWebhook } from '@/api/notify
 // 空数组 = 全部收起。每次进页面都是折叠的，展开状态不记住是有意的：
 // 这东西不该成为「顺手点开看看」的入口。
 const active = ref([])
-const form = reactive({ url: '', template: '', headers: '', enabled: false })
+const form = reactive({ url: '', template: '', headers: '', enabled: false, auto_read: false })
 const defaultTemplate = ref('')
 // 库里已存的开关和地址，只用来显示标题右边那个状态角标，不参与提交
 // （提交一律用输入框里的值）。不用 form 里的值：那是用户正在编辑、还没保存的东西，
@@ -105,6 +111,7 @@ async function load() {
     form.template = data.template || ''
     form.headers = data.headers || ''
     form.enabled = !!data.enabled
+    form.auto_read = !!data.auto_read
     available.value = data.available !== false
     defaultTemplate.value = data.default_template || ''
     saved.url = data.url || ''
@@ -118,10 +125,13 @@ async function load() {
 async function doSave() {
   // 没填地址就没有「开着」的意义，后端保存时也是这么归一的（见 set_webhook）。
   // 这里跟着算一遍，免得保存完开关还亮着、库里其实已经是关的了
-  const enabled = form.enabled && !!form.url.trim()
-  const res = await saveWebhookSetting(form.url.trim(), form.template, enabled, form.headers.trim())
+  const url = form.url.trim()
+  const enabled = form.enabled && !!url
+  const autoRead = !!form.auto_read && !!url
+  const res = await saveWebhookSetting(url, form.template, enabled, form.headers.trim(), autoRead)
   form.enabled = enabled
-  saved.url = form.url.trim()
+  form.auto_read = autoRead
+  saved.url = url
   saved.enabled = enabled
   return res
 }

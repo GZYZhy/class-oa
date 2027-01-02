@@ -11,6 +11,7 @@ import json
 import time
 import urllib.error
 import urllib.request
+from dataclasses import dataclass
 
 from sqlalchemy.orm import Session
 
@@ -26,33 +27,59 @@ MAX_TARGETS = 100
 MAX_CONTENT_LEN = 2000
 
 
+@dataclass(frozen=True)
+class PushplusTarget:
+    """一个 PushPlus token 及其归属账号；auto_read 表示推送成功即标记已读"""
+    token: str
+    student_no: str
+    auto_read: bool = False
+
+
 def pushplus_targets(
     db: Session,
     roles: list[str] | None = None,
     only_no: str | None = None,
     exclude_no: str | None = None,
-) -> list[str]:
-    """查收件人的 PushPlus token；全局开关关闭时直接返回空列表"""
+) -> list[PushplusTarget]:
+    """查收件人的 PushPlus 目标（token、学号、自动已读开关）；全局开关关闭时返回空"""
     if not settings.notify_pushplus_enabled:
         return []
-    query = db.query(User.pushplus_token).filter(
-        User.pushplus_token.isnot(None), User.pushplus_token != "",
-    )
+    query = db.query(
+        User.pushplus_token, User.student_no, User.pushplus_auto_read,
+    ).filter(User.pushplus_token.isnot(None), User.pushplus_token != "")
     if roles:
         query = query.filter(User.role.in_(roles))
     if only_no:
         query = query.filter(User.student_no == only_no)
     if exclude_no:
         query = query.filter(User.student_no != exclude_no)
-    tokens = [str(token).strip() for (token,) in query.all() if token and str(token).strip()]
-    unique = list(dict.fromkeys(tokens))
-    if len(unique) > MAX_TARGETS:
+
+    targets = [
+        PushplusTarget(token=str(token).strip(), student_no=no, auto_read=bool(auto))
+        for token, no, auto in query.all()
+        if token and str(token).strip()
+    ]
+    if len(targets) > MAX_TARGETS:
         print(
             f"[PushPlus] 收件人多于 {MAX_TARGETS} 个，只发前 {MAX_TARGETS} 个"
-            f"（共 {len(unique)} 个）",
+            f"（共 {len(targets)} 个）",
             flush=True,
         )
-    return unique[:MAX_TARGETS]
+    return targets[:MAX_TARGETS]
+
+
+def pushplus_keys(
+    db: Session,
+    roles: list[str] | None = None,
+    only_no: str | None = None,
+    exclude_no: str | None = None,
+) -> list[str]:
+    """兼容旧调用方：只取 token 列表"""
+    return [
+        target.token for target in pushplus_targets(
+            db, roles=roles, only_no=only_no, exclude_no=exclude_no,
+        )
+    ]
 
 
 def _content(body: str, page: str | None) -> str:
@@ -97,16 +124,16 @@ def _send(token: str, title: str, body: str, page: str | None) -> bool:
         return False
 
 
-def push(
+def push_results(
     tokens: list[str], title: str, body: str,
     level: str = "active", page: str | None = None,
-) -> bool:
-    """给所有 token 各发一条；返回是否全部成功。level 收下不用，保持渠道签名一致"""
+) -> dict[str, bool]:
+    """逐 token 发送并返回 {token: 是否成功}，给「推送成功即标记已读」用"""
+    unique = list(dict.fromkeys(token for token in tokens if token))
+    results = {token: False for token in unique}
+    if not unique:
+        return results
     try:
-        unique = list(dict.fromkeys(token for token in tokens if token))
-        if not unique:
-            return True
-        ok = True
         deadline = time.monotonic() + BUDGET
         for index, token in enumerate(unique):
             if time.monotonic() > deadline:
@@ -114,9 +141,18 @@ def push(
                     f"[PushPlus] 超出 {BUDGET} 秒预算，剩余 {len(unique) - index} 个未发送",
                     flush=True,
                 )
-                return False
-            ok = _send(token, title, body, page) and ok
-        return ok
+                break
+            results[token] = _send(token, title, body, page)
     except Exception as exc:
         print(f"[PushPlus] 发送异常：{type(exc).__name__}", flush=True)
-        return False
+    return results
+
+
+def push(
+    tokens: list[str], title: str, body: str,
+    level: str = "active", page: str | None = None,
+) -> bool:
+    """给所有 token 各发一条；返回是否全部成功。level 收下不用，保持渠道签名一致"""
+    if not tokens:
+        return True
+    return all(push_results(tokens, title, body, level, page).values())

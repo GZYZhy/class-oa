@@ -103,6 +103,9 @@ def _send_notification(db, tpl, student, notify_time: datetime) -> None:
 
     # 组装收件人 —— 只给这一个学生
     bark_list = bark_targets(db, only_no=student.student_no)
+    pushplus_list = pushplus_targets(db, only_no=student.student_no)
+    serverchan_list = serverchan_targets(db, only_no=student.student_no)
+    webhook_list = webhook_targets(db, only_no=student.student_no)
     inbox = recipient_nos(db, only_no=student.student_no)
     targets = ns.Recipients(
         bark=[target.key for target in bark_list],
@@ -111,9 +114,22 @@ def _send_notification(db, tpl, student, notify_time: datetime) -> None:
             for target in bark_list if target.auto_read
         ],
         web=web_subscriptions(db, only_no=student.student_no),
-        pushplus=pushplus_targets(db, only_no=student.student_no),
-        serverchan=serverchan_targets(db, only_no=student.student_no),
-        webhook=webhook_targets(db, only_no=student.student_no),
+        pushplus=[target.token for target in pushplus_list],
+        pushplus_auto_read=[
+            (target.token, target.student_no)
+            for target in pushplus_list if target.auto_read
+        ],
+        serverchan=[target.key for target in serverchan_list],
+        serverchan_auto_read=[
+            (target.key, target.student_no)
+            for target in serverchan_list if target.auto_read
+        ],
+        webhook=webhook_list,
+        webhook_auto_read=[
+            (str(target["student_no"]), str(target["student_no"]))
+            for target in webhook_list
+            if target.get("auto_read") and target.get("student_no")
+        ],
         global_webhook=global_webhook_targets(db, inbox=inbox),
         email=(
             email_targets(db, only_no=student.student_no)

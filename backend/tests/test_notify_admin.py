@@ -219,31 +219,54 @@ def test_email_force_and_revoke_all_browser_subscriptions(b):
 
 
 def test_user_channel_settings_and_webhook_headers(b):
-    # PushPlus
+    # PushPlus：凭据 + 推送成功即已读开关
     assert b.client.get("/api/auth/pushplus").json() == {
-        "token": "", "available": True,
+        "token": "", "auto_read": False, "available": True,
     }
     assert b.client.put("/api/auth/pushplus", json={"token": "short"}).status_code == 400
-    r = b.client.put("/api/auth/pushplus", json={"token": "pushplus-token-12345"})
+    assert b.client.put("/api/auth/pushplus", json={
+        "token": "", "auto_read": True,
+    }).status_code == 400
+    r = b.client.put("/api/auth/pushplus", json={
+        "token": "pushplus-token-12345", "auto_read": True,
+    })
     assert r.status_code == 200, r.text
-    assert b.client.get("/api/auth/pushplus").json()["token"] == "pushplus-token-12345"
+    data = b.client.get("/api/auth/pushplus").json()
+    assert data["token"] == "pushplus-token-12345" and data["auto_read"] is True
     assert b.rows(
-        "SELECT pushplus_token FROM users WHERE student_no = ?", ADMIN_NO,
-    )[0][0] == "pushplus-token-12345"
+        "SELECT pushplus_token, pushplus_auto_read FROM users WHERE student_no = ?",
+        ADMIN_NO,
+    )[0] == ("pushplus-token-12345", 1)
+    # 旧前端只传 token：保留原有自动已读设置
+    r = b.client.put("/api/auth/pushplus", json={"token": "pushplus-token-12345"})
+    assert r.status_code == 200 and b.client.get("/api/auth/pushplus").json()["auto_read"] is True
     r = b.client.put("/api/auth/pushplus", json={"token": ""})
     assert r.status_code == 200 and "解除" in r.json()["message"]
-    assert b.client.get("/api/auth/pushplus").json()["token"] == ""
+    data = b.client.get("/api/auth/pushplus").json()
+    assert data["token"] == "" and data["auto_read"] is False
+    assert b.rows(
+        "SELECT pushplus_auto_read FROM users WHERE student_no = ?", ADMIN_NO,
+    )[0][0] == 0
 
-    # Server酱（Turbo）
+    # Server酱（Turbo）：同样支持推送成功即已读
     assert b.client.get("/api/auth/serverchan").json() == {
-        "token": "", "available": True,
+        "token": "", "auto_read": False, "available": True,
     }
     assert b.client.put("/api/auth/serverchan", json={"token": "短"}).status_code == 400
-    r = b.client.put("/api/auth/serverchan", json={"token": "SCT123456Tabcdef"})
+    assert b.client.put("/api/auth/serverchan", json={
+        "token": "", "auto_read": True,
+    }).status_code == 400
+    r = b.client.put("/api/auth/serverchan", json={
+        "token": "SCT123456Tabcdef", "auto_read": True,
+    })
     assert r.status_code == 200, r.text
-    assert b.client.get("/api/auth/serverchan").json()["token"] == "SCT123456Tabcdef"
+    data = b.client.get("/api/auth/serverchan").json()
+    assert data["token"] == "SCT123456Tabcdef" and data["auto_read"] is True
+    r = b.client.put("/api/auth/serverchan", json={"token": "SCT123456Tabcdef"})
+    assert r.status_code == 200 and b.client.get("/api/auth/serverchan").json()["auto_read"] is True
     b.client.put("/api/auth/serverchan", json={"token": ""})
-    assert b.client.get("/api/auth/serverchan").json()["token"] == ""
+    data = b.client.get("/api/auth/serverchan").json()
+    assert data["token"] == "" and data["auto_read"] is False
 
     # Webhook 自定义请求头 + 新占位符
     headers = '{"Authorization": "Bearer abc", "X-Test": "1"}'
@@ -271,14 +294,43 @@ def test_user_channel_settings_and_webhook_headers(b):
         })
         assert r.status_code == 400, f"请求头 {bad} 应被拒绝"
 
+    assert b.client.put("/api/auth/webhook", json={
+        "url": "", "template": "", "headers": "", "enabled": False,
+        "auto_read": True,
+    }).status_code == 400, "没填地址不能开启自动已读"
+
+    r = b.client.put("/api/auth/webhook", json={
+        "url": "https://1.1.1.1/hook", "template": template,
+        "headers": headers, "enabled": True, "auto_read": True,
+    })
+    assert r.status_code == 200, r.text
+    data = b.client.get("/api/auth/webhook").json()
+    assert data["url"] == "https://1.1.1.1/hook"
+    assert data["enabled"] is True and data["auto_read"] is True
+    assert b.rows(
+        "SELECT webhook_auto_read FROM users WHERE student_no = ?", ADMIN_NO,
+    )[0][0] == 1
+    # 旧前端不带 auto_read：保留原有设置
+    r = b.client.put("/api/auth/webhook", json={
+        "url": "https://1.1.1.1/hook", "template": template,
+        "headers": headers, "enabled": True,
+    })
+    assert r.status_code == 200 and b.client.get("/api/auth/webhook").json()["auto_read"] is True
+    # 清空地址会同时关闭自动已读
+    r = b.client.put("/api/auth/webhook", json={
+        "url": "", "template": template, "headers": headers, "enabled": False,
+    })
+    assert r.status_code == 200
+    data = b.client.get("/api/auth/webhook").json()
+    assert data["auto_read"] is False
+    assert b.rows(
+        "SELECT webhook_auto_read FROM users WHERE student_no = ?", ADMIN_NO,
+    )[0][0] == 0
     r = b.client.put("/api/auth/webhook", json={
         "url": "https://1.1.1.1/hook", "template": template,
         "headers": headers, "enabled": True,
     })
     assert r.status_code == 200, r.text
-    data = b.client.get("/api/auth/webhook").json()
-    assert data["url"] == "https://1.1.1.1/hook"
-    assert data["enabled"] is True
 
     # 管理员配置域名白名单后，用户保存名单外地址应被拒绝
     r = _save(b, webhook_domains="example.com")

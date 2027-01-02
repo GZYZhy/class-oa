@@ -29,11 +29,14 @@ from .email_service import EmailTarget, email_targets
 from .email_service import push as email_push
 from .inbox_service import mark_read, read_token, recipient_nos, save_messages
 from .pushplus_service import push as pushplus_push
+from .pushplus_service import push_results as pushplus_push_results
 from .pushplus_service import pushplus_targets
 from .serverchan_service import push as serverchan_push
+from .serverchan_service import push_results as serverchan_push_results
 from .serverchan_service import serverchan_targets
 from .webhook_service import global_webhook_targets, webhook_targets
 from .webhook_service import push as webhook_push
+from .webhook_service import push_results as webhook_push_results
 from .webpush_service import push as web_push
 from .webpush_service import web_subscriptions
 
@@ -54,6 +57,14 @@ _CHANNELS = (
     ("email", email_push),
 )
 
+# 支持「推送成功即标记已读」的渠道 → Recipients 上保存 (结果键, 学号) 的属性名
+_AUTO_READ_ATTRS = {
+    "bark": "bark_auto_read",
+    "pushplus": "pushplus_auto_read",
+    "serverchan": "serverchan_auto_read",
+    "webhook": "webhook_auto_read",
+}
+
 
 @dataclass
 class Recipients:
@@ -69,8 +80,14 @@ class Recipients:
     bark_auto_read: list[tuple[str, str]] = field(default_factory=list)
     web: list[dict] = field(default_factory=list)
     pushplus: list[str] = field(default_factory=list)
+    # (token, 学号)：开启「推送成功即标记已读」的 PushPlus 收件人
+    pushplus_auto_read: list[tuple[str, str]] = field(default_factory=list)
     serverchan: list[str] = field(default_factory=list)
+    # (SendKey, 学号)：开启自动已读的 Server酱收件人
+    serverchan_auto_read: list[tuple[str, str]] = field(default_factory=list)
     webhook: list[dict] = field(default_factory=list)
+    # (结果键=学号, 学号)：开启自动已读的个人 Webhook 收件人
+    webhook_auto_read: list[tuple[str, str]] = field(default_factory=list)
     # 管理员配置的全局 webhook：每个非域外收件人一条目标，携带其档案占位符
     global_webhook: list[dict] = field(default_factory=list)
     email: list[EmailTarget] = field(default_factory=list)
@@ -116,6 +133,15 @@ def recipients(
     它返回的才是这次通知**实际会落到谁手里**的名单（角色筛选口径与那几个完全一致）。
     """
     bark_list = bark_targets(db, roles=roles, only_no=only_no, exclude_no=exclude_no)
+    pushplus_list = pushplus_targets(
+        db, roles=roles, only_no=only_no, exclude_no=exclude_no,
+    )
+    serverchan_list = serverchan_targets(
+        db, roles=roles, only_no=only_no, exclude_no=exclude_no,
+    )
+    webhook_list = webhook_targets(
+        db, roles=roles, only_no=only_no, exclude_no=exclude_no,
+    )
     inbox = recipient_nos(db, roles=roles, only_no=only_no, exclude_no=exclude_no)
     return Recipients(
         bark=[target.key for target in bark_list],
@@ -124,9 +150,22 @@ def recipients(
             for target in bark_list if target.auto_read
         ],
         web=web_subscriptions(db, roles=roles, only_no=only_no, exclude_no=exclude_no),
-        pushplus=pushplus_targets(db, roles=roles, only_no=only_no, exclude_no=exclude_no),
-        serverchan=serverchan_targets(db, roles=roles, only_no=only_no, exclude_no=exclude_no),
-        webhook=webhook_targets(db, roles=roles, only_no=only_no, exclude_no=exclude_no),
+        pushplus=[target.token for target in pushplus_list],
+        pushplus_auto_read=[
+            (target.token, target.student_no)
+            for target in pushplus_list if target.auto_read
+        ],
+        serverchan=[target.key for target in serverchan_list],
+        serverchan_auto_read=[
+            (target.key, target.student_no)
+            for target in serverchan_list if target.auto_read
+        ],
+        webhook=webhook_list,
+        webhook_auto_read=[
+            (str(target["student_no"]), str(target["student_no"]))
+            for target in webhook_list
+            if target.get("auto_read") and target.get("student_no")
+        ],
         global_webhook=global_webhook_targets(db, inbox),
         # 邮件那路多一道全局闸门：SMTP 没配齐或管理员关闭全局开关时**连查都不查**。
         # 不光是省一次查询 —— 查出来的地址交给后台任务也发不出去，
@@ -167,20 +206,34 @@ def notify(
             target = _with_read_urls(target, saved)
         if not target:
             continue
-        if attr == "bark":
+        auto_attr = _AUTO_READ_ATTRS.get(attr)
+        if auto_attr:
             background.add_task(
-                _deliver_bark_task, target, targets.bark_auto_read, saved,
-                title, body, level, page,
+                _deliver_auto_read_task, attr, target, getattr(targets, auto_attr),
+                saved, title, body, level, page,
             )
         else:
             background.add_task(send, target, title, body, level, page)
 
 
-def _mark_bark_auto_read(
+def _push_results_for(
+    attr: str, target, title: str, body: str, level: str, page: str | None,
+) -> dict[str, bool]:
+    """调用对应渠道的逐收件人结果函数（属性按名取，便于测试替换）"""
+    if attr == "bark":
+        return bark_push_results(target, title, body, level, page)
+    if attr == "pushplus":
+        return pushplus_push_results(target, title, body, level, page)
+    if attr == "serverchan":
+        return serverchan_push_results(target, title, body, level, page)
+    return webhook_push_results(target, title, body, level, page)
+
+
+def _mark_auto_read(
     db: Session, saved: dict[str, int], auto_targets: list[tuple[str, str]],
-    results: dict[str, bool],
+    results: dict[str, bool], channel: str = "",
 ) -> None:
-    """Bark 逐设备发送成功后，只把开启了开关的收件人对应站内信标为已读。"""
+    """渠道发送成功后，只把开启了开关的收件人对应站内信标为已读。"""
     for key, student_no in auto_targets:
         message_id = saved.get(student_no)
         if not results.get(key) or message_id is None:
@@ -189,15 +242,15 @@ def _mark_bark_auto_read(
             mark_read(db, student_no, message_id)
         except Exception as exc:
             db.rollback()
-            print(f"[站内信] Bark 成功后标记已读失败：{exc!r}", flush=True)
+            print(f"[站内信] {channel} 成功后标记已读失败：{exc!r}", flush=True)
 
 
-def _deliver_bark_task(
-    keys: list[str], auto_targets: list[tuple[str, str]], saved: dict[str, int],
+def _deliver_auto_read_task(
+    attr: str, target, auto_targets: list[tuple[str, str]], saved: dict[str, int],
     title: str, body: str, level: str, page: str | None,
 ) -> None:
-    """后台线程里发送 Bark；有自动已读收件人时用新会话写回站内信状态。"""
-    results = bark_push_results(keys, title, body, level, page)
+    """后台线程里发送支持自动已读的渠道；成功后用新会话写回站内信状态。"""
+    results = _push_results_for(attr, target, title, body, level, page)
     pairs = [
         (key, no) for key, no in auto_targets
         if results.get(key) and no in saved
@@ -206,7 +259,7 @@ def _deliver_bark_task(
         return
     db = SessionLocal()
     try:
-        _mark_bark_auto_read(db, saved, auto_targets, results)
+        _mark_auto_read(db, saved, auto_targets, results, attr)
     finally:
         db.close()
 
@@ -304,11 +357,17 @@ def deliver_now(
         if not target:
             continue
         try:
-            if attr == "bark":
-                results = bark_push_results(target, title, body, level, page)
-                ok = all(results.get(key, False) for key in target) and ok
-                if targets.bark_auto_read:
-                    _mark_bark_auto_read(db, saved, targets.bark_auto_read, results)
+            auto_attr = _AUTO_READ_ATTRS.get(attr)
+            if auto_attr:
+                results = _push_results_for(attr, target, title, body, level, page)
+                if attr == "webhook":
+                    channel_ok = all(results.values())
+                else:
+                    channel_ok = all(results.get(key, False) for key in target)
+                ok = channel_ok and ok
+                auto_targets = getattr(targets, auto_attr)
+                if auto_targets:
+                    _mark_auto_read(db, saved, auto_targets, results, attr)
             else:
                 ok = bool(send(target, title, body, level, page)) and ok
         except Exception as exc:
