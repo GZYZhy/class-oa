@@ -89,10 +89,33 @@ function redirectToLogin() {
   }
 }
 
+/**
+ * 解包「数组/标量」响应的外层元数据
+ *
+ * 后端所有 /api JSON 响应都带 statusOK / httpCode / serverInfo：
+ *   - 对象响应：元数据与业务字段平级合并，前端照旧直接使用；
+ *   - 数组/标量响应：业务值放在 data 里，这里还原成原来的数组/标量，
+ *     其余业务代码不需要知道外层包装的存在。
+ */
+export function unwrapApiResponse(payload) {
+  if (
+    payload &&
+    typeof payload === 'object' &&
+    !Array.isArray(payload) &&
+    payload.statusOK === true &&
+    payload.serverInfo &&
+    Object.prototype.hasOwnProperty.call(payload, 'data') &&
+    Object.keys(payload).length === 4
+  ) {
+    return payload.data
+  }
+  return payload
+}
+
 // 响应拦截器
 request.interceptors.response.use(
   (response) => {
-    return response.data
+    return unwrapApiResponse(response.data)
   },
   (error) => {
     if (error.response?.status === 502 && typeof window !== 'undefined' && window.location?.replace) {

@@ -23,6 +23,7 @@ Starlette 的 SessionMiddleware 只有一个全局 max_age，
 否则读不到 Set-Cookie。原因见下面 dispatch 里的注释 —— 这里踩过坑。
 """
 
+import json
 import re
 
 from starlette import status
@@ -149,3 +150,86 @@ class DefaultCacheControlMiddleware(BaseHTTPMiddleware):
         if "cache-control" not in response.headers:
             response.headers["Cache-Control"] = "no-store"
         return response
+
+
+class ApiEnvelopeMiddleware(BaseHTTPMiddleware):
+    """给 /api 下的 JSON 响应统一带上服务元数据
+
+    约定：
+      · 对象响应：在业务字段外侧加上 statusOK / httpCode / serverInfo，原业务字段仍在顶层；
+      · 数组或标量响应：无法直接在 JSON 上挂字段，包成 {元数据, "data": 原值}；
+      · 错误响应（4xx/5xx 的 JSON）：同样带元数据，statusOK=false，保留 detail 等原字段；
+      · 文件下载、图片、HTML、XML/iCal、重定向、204/304/HEAD 等非 JSON 响应原样放行。
+
+    只处理 /api，避免影响静态资源或非 API 路径。业务代码不需要逐接口改动。
+    """
+
+    @staticmethod
+    def _is_json(content_type: str | None) -> bool:
+        media = (content_type or "").split(";", 1)[0].strip().lower()
+        return media == "application/json" or media.endswith("+json")
+
+    @staticmethod
+    def _rebuild(response: Response, content: bytes) -> Response:
+        """用新内容重建响应，保留状态码、重定向外的所有头和后台任务"""
+        rebuilt = Response(
+            content=content,
+            status_code=response.status_code,
+            background=response.background,
+        )
+        if response.headers.get("content-type"):
+            rebuilt.headers["content-type"] = response.headers["content-type"]
+        skip = {b"content-length", b"content-type"}
+        for key, value in response.headers.raw:
+            if key.lower() in skip:
+                continue
+            rebuilt.raw_headers.append((key, value))
+        return rebuilt
+
+    async def dispatch(self, request: Request, call_next):
+        response = await call_next(request)
+        path = request.url.path
+        if not (path == "/api" or path.startswith("/api/")):
+            return response
+        if request.method == "HEAD" or response.status_code in (204, 304):
+            return response
+        if not self._is_json(response.headers.get("content-type")):
+            return response
+        # 文件下载/附件的 Content-Type 可能是 application/json（如 .json 附件），
+        # 但它们是文件流，不是 API JSON，带 Content-Disposition 的一律不包装
+        if "content-disposition" in response.headers:
+            return response
+        if hasattr(response, "body_iterator"):
+            chunks = []
+            async for chunk in response.body_iterator:
+                chunks.append(chunk)
+            body = b"".join(chunks)
+        else:
+            body = getattr(response, "body", b"") or b""
+        if not body:
+            return self._rebuild(response, body)
+        try:
+            payload = json.loads(body)
+        except (TypeError, ValueError):
+            return self._rebuild(response, body)
+
+        from .config import settings
+
+        meta = {
+            "statusOK": 200 <= response.status_code < 300,
+            "httpCode": response.status_code,
+            "serverInfo": {
+                "siteName": settings.site_name.strip() or settings.app_name,
+                "serverVersion": settings.app_version,
+                "serverStatus": "OK",
+            },
+        }
+        if isinstance(payload, dict):
+            wrapped = dict(meta)
+            for key, value in payload.items():
+                if key not in wrapped:
+                    wrapped[key] = value
+        else:
+            wrapped = {**meta, "data": payload}
+        content = json.dumps(wrapped, ensure_ascii=False).encode("utf-8")
+        return self._rebuild(response, content)

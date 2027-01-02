@@ -8942,6 +8942,42 @@ console.log('\n▶ 消息通知：PushPlus / Server酱 / Webhook 请求头 / 管
     '消息通知面板没有未解析的组件/指令')
 }
 
+console.log('\n▶ API 响应外层字段：对象合并、数组 data 解包')
+{
+  const { unwrapApiResponse } = await server.ssrLoadModule('/src/utils/request.js')
+  const meta = {
+    statusOK: true,
+    httpCode: 200,
+    serverInfo: { siteName: '统1办', serverVersion: '1.0.0', serverStatus: 'OK' }
+  }
+  const wrappedArray = { ...meta, data: [1, 2, 3] }
+  const arr = unwrapApiResponse(wrappedArray)
+  check(Array.isArray(arr) && arr.length === 3, '数组响应的 data 会被还原成原数组')
+
+  const merged = { ...meta, message: '已保存' }
+  const obj = unwrapApiResponse(merged)
+  check(obj.message === '已保存' && obj.statusOK === true, '对象响应保留业务字段与元数据')
+
+  const normal = [1, 2]
+  check(unwrapApiResponse(normal) === normal, '非包装数组原样返回')
+
+  const tricky = { ...meta, data: [1], extra: true }
+  check(unwrapApiResponse(tricky) === tricky, '带额外业务字段的对象不会被误当成数组包装')
+
+  const requestSrc = readFileSync(`${ROOT}/src/utils/request.js`, 'utf8')
+  check(requestSrc.includes('unwrapApiResponse(response.data)'),
+    'axios 响应拦截器统一走解包函数')
+
+  const middleware = readFileSync(`${ROOT}../backend/app/middleware.py`, 'utf8')
+  const mainPy = readFileSync(`${ROOT}../backend/app/main.py`, 'utf8')
+  check(middleware.includes('class ApiEnvelopeMiddleware') &&
+    middleware.includes('statusOK') && middleware.includes('serverInfo') &&
+    middleware.includes('serverVersion') && middleware.includes('serverStatus'),
+  '后端中间件给响应添加统一元数据')
+  check(mainPy.includes('ApiEnvelopeMiddleware'),
+    '响应包装中间件已注册到应用')
+}
+
 await server.close()
 
 console.log(`\n${'='.repeat(46)}`)

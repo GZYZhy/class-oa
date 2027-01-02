@@ -21,6 +21,7 @@ from .config import (
     smtp_sender,
 )
 from .middleware import (
+    ApiEnvelopeMiddleware,
     RejectEarlyDataMiddleware,
     RememberMeMiddleware,
     DefaultCacheControlMiddleware,
@@ -464,6 +465,10 @@ app.add_middleware(RememberMeMiddleware)
 # 最后注册 = 最外层：0-RTT 写请求在这里当场回 425，
 # 不再往下走到会话、鉴权和数据库。nginx 那边配合 proxy_set_header Early-Data
 app.add_middleware(RejectEarlyDataMiddleware)
+
+# 最外层响应包装：给所有 /api JSON 响应带上 statusOK / httpCode / serverInfo。
+# 必须在 Cookie、CORS 等中间件之后包装，确保它复制到的是最终响应头。
+app.add_middleware(ApiEnvelopeMiddleware)
 
 # 不挂载 /static：照片、资料、公告文件一律经带鉴权的接口下发，避免绕过登录直接猜 URL 拿到隐私文件
 

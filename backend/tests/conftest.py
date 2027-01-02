@@ -83,6 +83,40 @@ class _BootFailed(RuntimeError):
     """子进程在就绪之前就退了（端口被抢、依赖缺失、代码 import 不进去……）"""
 
 
+# 全局 API 响应包装加入后，既有业务测试原本断言的是"去掉元数据后的业务视图"。
+# 测试客户端在这里按前端 request.js 的同一套规则解包，业务测试不必逐条改写；
+# 包装本身的字段、状态码、数组 data 包法由 tests/test_api_envelope.py 用原始响应验证。
+_ENVELOPE_KEYS = {"statusOK", "httpCode", "serverInfo"}
+
+
+def _strip_api_envelope(data):
+    if not isinstance(data, dict) or not _ENVELOPE_KEYS.issubset(data.keys()):
+        return data
+    if set(data.keys()) == _ENVELOPE_KEYS | {"data"}:
+        return data["data"]
+    return {key: value for key, value in data.items() if key not in _ENVELOPE_KEYS}
+
+
+class _LegacyApiClient(httpx.Client):
+    unwrap_legacy = True
+
+    def request(self, method, url, **kwargs):
+        response = super().request(method, url, **kwargs)
+        if self.unwrap_legacy:
+            original_json = response.json
+
+            def legacy_json(*args, **inner):
+                return _strip_api_envelope(original_json(*args, **inner))
+
+            response.json = legacy_json
+        return response
+
+
+# 一些测试文件会自己新建 httpx.Client（如 as_student(b, no)），统一让它们也走
+# 兼容解包；个别需要看原始包装的测试在实例上设 unwrap_legacy = False 即可。
+httpx.Client = _LegacyApiClient
+
+
 class Backend:
     """一个活着的后端进程，以及连它的客户端与库文件"""
 
@@ -90,6 +124,7 @@ class Backend:
         self.client = client
         self.db = db
         self._proc = proc
+        self.base_url = str(client.base_url).rstrip("/")
 
     # ---------- 常用动作 ----------
 
@@ -215,7 +250,7 @@ def backend(tmp_path):
         )
         started.append(proc)
 
-        client = httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=10)
+        client = _LegacyApiClient(base_url=f"http://127.0.0.1:{port}", timeout=10)
         for _ in range(150):
             if proc.poll() is not None:
                 raise _BootFailed(f"后端没起来：\n{proc.stdout.read() if proc.stdout else ''}")
