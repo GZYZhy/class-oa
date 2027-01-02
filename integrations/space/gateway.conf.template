@@ -34,6 +34,13 @@ map $request_method $archive_dav_options_allow {
 map $request_uri $archive_dav_lockroot {
     ~^([^?]*) $1;
 }
+# Quantum 在启用配额时要求 PUT 提前知道总大小。Finder 用分块上传但会带
+# X-Expected-Entity-Length；它还可能先发一个 Content-Length: 0 的占位 PUT。
+map "$http_x_expected_entity_length:$content_length" $archive_dav_file_total_size {
+    default "";
+    ~^(\d+): $1;
+    ~^:0$ 0;
+}
 # 云盘只允许由 OA 页面内的同源 iframe 打开；复制地址到新标签页时拒绝顶层文档。
 map "$uri:$http_sec_fetch_dest" $archive_top_level_document {
     default 0;
@@ -155,8 +162,8 @@ server {
         # 伪锁没有真实状态：去掉 Finder 的 If 锁令牌头，避免 Quantum 按无锁校验返回 412。
         proxy_set_header If "";
         # Finder 的分块 PUT 没有 Content-Length，但会带 X-Expected-Entity-Length；
-        # Quantum 在启用配额时要求提前知道上传大小，转成它认可的 X-File-Total-Size。
-        proxy_set_header X-File-Total-Size $http_x_expected_entity_length;
+        # 转成 Quantum 认可的 X-File-Total-Size（0 字节占位 PUT 也要显式补 0）。
+        proxy_set_header X-File-Total-Size $archive_dav_file_total_size;
         # OPTIONS 对 Finder 宣称 DAV Class 2 和完整方法；实际写权限仍由 Quantum 判定。
         proxy_hide_header DAV;
         proxy_hide_header Allow;
