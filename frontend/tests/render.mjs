@@ -6015,6 +6015,13 @@ console.log('\n▶ 账号安全：三块折叠面板之间不再叠分割线')
   check(notify.includes('<NotifyChannelPanel'), '浏览器通知 / Bark 用统一的折叠外壳包起来')
   check(src.includes('.notify-tab .notify-channel:deep(.el-collapse)'),
     '通知设置里每张折叠卡保留完整边框（相邻渠道不会吃掉上边框）')
+  check(notify.includes('v-if="savedBarkKey"') &&
+    notify.includes('推送成功即标记已读') &&
+    notify.includes('barkForm.auto_read'),
+  '绑定 Bark 后可配置推送成功即标记站内信已读')
+  const barkApi = readFileSync(`${ROOT}src/api/bark.js`, 'utf8')
+  check(barkApi.includes('auto_read: !!autoRead'),
+    '保存 Bark 设置时一起提交自动已读开关')
 
   // 默认收起：外壳和三个自带状态的组件都必须是空数组
   for (const name of ['NotifyChannelPanel', 'EmailNotifySetting', 'WebhookSetting', 'WeatherNotifySetting']) {

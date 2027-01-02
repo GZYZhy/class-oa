@@ -8,12 +8,12 @@ export function getBarkSetting() {
   })
 }
 
-/** 保存设备 key；传空串表示解除绑定 */
-export function saveBarkSetting(barkKey) {
+/** 保存设备 key 与自动已读开关；key 传空串表示解除绑定 */
+export function saveBarkSetting(barkKey, autoRead = false) {
   return request({
     url: '/auth/bark',
     method: 'put',
-    data: { bark_key: barkKey }
+    data: { bark_key: barkKey, auto_read: !!autoRead }
   })
 }
 

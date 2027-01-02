@@ -111,6 +111,8 @@ class AccessTokenCreated(BaseModel):
 class BarkKeyRequest(BaseModel):
     """Bark 设备 key；传空串表示解除绑定"""
     bark_key: str = Field("", max_length=128)
+    # 不传时保持原设置（兼容旧前端）；传 true 但未绑定设备 key 会被接口拒绝
+    auto_read: bool | None = None
 
 
 class WebPushKeysRequest(BaseModel):

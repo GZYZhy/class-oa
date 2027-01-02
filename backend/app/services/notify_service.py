@@ -21,11 +21,13 @@ from urllib.parse import quote
 from sqlalchemy.orm import Session
 
 from ..config import settings, smtp_enabled
-from .bark_service import bark_keys
+from ..database import SessionLocal
+from .bark_service import bark_targets
 from .bark_service import push as bark_push
+from .bark_service import push_results as bark_push_results
 from .email_service import EmailTarget, email_targets
 from .email_service import push as email_push
-from .inbox_service import read_token, recipient_nos, save_messages
+from .inbox_service import mark_read, read_token, recipient_nos, save_messages
 from .webhook_service import push as webhook_push
 from .webhook_service import webhook_targets
 from .webpush_service import push as web_push
@@ -55,6 +57,9 @@ class Recipients:
     """
 
     bark: list[str] = field(default_factory=list)
+    # (设备 key, 学号)：用户开启「Bark 推送成功即标记已读」的收件人。
+    # 发送完成后只给这些人的对应站内信写 read_at，其他收件人不受影响。
+    bark_auto_read: list[tuple[str, str]] = field(default_factory=list)
     web: list[dict] = field(default_factory=list)
     webhook: list[dict] = field(default_factory=list)
     email: list[EmailTarget] = field(default_factory=list)
@@ -99,8 +104,13 @@ def recipients(
     前四个渠道都是「用户配置过才发得出去」，返回空列表是常态；inbox 不看任何开关，
     它返回的才是这次通知**实际会落到谁手里**的名单（角色筛选口径与那几个完全一致）。
     """
+    bark_list = bark_targets(db, roles=roles, only_no=only_no, exclude_no=exclude_no)
     return Recipients(
-        bark=bark_keys(db, roles=roles, only_no=only_no, exclude_no=exclude_no),
+        bark=[target.key for target in bark_list],
+        bark_auto_read=[
+            (target.key, target.student_no)
+            for target in bark_list if target.auto_read
+        ],
         web=web_subscriptions(db, roles=roles, only_no=only_no, exclude_no=exclude_no),
         webhook=webhook_targets(db, roles=roles, only_no=only_no, exclude_no=exclude_no),
         # 邮件那路多一道全局闸门：SMTP 没配齐时**连查都不查**。
@@ -140,8 +150,50 @@ def notify(
         target = getattr(targets, attr)
         if attr == "email":
             target = _with_read_urls(target, saved)
-        if target:
+        if not target:
+            continue
+        if attr == "bark":
+            background.add_task(
+                _deliver_bark_task, target, targets.bark_auto_read, saved,
+                title, body, level, page,
+            )
+        else:
             background.add_task(send, target, title, body, level, page)
+
+
+def _mark_bark_auto_read(
+    db: Session, saved: dict[str, int], auto_targets: list[tuple[str, str]],
+    results: dict[str, bool],
+) -> None:
+    """Bark 逐设备发送成功后，只把开启了开关的收件人对应站内信标为已读。"""
+    for key, student_no in auto_targets:
+        message_id = saved.get(student_no)
+        if not results.get(key) or message_id is None:
+            continue
+        try:
+            mark_read(db, student_no, message_id)
+        except Exception as exc:
+            db.rollback()
+            print(f"[站内信] Bark 成功后标记已读失败：{exc!r}", flush=True)
+
+
+def _deliver_bark_task(
+    keys: list[str], auto_targets: list[tuple[str, str]], saved: dict[str, int],
+    title: str, body: str, level: str, page: str | None,
+) -> None:
+    """后台线程里发送 Bark；有自动已读收件人时用新会话写回站内信状态。"""
+    results = bark_push_results(keys, title, body, level, page)
+    pairs = [
+        (key, no) for key, no in auto_targets
+        if results.get(key) and no in saved
+    ]
+    if not pairs:
+        return
+    db = SessionLocal()
+    try:
+        _mark_bark_auto_read(db, saved, auto_targets, results)
+    finally:
+        db.close()
 
 
 def _save_inbox(
@@ -237,7 +289,13 @@ def deliver_now(
         if not target:
             continue
         try:
-            ok = bool(send(target, title, body, level, page)) and ok
+            if attr == "bark":
+                results = bark_push_results(target, title, body, level, page)
+                ok = all(results.get(key, False) for key in target) and ok
+                if targets.bark_auto_read:
+                    _mark_bark_auto_read(db, saved, targets.bark_auto_read, results)
+            else:
+                ok = bool(send(target, title, body, level, page)) and ok
         except Exception as exc:
             print(f"[通知] 后台渠道 {attr} 发送异常：{exc!r}", flush=True)
             ok = False

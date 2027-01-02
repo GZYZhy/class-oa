@@ -88,7 +88,7 @@ def _send_notification(db, tpl, student, notify_time: datetime) -> None:
     只推给这一个学生。
     """
     from .inbox_service import recipient_nos
-    from .bark_service import bark_keys
+    from .bark_service import bark_targets
     from .webpush_service import web_subscriptions
     from .webhook_service import webhook_targets
     from .email_service import email_targets
@@ -100,8 +100,13 @@ def _send_notification(db, tpl, student, notify_time: datetime) -> None:
     # （见 tests/test_schedules.py 里的推送正文用例）
 
     # 组装收件人 —— 只给这一个学生
+    bark_list = bark_targets(db, only_no=student.student_no)
     targets = ns.Recipients(
-        bark=bark_keys(db, only_no=student.student_no),
+        bark=[target.key for target in bark_list],
+        bark_auto_read=[
+            (target.key, target.student_no)
+            for target in bark_list if target.auto_read
+        ],
         web=web_subscriptions(db, only_no=student.student_no),
         webhook=webhook_targets(db, only_no=student.student_no),
         email=(

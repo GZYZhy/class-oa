@@ -51,6 +51,8 @@ NEW_COLUMNS = [
     ("operation_logs", "ip", "VARCHAR(45)"),
     # Bark 推送设备 key，可空：补列前没人开过推送
     ("users", "bark_key", "VARCHAR(128)"),
+    # Bark 推送成功即标记站内信已读：默认 0，补列前行为不变
+    ("users", "bark_auto_read", "BOOLEAN NOT NULL DEFAULT 0"),
     # ---------- 域外账号 ----------
     # 以下几列可空 / 默认 0：补列后老账号一律视为「学生账号」，
     # 姓名头像仍走学生表，行为与补列前完全一致

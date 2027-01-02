@@ -30,6 +30,11 @@ class User(Base):
     last_login_ip = Column(String(45), nullable=True, comment="最近登录 IP")
     # Bark 推送设备 key：在手机上的 Bark App 首页复制。空表示该用户没开推送
     bark_key = Column(String(128), nullable=True, comment="Bark 设备 key，未设置为空")
+    # Bark 推送成功即把对应的站内信标为已读。默认关闭；只有绑定设备 key 后可启用
+    bark_auto_read = Column(
+        Boolean, nullable=False, default=False, server_default=text("0"),
+        comment="Bark 推送成功后自动把对应站内信标为已读",
+    )
     # ---------- 自定义 webhook 渠道 ----------
     # 用户自己填的接收地址。**地址空不空和发不发是两件事**：发不发看下面的
     # webhook_enabled，这一列只管「往哪发」。两列都满足才真发得出去

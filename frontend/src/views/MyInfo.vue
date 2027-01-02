@@ -501,6 +501,12 @@
                         @keyup.enter="handleBarkSave"
                       />
                     </el-form-item>
+                    <el-form-item v-if="savedBarkKey" label="已读设置">
+                      <el-checkbox v-model="barkForm.auto_read">推送成功即标记已读</el-checkbox>
+                      <div class="desc" style="width: 100%; margin-top: 4px;">
+                        Bark 服务返回推送成功后，把对应的站内信自动标为已读；推送失败时仍保留未读。
+                      </div>
+                    </el-form-item>
                   </el-form>
 
                   <div class="actions">
@@ -891,7 +897,7 @@ const vapidKey = ref('')
 const barkSaving = ref(false)
 const barkTesting = ref(false)
 const savedBarkKey = ref('')
-const barkForm = reactive({ bark_key: '' })
+const barkForm = reactive({ bark_key: '', auto_read: false })
 
 // 后端有没有自定义 webhook / 邮件这两个渠道的接口。探测失败（旧后端 404）就整块不显示
 const newChannelsAvailable = ref(false)
@@ -1418,9 +1424,11 @@ async function handleBarkSave() {
   if (key === null) return
   barkSaving.value = true
   try {
-    const res = await saveBarkSetting(key)
+    const autoRead = !!key && barkForm.auto_read
+    const res = await saveBarkSetting(key, autoRead)
     savedBarkKey.value = key
     barkForm.bark_key = key
+    barkForm.auto_read = autoRead
     ElMessage.success(res.message || '设置成功')
   } catch (e) {
     ElMessage.error(e?.response?.data?.detail || '保存失败')
@@ -1436,7 +1444,7 @@ async function handleBarkTest() {
 
   barkTesting.value = true
   try {
-    await saveBarkSetting(key)
+    await saveBarkSetting(key, !!barkForm.auto_read)
     savedBarkKey.value = key
     barkForm.bark_key = key
     const res = await testBarkPush()
@@ -1451,9 +1459,10 @@ async function handleBarkTest() {
 async function handleBarkUnbind() {
   barkSaving.value = true
   try {
-    const res = await saveBarkSetting('')
+    const res = await saveBarkSetting('', false)
     savedBarkKey.value = ''
     barkForm.bark_key = ''
+    barkForm.auto_read = false
     ElMessage.success(res.message || '已解除绑定')
   } catch (e) {
     ElMessage.error(e?.response?.data?.detail || '操作失败')
@@ -1510,6 +1519,7 @@ async function fetchAccountData() {
     const data = await getBarkSetting()
     savedBarkKey.value = data.bark_key || ''
     barkForm.bark_key = savedBarkKey.value
+    barkForm.auto_read = !!data.auto_read
   } catch (e) {
     // 读不到 Bark 设置不影响改密码
   }

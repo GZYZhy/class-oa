@@ -907,7 +907,11 @@ def _clean_bark_key(raw: str) -> str:
 @router.get("/bark", summary="读取我的 Bark 推送设置")
 def get_bark(user: User = Depends(get_current_user)):
     """只读自己的，暴露不出别人的设备 key"""
-    return {"bark_key": user.bark_key or "", "icon_url": icon_url()}
+    return {
+        "bark_key": user.bark_key or "",
+        "auto_read": bool(user.bark_key and user.bark_auto_read),
+        "icon_url": icon_url(),
+    }
 
 
 @router.put("/bark", summary="保存或解除 Bark 推送设置")
@@ -920,7 +924,15 @@ def set_bark(
     key = _clean_bark_key(data.bark_key)
     if key and not _BARK_KEY_PATTERN.match(key):
         raise HTTPException(status_code=400, detail="设备 ID 格式不对，请从 Bark App 首页复制")
-    user.bark_key = key or None
+    if not key:
+        if data.auto_read:
+            raise HTTPException(status_code=400, detail="请先绑定 Bark 设备 ID")
+        user.bark_key = None
+        user.bark_auto_read = False
+    else:
+        user.bark_key = key
+        if data.auto_read is not None:
+            user.bark_auto_read = bool(data.auto_read)
     db.commit()
     return {"message": "设置成功" if key else "已解除绑定"}
 

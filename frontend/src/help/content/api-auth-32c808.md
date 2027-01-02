@@ -593,6 +593,7 @@ PUT /api/auth/bark
 | 字段路径 | 类型 | 必需 | 说明 / 约束 |
 | --- | --- | --- | --- |
 | `bark_key` | string | 否 | 默认：`""`；最长长度：`128` |
+| `auto_read` | boolean / null | 否 | — |
 
 ### 响应
 

@@ -14,6 +14,7 @@ import json
 import time
 import urllib.error
 import urllib.request
+from dataclasses import dataclass
 
 from sqlalchemy.orm import Session
 
@@ -34,28 +35,52 @@ TIMEOUT = 5
 FALLBACK_BUDGET = 20
 
 
-def bark_keys(
+@dataclass(frozen=True)
+class BarkTarget:
+    """一个 Bark 设备及其归属账号；auto_read 表示该账号选了推送成功即已读"""
+    key: str
+    student_no: str
+    auto_read: bool = False
+
+
+def bark_targets(
     db: Session,
     roles: list[str] | None = None,
     only_no: str | None = None,
     exclude_no: str | None = None,
-) -> list[str]:
-    """查收件人的设备 key
+) -> list[BarkTarget]:
+    """查收件人的设备 key、归属账号和自动已读开关
 
-    必须在请求处理过程中调用：返回值是纯字符串列表，交给后台任务就能直接发，
-    后台任务因此完全不需要数据库会话（响应发出后会话可能已经关了）。
-
-    roles 为空表示不限角色；only_no 只推给某一个人（如办件的申请人）；
-    exclude_no 用来把操作人自己排除掉（自己发起的事不用推给自己）。
+    必须在请求处理过程中调用：返回值是纯数据，交给后台任务就能直接发，
+    后台任务因此不需要数据库会话（响应发出后会话可能已经关了）。
     """
-    query = db.query(User.bark_key).filter(User.bark_key.isnot(None), User.bark_key != "")
+    query = db.query(
+        User.bark_key, User.student_no, User.bark_auto_read,
+    ).filter(User.bark_key.isnot(None), User.bark_key != "")
     if roles:
         query = query.filter(User.role.in_(roles))
     if only_no:
         query = query.filter(User.student_no == only_no)
     if exclude_no:
         query = query.filter(User.student_no != exclude_no)
-    return [key for (key,) in query.all()]
+    return [
+        BarkTarget(key=key, student_no=no, auto_read=bool(auto))
+        for key, no, auto in query.all()
+    ]
+
+
+def bark_keys(
+    db: Session,
+    roles: list[str] | None = None,
+    only_no: str | None = None,
+    exclude_no: str | None = None,
+) -> list[str]:
+    """查收件人的设备 key（兼容旧调用方；新代码要用归属账号请用 bark_targets）"""
+    return [
+        target.key for target in bark_targets(
+            db, roles=roles, only_no=only_no, exclude_no=exclude_no,
+        )
+    ]
 
 
 def icon_url() -> str | None:
@@ -70,48 +95,59 @@ def icon_url() -> str | None:
     return f"{base}/logo.png?v=1" if base else None
 
 
-def push(
+def push_results(
     keys: list[str], title: str, body: str,
     level: str = "active", page: str | None = None,
-) -> bool:
-    """真正把通知发出去；失败只打印一行日志，绝不抛出
+) -> dict[str, bool]:
+    """真正把通知发出去，返回每个设备 key 是否发送成功；失败只打印日志，绝不抛出
 
     调用方是 Starlette 的后台任务，异常抛出去没人接，只会污染日志。
     推送失败对用户而言只是没收到通知，业务数据是对的，所以不用惊动任何人。
 
-    返回值只给「测试推送」用 —— 那个场景用户正等着看结果，需要如实告诉他成没成。
+    批量失败时逐条重发。只要有一个人的 key 失效（比如他重装了 Bark），
+    整批就可能全被拒 —— 那等于全班静默失联，所以宁可慢一点也要把好的挑出来。
+    返回逐 key 结果，是为了「推送成功即标记已读」只标记真正成功的人。
     """
+    unique = list(dict.fromkeys(key for key in keys if key))
+    if not unique:
+        return {}
+    results: dict[str, bool] = {}
     try:
-        ok = True
-        for i in range(0, len(keys), MAX_DEVICE_KEYS):
-            batch = keys[i : i + MAX_DEVICE_KEYS]
+        for i in range(0, len(unique), MAX_DEVICE_KEYS):
+            batch = unique[i : i + MAX_DEVICE_KEYS]
             if _send(batch, title, body, level, page):
+                for key in batch:
+                    results[key] = True
                 continue
-            # 批量失败时逐条重发。只要有一个人的 key 失效（比如他重装了 Bark），
-            # 整批就可能全被拒 —— 那等于全班静默失联，所以宁可慢一点也要把好的挑出来
-            ok = _resend_each(batch, title, body, level, page) and ok
-        return ok
+            # 批量失败时逐条重发，并带总时间预算，防止一堆坏 key 把线程占死
+            deadline = time.monotonic() + FALLBACK_BUDGET
+            timed_out = False
+            for key in batch:
+                if time.monotonic() > deadline:
+                    if not timed_out:
+                        print("[Bark] 逐条重发超时，放弃剩余设备", flush=True)
+                        timed_out = True
+                    results[key] = False
+                    continue
+                results[key] = _send([key], title, body, level, page)
     except Exception as exc:
         # 最外层兜底。Starlette 的后台任务**不会**吞异常：漏出去就是 uvicorn 打一整段
         # traceback，而且是在响应已经发完之后 —— 对用户毫无意义，只是污染日志。
         # _send 内部已经各自兜过一次，这里防的是循环和分批本身出意外。
         print(f"[Bark] 推送异常：{exc!r}", flush=True)
-        return False
+    return {key: bool(results.get(key, False)) for key in unique}
 
 
-def _resend_each(keys: list[str], title: str, body: str, level: str, page: str | None) -> bool:
-    """逐条重发（批量失败后的兜底），带总时间预算
-
-    没有预算的话，一堆坏 key 会把线程占死几十秒，拖累共用线程池的其他同步接口。
-    """
-    deadline = time.monotonic() + FALLBACK_BUDGET
-    ok = True
-    for key in keys:
-        if time.monotonic() > deadline:
-            print("[Bark] 逐条重发超时，放弃剩余设备", flush=True)
-            return False
-        ok = _send([key], title, body, level, page) and ok
-    return ok
+def push(
+    keys: list[str], title: str, body: str,
+    level: str = "active", page: str | None = None,
+) -> bool:
+    """发一批设备，返回是否全部成功（测试推送和旧调用方使用）"""
+    unique = list(dict.fromkeys(key for key in keys if key))
+    if not unique:
+        return True
+    results = push_results(unique, title, body, level, page)
+    return all(results.get(key, False) for key in unique)
 
 
 def _send(keys: list[str], title: str, body: str, level: str, page: str | None) -> bool:

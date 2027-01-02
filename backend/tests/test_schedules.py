@@ -1474,7 +1474,7 @@ def test_all_day_notification_body_says_all_day(b, monkeypatch):
     # 收件人查询全部短路，发送也换成只记正文
     for mod, fn in [
         ("app.services.inbox_service", "recipient_nos"),
-        ("app.services.bark_service", "bark_keys"),
+        ("app.services.bark_service", "bark_targets"),
         ("app.services.webpush_service", "web_subscriptions"),
         ("app.services.webhook_service", "webhook_targets"),
         ("app.services.email_service", "email_targets"),
