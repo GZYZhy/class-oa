@@ -7,6 +7,11 @@
 当前运行的版本可以在「关于班级」页的「系统版本」看到，也可以由管理员查看接口返回的版本字段 ——
 两处取自同一份配置，不会各说一个。
 
+## 5.4.0（2027-01-02）
+
+- 所有 `/api` JSON 响应统一在最外层增加 `statusOK`、`httpCode`、`respondTimestamp`（Unix 秒级时间戳）；仅 2xx 响应额外携带 `serverInfo`（`siteName` 取自环境变量站点名、`serverVersion`、`serverStatus`，当前为 `OK`，预留降级 `DEGRADED`、维护 `MAINTENANCE`、停机 `DOWN`），非 2xx 响应整段不返回 `serverInfo`。
+- 对象响应的业务字段与元数据平级合并；数组或标量响应把原值放在 `data` 中，前端请求层自动解包；错误响应仍保留 `detail`。文件下载、图片、HTML、XML/iCal、重定向与 204/304 等非 JSON 响应保持原样。
+
 ## 5.3.2（2027-01-02）
 
 - PushPlus、Server酱（Turbo）与自定义 Webhook 新增「推送成功即标记已读」选项：开启后，对应渠道推送成功时只把该渠道收件人的对应站内信标记为已读；推送失败时仍保留未读。
