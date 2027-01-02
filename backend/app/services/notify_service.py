@@ -28,8 +28,12 @@ from .bark_service import push_results as bark_push_results
 from .email_service import EmailTarget, email_targets
 from .email_service import push as email_push
 from .inbox_service import mark_read, read_token, recipient_nos, save_messages
+from .pushplus_service import push as pushplus_push
+from .pushplus_service import pushplus_targets
+from .serverchan_service import push as serverchan_push
+from .serverchan_service import serverchan_targets
+from .webhook_service import global_webhook_targets, webhook_targets
 from .webhook_service import push as webhook_push
-from .webhook_service import webhook_targets
 from .webpush_service import push as web_push
 from .webpush_service import web_subscriptions
 
@@ -43,7 +47,10 @@ from .webpush_service import web_subscriptions
 _CHANNELS = (
     ("bark", bark_push),
     ("web", web_push),
+    ("pushplus", pushplus_push),
+    ("serverchan", serverchan_push),
     ("webhook", webhook_push),
+    ("global_webhook", webhook_push),
     ("email", email_push),
 )
 
@@ -61,7 +68,11 @@ class Recipients:
     # 发送完成后只给这些人的对应站内信写 read_at，其他收件人不受影响。
     bark_auto_read: list[tuple[str, str]] = field(default_factory=list)
     web: list[dict] = field(default_factory=list)
+    pushplus: list[str] = field(default_factory=list)
+    serverchan: list[str] = field(default_factory=list)
     webhook: list[dict] = field(default_factory=list)
+    # 管理员配置的全局 webhook：每个非域外收件人一条目标，携带其档案占位符
+    global_webhook: list[dict] = field(default_factory=list)
     email: list[EmailTarget] = field(default_factory=list)
     # 站内信收件人（学号列表）。和上面四个的区别：**这里不看任何开关**，有账号就有。
     # 它也是唯一不交给后台任务的渠道（见 notify），但把学号放这里，
@@ -105,6 +116,7 @@ def recipients(
     它返回的才是这次通知**实际会落到谁手里**的名单（角色筛选口径与那几个完全一致）。
     """
     bark_list = bark_targets(db, roles=roles, only_no=only_no, exclude_no=exclude_no)
+    inbox = recipient_nos(db, roles=roles, only_no=only_no, exclude_no=exclude_no)
     return Recipients(
         bark=[target.key for target in bark_list],
         bark_auto_read=[
@@ -112,16 +124,19 @@ def recipients(
             for target in bark_list if target.auto_read
         ],
         web=web_subscriptions(db, roles=roles, only_no=only_no, exclude_no=exclude_no),
+        pushplus=pushplus_targets(db, roles=roles, only_no=only_no, exclude_no=exclude_no),
+        serverchan=serverchan_targets(db, roles=roles, only_no=only_no, exclude_no=exclude_no),
         webhook=webhook_targets(db, roles=roles, only_no=only_no, exclude_no=exclude_no),
-        # 邮件那路多一道全局闸门：SMTP 没配齐时**连查都不查**。
+        global_webhook=global_webhook_targets(db, inbox),
+        # 邮件那路多一道全局闸门：SMTP 没配齐或管理员关闭全局开关时**连查都不查**。
         # 不光是省一次查询 —— 查出来的地址交给后台任务也发不出去，
         # 白白让人以为「有人会收到」
         email=(
             email_targets(db, roles=roles, only_no=only_no, exclude_no=exclude_no)
-            if smtp_enabled()
+            if smtp_enabled() and settings.notify_email_enabled
             else []
         ),
-        inbox=recipient_nos(db, roles=roles, only_no=only_no, exclude_no=exclude_no),
+        inbox=inbox,
     )
 
 

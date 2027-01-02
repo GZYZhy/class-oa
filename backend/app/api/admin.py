@@ -66,6 +66,10 @@ from ..schemas import (
     OpsConfigResponse,
     OpsConfigSaved,
     OpsConfigUpdate,
+    NotifyActionResponse,
+    NotifySettingsResponse,
+    NotifySettingsUpdate,
+    EmailForceRequest,
     UpdateCheckResponse,
 )
 from ..services import token_guard
@@ -115,7 +119,7 @@ from ..services.about_service import (
     parse_order as parse_about_order,
     put_settings as put_about_settings,
 )
-from ..services import runtime_config, update_service, weather_notify_service, weather_service
+from ..services import notify_admin_service, runtime_config, update_service, weather_notify_service, weather_service
 from ..services.ballot_pdf_service import (
     check_code_matches,
     generate_ballot_pdf,
@@ -2580,6 +2584,104 @@ def save_ops_config(
     )
     db.commit()
     return {"message": "已保存", "changed": changed}
+
+
+# ---------- 消息通知设置（仅管理员） ----------
+# 「运行维护 → 消息通知」页签的数据来源。配置本身仍存 runtime_settings，
+# 这样多实例刷新、来源显示和保存后的热生效都复用 runtime_config 那一套。
+
+
+@router.get(
+    "/notify-settings",
+    summary="消息通知全局设置与统计（仅管理员）",
+    response_model=NotifySettingsResponse,
+)
+def read_notify_settings(
+    _: User = Depends(admin_required),
+    db: Session = Depends(get_db),
+):
+    runtime_config.load(db)
+    return notify_admin_service.get_settings(db)
+
+
+@router.put(
+    "/notify-settings",
+    summary="保存消息通知全局设置（仅管理员）",
+    response_model=NotifySettingsResponse,
+)
+def save_notify_settings(
+    payload: NotifySettingsUpdate,
+    user: User = Depends(admin_required),
+    db: Session = Depends(get_db),
+    ip: str = Depends(get_client_ip),
+):
+    try:
+        changed = notify_admin_service.save_settings(
+            db, payload,
+            updated_by_no=user.student_no,
+            updated_by_name=account_name(db, user),
+        )
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    labels = [
+        runtime_config.FIELD_BY_KEY[key].label
+        for key in changed
+        if key in runtime_config.FIELD_BY_KEY
+    ]
+    log_operation(
+        db, user, "修改消息通知设置", target="系统配置",
+        detail="、".join(labels) if labels else "没有实际变化",
+        ip=ip,
+    )
+    db.commit()
+    return notify_admin_service.get_settings(db)
+
+
+@router.post(
+    "/notify-settings/email/force",
+    summary="强制开启或关闭所有人的邮件通知（仅管理员）",
+    response_model=NotifyActionResponse,
+)
+def force_email_notify(
+    data: EmailForceRequest,
+    user: User = Depends(admin_required),
+    db: Session = Depends(get_db),
+    ip: str = Depends(get_client_ip),
+):
+    affected = notify_admin_service.force_email(db, data.enabled)
+    action = "强制开启所有人的邮件通知" if data.enabled else "强制关闭所有人的邮件通知"
+    log_operation(
+        db, user, action, target="全部账号",
+        detail=f"影响 {affected} 个账号", ip=ip,
+    )
+    db.commit()
+    text = "已强制开启所有人的邮件通知" if data.enabled else "已强制关闭所有人的邮件通知"
+    return {"message": f"{text}（{affected} 个账号）", "affected": affected, "users": affected}
+
+
+@router.post(
+    "/notify-settings/webpush/revoke-all",
+    summary="吊销全部浏览器通知订阅（仅管理员）",
+    response_model=NotifyActionResponse,
+)
+def revoke_all_webpush(
+    user: User = Depends(admin_required),
+    db: Session = Depends(get_db),
+    ip: str = Depends(get_client_ip),
+):
+    deleted, users = notify_admin_service.revoke_all_webpush(db)
+    log_operation(
+        db, user, "吊销全部浏览器通知订阅", target="全部账号",
+        detail=f"删除 {deleted} 条订阅，涉及 {users} 个账号", ip=ip,
+    )
+    db.commit()
+    return {
+        "message": f"已吊销全部浏览器通知订阅（{deleted} 条订阅，涉及 {users} 个账号）",
+        "affected": deleted,
+        "users": users,
+    }
 
 
 @router.get(

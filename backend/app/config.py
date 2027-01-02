@@ -222,6 +222,22 @@ class Settings(BaseSettings):
     # 图片被邮箱客户端拦截时不会触发；可在「系统管理 → 运维」里随时关闭。
     email_open_auto_read: bool = True
 
+    # ---------- 全局通知开关（管理员在「运行维护 → 消息通知」配置） ----------
+    # 每个渠道一个全局闸门：关闭后即使个人配置了也不会再发（个人配置保留，
+    # 重新打开后自动恢复）。默认开启，兼容加开关之前的行为。
+    notify_email_enabled: bool = True
+    notify_bark_enabled: bool = True
+    notify_webhook_enabled: bool = True
+    notify_pushplus_enabled: bool = True
+    notify_serverchan_enabled: bool = True
+    # Webhook 域名白名单：一行/逗号一个域名，留空 = 不限制域名（仍走公网 IP 校验）。
+    # 填写后同时作用于个人 webhook、测试发送和全局 webhook 保存/发送
+    notify_webhook_domains: str = ""
+    # 全局 Webhook：配置后任何人的站内信都会额外向这个地址 POST 一次；
+    # 域外账号的站内信不会触发（没有学生档案可填模板里的个人信息占位符）
+    notify_global_webhook_url: str = ""
+    notify_global_webhook_template: str = ""
+
     # ---------- 文件维护 ----------
     orphan_cleanup_enabled: bool = False
 

@@ -54,6 +54,8 @@ def bark_targets(
     必须在请求处理过程中调用：返回值是纯数据，交给后台任务就能直接发，
     后台任务因此不需要数据库会话（响应发出后会话可能已经关了）。
     """
+    if not settings.notify_bark_enabled:
+        return []
     query = db.query(
         User.bark_key, User.student_no, User.bark_auto_read,
     ).filter(User.bark_key.isnot(None), User.bark_key != "")

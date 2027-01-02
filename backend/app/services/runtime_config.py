@@ -49,7 +49,7 @@ class Field:
     max: int | None = None
 
 
-GROUPS = ("站点与链接", "页脚统计", "首页模块", "邮件通知（SMTP）", "人机验证", "登录安全", "班级云盘 WebDAV", "办件文档", "文件维护")
+GROUPS = ("站点与链接", "页脚统计", "首页模块", "邮件通知（SMTP）", "人机验证", "登录安全", "班级云盘 WebDAV", "办件文档", "文件维护", "消息通知")
 
 FIELDS: tuple[Field, ...] = (
     Field("footer_uptime_enabled", "显示运行时长", "页脚统计", kind="bool",
@@ -185,6 +185,24 @@ FIELDS: tuple[Field, ...] = (
         "school", "校名", "办件文档",
         help="后端生成的 Word / PDF 落款用；页面上的校名由前端 SITE_SUBTITLE 决定",
     ),
+    # 「消息通知」分组的字段由 AdminOps 的独立页签渲染，全局配置页会跳过这一组。
+    # 仍然放在这里，是为了统一走 runtime_config 的存库、校验和生效机制
+    Field("notify_email_enabled", "邮件通知全局开关", "消息通知", kind="bool",
+          help="关闭后所有人的邮件通知都暂停发送，个人设置保留"),
+    Field("notify_bark_enabled", "Bark 全局开关", "消息通知", kind="bool",
+          help="关闭后所有人的 Bark 推送都暂停发送，个人设置保留"),
+    Field("notify_webhook_enabled", "Webhook 全局开关", "消息通知", kind="bool",
+          help="关闭后个人 Webhook 和全局 Webhook 都暂停发送"),
+    Field("notify_pushplus_enabled", "PushPlus 全局开关", "消息通知", kind="bool",
+          help="关闭后所有人的 PushPlus 推送都暂停发送，个人设置保留"),
+    Field("notify_serverchan_enabled", "Server酱（Turbo）全局开关", "消息通知", kind="bool",
+          help="关闭后所有人的 Server酱推送都暂停发送，个人设置保留"),
+    Field("notify_webhook_domains", "Webhook 域名白名单", "消息通知",
+          help="每行或逗号分隔一个域名；留空表示不限制域名（仍会校验 HTTPS 和公网 IP）"),
+    Field("notify_global_webhook_url", "全局 Webhook 地址", "消息通知",
+          help="任何人的站内信都会向此地址 POST 一次（域外账号除外），留空关闭"),
+    Field("notify_global_webhook_template", "全局 Webhook 模板", "消息通知",
+          help="JSON 对象模板；留空使用内置默认模板"),
 )
 
 FIELD_BY_KEY = {field.key: field for field in FIELDS}
@@ -286,6 +304,23 @@ def _coerce(field: Field, raw: str) -> object:
         # pywebpush 会拿它做签名，格式不对时是运行时才炸，这里先拦住
         if text and not (text.startswith("mailto:") or text.startswith("https://")):
             raise ValueError("Web Push 联系地址必须是 mailto: 或 https:// 开头")
+
+    if field.key == "notify_webhook_domains":
+        from ..utils.url_guard import normalize_webhook_domains
+        return normalize_webhook_domains(text)
+
+    if field.key == "notify_global_webhook_url":
+        if text and not text.startswith("https://"):
+            raise ValueError("全局 Webhook 地址必须是 https:// 开头")
+        return text
+
+    if field.key == "notify_global_webhook_template":
+        if text:
+            from .webhook_service import check_template
+            error = check_template(text)
+            if error:
+                raise ValueError(f"全局 Webhook 模板校验失败：{error}")
+        return text
     return text
 
 
@@ -421,6 +456,24 @@ def save(
                 "选了 Turnstile 就必须把 Site Key 和 Secret Key 都填上"
                 "（这个模式不会回退到字符图或拼图）"
             )
+
+    # 通知相关字段保存前做一次跨字段校验（只在本次改动涉及这三项时做，
+    # 避免因为外部 DNS 临时抖动导致保存其它无关配置也被卡住）
+    notify_keys = ("notify_webhook_domains", "notify_global_webhook_url",
+                   "notify_global_webhook_template")
+    if any(key in values for key in notify_keys):
+        from ..utils.url_guard import is_allowed_webhook_url, normalize_webhook_domains
+        from .webhook_service import check_template
+
+        domains = normalize_webhook_domains(str(merged.get("notify_webhook_domains") or ""))
+        global_url = str(merged.get("notify_global_webhook_url") or "").strip()
+        if global_url:
+            allowed, reason = is_allowed_webhook_url(global_url, domains=domains)
+            if not allowed:
+                raise ValueError(f"全局 Webhook 地址不可用：{reason}")
+        template_error = check_template(str(merged.get("notify_global_webhook_template") or ""))
+        if template_error:
+            raise ValueError(f"全局 Webhook 模板校验失败：{template_error}")
 
     changed: list[str] = []
     for key, raw in values.items():

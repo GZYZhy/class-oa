@@ -84,7 +84,7 @@
           </section>
 
           <!-- 运行配置：字段清单由后端给，前端只按分组渲染 -->
-          <section v-for="group in opsConfig?.groups || []" :key="group" class="ops-block">
+          <section v-for="group in opsGroups" :key="group" class="ops-block">
             <div class="ops-block-head">
               <span class="ops-title">{{ group }}</span>
             </div>
@@ -232,6 +232,10 @@
           </section>
         </div>
       </el-tab-pane>
+      <!-- 消息通知：各渠道全局开关、开启人数统计、Webhook 白名单 / 全局 webhook、浏览器通知吊销 -->
+      <el-tab-pane label="消息通知" name="notify">
+        <NotifySettingsPanel />
+      </el-tab-pane>
       <el-tab-pane label="数据体检" name="health">
         <div v-loading="loadingHealth" class="health-wrap">
           <div class="health-head">
@@ -328,6 +332,7 @@ import { useUserStore } from '@/store/user'
 import { useIsMobile } from '@/composables/useIsMobile'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import ScheduleBatchPanel from '@/components/ScheduleBatchPanel.vue'
+import NotifySettingsPanel from '@/components/NotifySettingsPanel.vue'
 
 const activeTab = ref('ops')
 const isMobile = useIsMobile()
@@ -359,6 +364,11 @@ const SECRET_MASK = '********'
 // 升级始终是人工动作，这里只把命令摆出来方便复制
 const UPGRADE_COMMAND = 'docker compose pull && docker compose up -d'
 let opsLoaded = false
+
+// 「消息通知」组有独立页签自己的表单，不在全局配置页重复渲染
+const opsGroups = computed(() =>
+  (opsConfig.value?.groups || []).filter((group) => group !== '消息通知')
+)
 
 function fieldsOf(group) {
   return (opsConfig.value?.fields || []).filter((field) => field.group === group)
@@ -407,6 +417,7 @@ const archiveLimitsDirty = computed(() => Object.keys(archiveLimits).some((key) 
 function collectOpsChanges() {
   const values = {}
   for (const field of opsConfig.value?.fields || []) {
+    if (field.group === '消息通知') continue // 由「消息通知」页签单独保存
     if (field.kind === 'secret') {
       // 留空 = 不修改；勾了「清除」才真的删掉库里的覆盖值
       if (opsClear[field.key]) values[field.key] = '__CLEAR__'

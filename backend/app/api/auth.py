@@ -33,6 +33,7 @@ from ..schemas.auth import (
     EmailNotifyRequest,
     LoginRequest,
     ChangePasswordRequest,
+    NotifyTokenRequest,
     QqAvatarSettingRequest,
     SetInitialPasswordRequest,
     UserInfoResponse,
@@ -46,6 +47,7 @@ from ..services import (
     account_name,
     account_operations,
     ban_ip,
+    check_headers,
     check_template,
     clear_failures,
     email_push,
@@ -54,9 +56,12 @@ from ..services import (
     is_ban_candidate,
     is_valid_email,
     needs_captcha,
+    parse_headers,
     parse_template,
     push,
+    pushplus_push,
     record_failure,
+    serverchan_push,
     vapid_public_key,
     web_subscriptions,
     webhook_push,
@@ -78,6 +83,7 @@ from ..utils.security import (
     verify_master_password,
     verify_password,
 )
+from ..services.webhook_service import profile_context
 from ..utils.url_guard import is_allowed_webhook_url
 from ..utils.captcha import (
     answer_is_fresh,
@@ -912,6 +918,7 @@ def get_bark(user: User = Depends(get_current_user)):
     return {
         "bark_key": user.bark_key or "",
         "auto_read": bool(user.bark_key and user.bark_auto_read),
+        "available": bool(settings.notify_bark_enabled),
         "icon_url": icon_url(),
     }
 
@@ -949,6 +956,8 @@ def test_bark(user: User = Depends(get_current_user)):
     只发库里存的 key，不接受请求体传进来的 —— 否则任何登录用户都能拿这个接口
     当「任意 Bark 设备轰炸器」。
     """
+    if not settings.notify_bark_enabled:
+        raise HTTPException(status_code=400, detail="管理员已关闭 Bark 推送功能，暂时无法发送测试")
     if not user.bark_key:
         raise HTTPException(status_code=400, detail="请先保存设备 ID")
     ok = push(
@@ -968,6 +977,98 @@ def test_bark(user: User = Depends(get_current_user)):
     # 把实际用的图标地址一并返回：手机上图标空白时，
     # 用户能立刻判断是「没配域名」还是「域名手机访问不到」
     return {"message": "已发送，请查看手机", "icon_url": icon_url()}
+
+
+# ---------- PushPlus / Server酱（Turbo）设置 ----------
+# 两者都是「填凭据即开启」的微信推送渠道，结构与 Bark 相同：
+# 只允许读写当前账号自己的凭据，测试接口只发库里存的凭据，不接受请求体传 token。
+_TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
+
+
+def _token_of(user: User, attr: str) -> str:
+    return getattr(user, attr) or ""
+
+
+@router.get("/pushplus", summary="读取我的 PushPlus 设置")
+def get_pushplus(user: User = Depends(get_current_user)):
+    return {
+        "token": _token_of(user, "pushplus_token"),
+        "available": bool(settings.notify_pushplus_enabled),
+    }
+
+
+@router.put("/pushplus", summary="保存或解除 PushPlus 设置")
+def set_pushplus(
+    data: NotifyTokenRequest,
+    user: User = Depends(require_cookie_auth),
+    db: Session = Depends(get_db),
+):
+    token = (data.token or "").strip()
+    if token and not _TOKEN_PATTERN.match(token):
+        raise HTTPException(status_code=400, detail="Token 格式不对，请从 PushPlus 官网复制完整 Token")
+    user.pushplus_token = token
+    db.commit()
+    return {"message": "已保存" if token else "已解除绑定"}
+
+
+@router.post("/pushplus/test", summary="发一条 PushPlus 测试推送")
+def test_pushplus(user: User = Depends(get_current_user)):
+    if not settings.notify_pushplus_enabled:
+        raise HTTPException(status_code=400, detail="管理员已关闭 PushPlus 推送功能，暂时无法发送测试")
+    token = _token_of(user, "pushplus_token")
+    if not token:
+        raise HTTPException(status_code=400, detail="请先保存 PushPlus Token")
+    ok = pushplus_push(
+        [token], "测试推送", f"{settings.app_name}的 PushPlus 推送已设置成功", page="/",
+    )
+    if not ok:
+        raise HTTPException(
+            status_code=400,
+            detail="推送没能发出去。请先核对 Token 是否为 PushPlus 官网复制的完整内容；"
+                   "若确认无误仍失败，多半是服务器网络问题，请联系管理员",
+        )
+    return {"message": "已发送，请查看 PushPlus 消息"}
+
+
+@router.get("/serverchan", summary="读取我的 Server酱（Turbo）设置")
+def get_serverchan(user: User = Depends(get_current_user)):
+    return {
+        "token": _token_of(user, "serverchan_key"),
+        "available": bool(settings.notify_serverchan_enabled),
+    }
+
+
+@router.put("/serverchan", summary="保存或解除 Server酱（Turbo）设置")
+def set_serverchan(
+    data: NotifyTokenRequest,
+    user: User = Depends(require_cookie_auth),
+    db: Session = Depends(get_db),
+):
+    key = (data.token or "").strip()
+    if key and not _TOKEN_PATTERN.match(key):
+        raise HTTPException(status_code=400, detail="SendKey 格式不对，请从 Server酱控制台复制完整 SendKey")
+    user.serverchan_key = key
+    db.commit()
+    return {"message": "已保存" if key else "已解除绑定"}
+
+
+@router.post("/serverchan/test", summary="发一条 Server酱（Turbo）测试推送")
+def test_serverchan(user: User = Depends(get_current_user)):
+    if not settings.notify_serverchan_enabled:
+        raise HTTPException(status_code=400, detail="管理员已关闭 Server酱推送功能，暂时无法发送测试")
+    key = _token_of(user, "serverchan_key")
+    if not key:
+        raise HTTPException(status_code=400, detail="请先保存 Server酱 SendKey")
+    ok = serverchan_push(
+        [key], "测试推送", f"{settings.app_name}的 Server酱推送已设置成功", page="/",
+    )
+    if not ok:
+        raise HTTPException(
+            status_code=400,
+            detail="推送没能发出去。请先核对 SendKey 是否为 Server酱控制台复制的完整内容；"
+                   "若确认无误仍失败，多半是服务器网络问题，请联系管理员",
+        )
+    return {"message": "已发送，请查看微信消息"}
 
 
 # ---------- 浏览器推送（Web Push）设置 ----------
@@ -1059,7 +1160,9 @@ def get_webhook(user: User = Depends(get_current_user)):
     return {
         "url": user.webhook_url or "",
         "template": user.webhook_template or "",
+        "headers": user.webhook_headers or "",
         "enabled": bool(user.webhook_enabled),
+        "available": bool(settings.notify_webhook_enabled),
         # 给前端当文本框的 placeholder，和实际生效的那份必须同一个常量
         "default_template": DEFAULT_TEMPLATE_TEXT,
     }
@@ -1087,11 +1190,18 @@ def set_webhook(
     """
     url = (data.url or "").strip()
     template = (data.template or "").strip()
+    headers_text = (data.headers or "").strip()
 
     if url:
-        allowed, reason = is_allowed_webhook_url(url)
+        allowed, reason = is_allowed_webhook_url(
+            url, domains=settings.notify_webhook_domains,
+        )
         if not allowed:
             raise HTTPException(status_code=400, detail=reason)
+
+    headers_error = check_headers(headers_text)
+    if headers_error:
+        raise HTTPException(status_code=400, detail=headers_error)
 
     # 模板是自由文本，这里就渲染一遍样例数据，把「写错一个引号」暴露在保存那一刻。
     # 不然要等到某天真有通知时，才在后台任务里报错 —— 用户完全看不到反馈，
@@ -1110,6 +1220,7 @@ def set_webhook(
 
     user.webhook_url = url
     user.webhook_template = template
+    user.webhook_headers = headers_text
     user.webhook_enabled = enabled
     db.commit()
 
@@ -1121,7 +1232,7 @@ def set_webhook(
 
 
 @router.post("/webhook/test", summary="往我配置的地址发一条测试通知")
-def test_webhook(user: User = Depends(get_current_user)):
+def test_webhook(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """同步发送、如实返回成败（同 Bark / 浏览器推送的测试端点）
 
     **只发库里已经存好的地址，不接受请求体传 URL** —— 否则任何登录用户都能拿这个
@@ -1129,13 +1240,32 @@ def test_webhook(user: User = Depends(get_current_user)):
 
     **不看开关**：测试是「验证这个地址配得对不对」，和「现在要不要收通知」是两件事。
     关着的时候也该能测，不然用户只能先开、收到一堆通知，才发现地址是错的。
-    邮件那边同一条口径（test_email_notify 也不看 notify_email_enabled）。
+    但管理员在全局关闭了 Webhook 渠道时，测试同样会被拒绝。
     """
+    if not settings.notify_webhook_enabled:
+        raise HTTPException(status_code=400, detail="管理员已关闭 Webhook 通知功能，暂时无法发送测试")
     if not user.webhook_url:
         raise HTTPException(status_code=400, detail="请先保存 webhook 地址")
 
+    student = _student_of(db, user)
+    context = profile_context(
+        user.student_no,
+        (student.name if student else "") or user.display_name or "",
+        student.phone if student else "",
+        student.email if student else "",
+        student.qq if student else "",
+    )
+    try:
+        headers = parse_headers(user.webhook_headers or "")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     ok = webhook_push(
-        [{"url": user.webhook_url, "template": parse_template(user.webhook_template)}],
+        [{
+            "url": user.webhook_url,
+            "template": parse_template(user.webhook_template),
+            "headers": headers,
+            "context": context,
+        }],
         "测试通知",
         f"{settings.app_name}的 webhook 通知已设置成功",
         page="/",
@@ -1174,6 +1304,7 @@ def get_email_notify(
         "enabled": bool(user.notify_email_enabled),
         "default_email": archive if is_valid_email(archive) else "",
         "smtp_enabled": smtp_enabled(),
+        "available": bool(settings.notify_email_enabled),
     }
 
 
@@ -1230,6 +1361,8 @@ def test_email_notify(
         raise HTTPException(
             status_code=400, detail="管理员还没配置发信服务（SMTP），此功能暂不可用"
         )
+    if not settings.notify_email_enabled:
+        raise HTTPException(status_code=400, detail="管理员已关闭邮件通知功能，暂时无法发送测试")
 
     student = _student_of(db, user)
     address = (user.notify_email or "").strip() or (

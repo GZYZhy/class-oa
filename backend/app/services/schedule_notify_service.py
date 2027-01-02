@@ -90,9 +90,11 @@ def _send_notification(db, tpl, student, notify_time: datetime) -> None:
     from .inbox_service import recipient_nos
     from .bark_service import bark_targets
     from .webpush_service import web_subscriptions
-    from .webhook_service import webhook_targets
+    from .pushplus_service import pushplus_targets
+    from .serverchan_service import serverchan_targets
+    from .webhook_service import global_webhook_targets, webhook_targets
     from .email_service import email_targets
-    from ..config import smtp_enabled
+    from ..config import settings, smtp_enabled
     # 这里**只能 import 真正存在的名字**：以前还多写了个用不上的 email_enabled
     # （email_service 里没有这个名字），于是每次调用都在这一行 ImportError，
     # 被 tick 的 except 吞掉只在日志里留一行 traceback —— 日程提醒从上线起
@@ -101,6 +103,7 @@ def _send_notification(db, tpl, student, notify_time: datetime) -> None:
 
     # 组装收件人 —— 只给这一个学生
     bark_list = bark_targets(db, only_no=student.student_no)
+    inbox = recipient_nos(db, only_no=student.student_no)
     targets = ns.Recipients(
         bark=[target.key for target in bark_list],
         bark_auto_read=[
@@ -108,13 +111,16 @@ def _send_notification(db, tpl, student, notify_time: datetime) -> None:
             for target in bark_list if target.auto_read
         ],
         web=web_subscriptions(db, only_no=student.student_no),
+        pushplus=pushplus_targets(db, only_no=student.student_no),
+        serverchan=serverchan_targets(db, only_no=student.student_no),
         webhook=webhook_targets(db, only_no=student.student_no),
+        global_webhook=global_webhook_targets(db, inbox=inbox),
         email=(
             email_targets(db, only_no=student.student_no)
-            if smtp_enabled()
+            if smtp_enabled() and settings.notify_email_enabled
             else []
         ),
-        inbox=recipient_nos(db, only_no=student.student_no),
+        inbox=inbox,
     )
 
     title = f"日程提醒：{tpl.title}"

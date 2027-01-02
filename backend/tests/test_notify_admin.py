@@ -1,0 +1,305 @@
+"""管理员「消息通知」页签与个人渠道接口的集成测试
+
+    cd backend && python -m pytest tests/test_notify_admin.py -q
+"""
+
+import pytest
+
+PW = "initpass123"
+ADMIN_NO = "2024000001"
+STUDENT_NO = "2024000002"
+
+
+@pytest.fixture
+def b(backend):
+    inst = backend(
+        db="notify-admin.db",
+        BOOTSTRAP_PASSWORD=PW,
+        SMTP_HOST="", SMTP_PORT="0", SMTP_SECURITY="ssl",
+        SMTP_USER="", SMTP_PASSWORD="", SMTP_FROM="",
+    )
+    assert inst.login(password=PW).status_code == 200
+    r = inst.client.post("/api/students", json={
+        "student_no": ADMIN_NO, "name": "管理员",
+        "id_card": "110101200601010001",
+    })
+    assert r.status_code == 200, r.text
+    r = inst.client.post("/api/setup/finish", json={"admin_student_no": ADMIN_NO})
+    assert r.status_code == 200, r.text
+    inst.logout()
+    assert inst.login(ADMIN_NO, "010001").status_code == 200
+    r = inst.client.post("/api/students", json={
+        "student_no": STUDENT_NO, "name": "张三",
+        "id_card": "110101200602020002",
+    })
+    assert r.status_code == 200, r.text
+    return inst
+
+
+def _payload(**overrides):
+    data = {
+        "email_enabled": True,
+        "bark_enabled": True,
+        "webhook_enabled": True,
+        "pushplus_enabled": True,
+        "serverchan_enabled": True,
+        "webhook_domains": "",
+        "global_webhook_url": "",
+        "global_webhook_template": "",
+    }
+    data.update(overrides)
+    return data
+
+
+def _settings(b):
+    r = b.client.get("/api/admin/notify-settings")
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _save(b, **overrides):
+    return b.client.put("/api/admin/notify-settings", json=_payload(**overrides))
+
+
+def test_settings_shape_and_switches(b):
+    data = _settings(b)
+    assert data["email"] == {
+        "enabled": True, "enabled_users": 0, "total_users": 2, "smtp_enabled": False,
+    }
+    assert data["bark"]["total_users"] == 2
+    assert data["browser"] == {
+        "enabled_users": 0, "subscriptions": 0, "total_users": 2,
+    }
+    assert data["webhook"]["placeholders"] == [
+        "title", "content", "page", "time", "name", "student_no", "phone", "email", "qq",
+    ]
+    assert "{{name}}" in data["webhook"]["default_global_template"]
+    assert "{{qq}}" in data["webhook"]["default_global_template"]
+
+    r = _save(
+        b,
+        email_enabled=False, bark_enabled=False, webhook_enabled=False,
+        pushplus_enabled=False, serverchan_enabled=False,
+    )
+    assert r.status_code == 200, r.text
+    data = r.json()
+    for key in ("email", "bark", "webhook", "pushplus", "serverchan"):
+        assert data[key]["enabled"] is False
+
+    assert b.client.get("/api/auth/email-notify").json()["available"] is False
+    assert b.client.get("/api/auth/pushplus").json()["available"] is False
+    assert b.client.get("/api/auth/serverchan").json()["available"] is False
+    assert b.client.get("/api/auth/webhook").json()["available"] is False
+
+    logs = b.rows(
+        "SELECT detail FROM operation_logs WHERE action = ? ORDER BY id DESC LIMIT 1",
+        "修改消息通知设置",
+    )
+    assert logs and "邮件通知全局开关" in logs[0][0]
+
+    # 全局配置接口里仍能看到这一组（供 runtime_config 统一管理），前端全局配置页会跳过它
+    config = b.client.get("/api/admin/ops/config").json()
+    assert "消息通知" in config["groups"]
+    assert any(f["key"] == "notify_email_enabled" for f in config["fields"])
+
+
+def test_global_webhook_and_domain_whitelist_validation(b):
+    r = _save(b, webhook_domains="bad_domain")
+    assert r.status_code == 400
+    assert "域名白名单" in r.json()["detail"]
+
+    r = _save(b, webhook_domains="Example.com, *.foo.org")
+    assert r.status_code == 200, r.text
+    assert r.json()["webhook"]["domains"] == "example.com\nfoo.org"
+
+    # 白名单已配置，不在名单内的全局 webhook 地址应被拒绝
+    r = _save(
+        b, webhook_domains="example.com",
+        global_webhook_url="https://1.1.1.1/hook",
+    )
+    assert r.status_code == 400
+    assert "全局 Webhook 地址不可用" in r.json()["detail"]
+
+    # 清空白名单后允许公网 https IP；模板允许新增占位符
+    template = '{"name":"{{name}}","no":"{{student_no}}","phone":"{{phone}}","email":"{{email}}","qq":"{{qq}}","title":"{{title}}"}'
+    r = _save(
+        b, webhook_domains="", global_webhook_url="https://1.1.1.1/hook",
+        global_webhook_template=template,
+    )
+    assert r.status_code == 200, r.text
+    webhook = r.json()["webhook"]
+    assert webhook["global_url"] == "https://1.1.1.1/hook"
+    assert webhook["global_template"] == template
+
+    r = _save(b, global_webhook_url="http://1.1.1.1/hook")
+    assert r.status_code == 400
+    assert "https://" in r.json()["detail"]
+
+    r = _save(b, global_webhook_template="[]")
+    assert r.status_code == 400
+    assert "全局 Webhook 模板" in r.json()["detail"]
+
+    r = _save(b, global_webhook_template="{bad json")
+    assert r.status_code == 400
+    assert "全局 Webhook 模板" in r.json()["detail"]
+
+
+def test_email_force_and_revoke_all_browser_subscriptions(b):
+    b.run("UPDATE users SET notify_email_enabled = 1 WHERE student_no = ?", ADMIN_NO)
+    data = _settings(b)
+    assert data["email"]["enabled_users"] == 1
+
+    r = b.client.post(
+        "/api/admin/notify-settings/email/force", json={"enabled": True},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["affected"] == 2
+    assert _settings(b)["email"]["enabled_users"] == 2
+    rows = b.rows("SELECT notify_email_enabled FROM users WHERE is_bootstrap = 0")
+    assert all(bool(row[0]) for row in rows)
+
+    r = b.client.post(
+        "/api/admin/notify-settings/email/force", json={"enabled": False},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["affected"] == 2
+    assert _settings(b)["email"]["enabled_users"] == 0
+    rows = b.rows("SELECT notify_email_enabled FROM users WHERE is_bootstrap = 0")
+    assert not any(bool(row[0]) for row in rows)
+
+    for student_no, endpoint in [
+        (ADMIN_NO, "https://push.example.com/a"),
+        (ADMIN_NO, "https://push.example.com/b"),
+        (STUDENT_NO, "https://push.example.com/c"),
+    ]:
+        b.run(
+            "INSERT INTO push_subscriptions (student_no, endpoint, p256dh, auth) VALUES (?, ?, ?, ?)",
+            student_no, endpoint, "p256dh", "auth",
+        )
+    browser = _settings(b)["browser"]
+    assert browser == {"enabled_users": 2, "subscriptions": 3, "total_users": 2}
+
+    r = b.client.post("/api/admin/notify-settings/webpush/revoke-all")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["affected"] == 3 and body["users"] == 2
+    assert b.rows("SELECT COUNT(*) FROM push_subscriptions")[0][0] == 0
+    assert _settings(b)["browser"] == {
+        "enabled_users": 0, "subscriptions": 0, "total_users": 2,
+    }
+    logs = b.rows(
+        "SELECT detail FROM operation_logs WHERE action = ? ORDER BY id DESC LIMIT 1",
+        "吊销全部浏览器通知订阅",
+    )
+    assert logs and "删除 3 条订阅" in logs[0][0]
+
+
+def test_user_channel_settings_and_webhook_headers(b):
+    # PushPlus
+    assert b.client.get("/api/auth/pushplus").json() == {
+        "token": "", "available": True,
+    }
+    assert b.client.put("/api/auth/pushplus", json={"token": "short"}).status_code == 400
+    r = b.client.put("/api/auth/pushplus", json={"token": "pushplus-token-12345"})
+    assert r.status_code == 200, r.text
+    assert b.client.get("/api/auth/pushplus").json()["token"] == "pushplus-token-12345"
+    assert b.rows(
+        "SELECT pushplus_token FROM users WHERE student_no = ?", ADMIN_NO,
+    )[0][0] == "pushplus-token-12345"
+    r = b.client.put("/api/auth/pushplus", json={"token": ""})
+    assert r.status_code == 200 and "解除" in r.json()["message"]
+    assert b.client.get("/api/auth/pushplus").json()["token"] == ""
+
+    # Server酱（Turbo）
+    assert b.client.get("/api/auth/serverchan").json() == {
+        "token": "", "available": True,
+    }
+    assert b.client.put("/api/auth/serverchan", json={"token": "短"}).status_code == 400
+    r = b.client.put("/api/auth/serverchan", json={"token": "SCT123456Tabcdef"})
+    assert r.status_code == 200, r.text
+    assert b.client.get("/api/auth/serverchan").json()["token"] == "SCT123456Tabcdef"
+    b.client.put("/api/auth/serverchan", json={"token": ""})
+    assert b.client.get("/api/auth/serverchan").json()["token"] == ""
+
+    # Webhook 自定义请求头 + 新占位符
+    headers = '{"Authorization": "Bearer abc", "X-Test": "1"}'
+    template = '{"who":"{{name}}","qq":"{{qq}}","title":"{{title}}"}'
+    r = b.client.put("/api/auth/webhook", json={
+        "url": "", "template": "", "headers": headers, "enabled": False,
+    })
+    assert r.status_code == 200, r.text
+    data = b.client.get("/api/auth/webhook").json()
+    assert data["headers"] == headers
+    assert data["available"] is True
+    assert b.rows(
+        "SELECT webhook_headers FROM users WHERE student_no = ?", ADMIN_NO,
+    )[0][0] == headers
+
+    for bad in [
+        '{"Host": "evil.example"}',
+        '{"Content-Type": "text/plain"}',
+        '{"X-Test": "a\\r\\nb"}',
+        '["not", "object"]',
+        '{"X-Test": 1}',
+    ]:
+        r = b.client.put("/api/auth/webhook", json={
+            "url": "", "template": "", "headers": bad, "enabled": False,
+        })
+        assert r.status_code == 400, f"请求头 {bad} 应被拒绝"
+
+    r = b.client.put("/api/auth/webhook", json={
+        "url": "https://1.1.1.1/hook", "template": template,
+        "headers": headers, "enabled": True,
+    })
+    assert r.status_code == 200, r.text
+    data = b.client.get("/api/auth/webhook").json()
+    assert data["url"] == "https://1.1.1.1/hook"
+    assert data["enabled"] is True
+
+    # 管理员配置域名白名单后，用户保存名单外地址应被拒绝
+    r = _save(b, webhook_domains="example.com")
+    assert r.status_code == 200, r.text
+    r = b.client.put("/api/auth/webhook", json={
+        "url": "https://1.1.1.1/hook", "template": template,
+        "headers": headers, "enabled": True,
+    })
+    assert r.status_code == 400
+    assert "白名单" in r.json()["detail"]
+
+
+def test_global_switches_block_test_endpoints(b):
+    # 先配置好各渠道的个人凭据（保存接口不受全局开关限制）
+    assert b.client.put("/api/auth/bark", json={"bark_key": "device-key-1"}).status_code == 200
+    assert b.client.put(
+        "/api/auth/pushplus", json={"token": "pushplus-token-12345"},
+    ).status_code == 200
+    assert b.client.put(
+        "/api/auth/serverchan", json={"token": "SCT123456Tabcdef"},
+    ).status_code == 200
+    assert b.client.put("/api/auth/webhook", json={
+        "url": "https://1.1.1.1/hook", "template": "", "headers": "", "enabled": True,
+    }).status_code == 200
+    assert b.client.put("/api/admin/ops/config", json={"values": {
+        "smtp_host": "smtp.example.com", "smtp_port": "465",
+        "smtp_security": "ssl", "smtp_user": "oa@example.com",
+        "smtp_password": "auth-code",
+    }}).status_code == 200
+
+    r = _save(
+        b,
+        email_enabled=False, bark_enabled=False, webhook_enabled=False,
+        pushplus_enabled=False, serverchan_enabled=False,
+    )
+    assert r.status_code == 200, r.text
+
+    for url, keyword in [
+        ("/api/auth/bark/test", "Bark"),
+        ("/api/auth/pushplus/test", "PushPlus"),
+        ("/api/auth/serverchan/test", "Server酱"),
+        ("/api/auth/webhook/test", "Webhook"),
+        ("/api/auth/email-notify/test", "邮件通知"),
+    ]:
+        r = b.client.post(url)
+        assert r.status_code == 400, f"{url}: {r.text}"
+        assert "管理员已关闭" in r.json()["detail"]
+        assert keyword in r.json()["detail"]

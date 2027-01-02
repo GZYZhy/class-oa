@@ -373,6 +373,26 @@ export function saveOpsConfig(values) {
   return request({ url: '/admin/ops/config', method: 'put', data: { values } })
 }
 
+/** 消息通知全局设置与各渠道开启人数统计（仅管理员） */
+export function getNotifySettings() {
+  return request({ url: '/admin/notify-settings', method: 'get' })
+}
+
+/** 保存消息通知全局设置（开关、域名白名单、全局 webhook） */
+export function saveNotifySettings(data) {
+  return request({ url: '/admin/notify-settings', method: 'put', data })
+}
+
+/** 强制开启或关闭所有人的邮件通知，data = { enabled } */
+export function forceEmailNotify(enabled) {
+  return request({ url: '/admin/notify-settings/email/force', method: 'post', data: { enabled } })
+}
+
+/** 一键吊销全部浏览器通知订阅 */
+export function revokeAllWebPush() {
+  return request({ url: '/admin/notify-settings/webpush/revoke-all', method: 'post' })
+}
+
 /**
  * 检查有没有新版本
  *

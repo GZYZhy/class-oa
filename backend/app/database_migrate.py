@@ -95,6 +95,8 @@ NEW_COLUMNS = [
     # 不然升级时会给已经配好地址的人一律盖上「关」，渠道当场静默停摆，
     # 而他那边只是发现收不到通知了、没有任何提示。见 _backfill_webhook_enabled
     ("users", "webhook_enabled", "BOOLEAN NOT NULL DEFAULT 0"),
+    # 自定义 webhook 请求头（JSON 对象字符串）。默认空串 = 不带额外头
+    ("users", "webhook_headers", "TEXT NOT NULL DEFAULT ''"),
     # ---------- 电子邮件渠道 ----------
     # notify_email 默认空串 = 回退用学生档案里的邮箱；开关默认 0 = 不开启。
     # 全班 36 人都有邮箱，默认打开等于上线当天给所有人发信，所以必须默认关
@@ -102,6 +104,9 @@ NEW_COLUMNS = [
     # QQ 镜像头像开关：默认关，补列时老账号行为和补列前一致（显示照片，不访问镜像）
     ("users", "qq_avatar_enabled", "BOOLEAN NOT NULL DEFAULT 0"),
     ("users", "notify_email_enabled", "BOOLEAN NOT NULL DEFAULT 0"),
+    # PushPlus / Server酱（Turbo）凭据：默认空串 = 未开启
+    ("users", "pushplus_token", "VARCHAR(128) NOT NULL DEFAULT ''"),
+    ("users", "serverchan_key", "VARCHAR(128) NOT NULL DEFAULT ''"),
     # ---------- 生日关怀的运行状态 ----------
     # 三列都可空 = 「从没跑过」，与「跑过、但当天没人过生日」区分开（那种是 0）。
     # 只用于页面上显示运行状态、不参与任何判断，所以老库补成 NULL 完全安全

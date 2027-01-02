@@ -20,7 +20,16 @@
           填了之后，本站的通知会以 POST 请求发到你填的地址。只有你自己清楚那是个什么服务时才填。
         </el-alert>
 
-        <el-form :model="form" label-width="100px" :disabled="busy">
+        <el-alert
+          v-if="!available"
+          type="info"
+          :closable="false"
+          show-icon
+          style="margin-bottom: 16px;"
+          title="管理员已暂时关闭 Webhook 通知功能，此渠道暂不可用"
+        />
+
+        <el-form :model="form" label-width="100px" :disabled="busy || !available">
           <el-form-item label="接收地址">
             <el-input
               v-model="form.url"
@@ -36,6 +45,17 @@
               :placeholder="defaultTemplate"
             />
           </el-form-item>
+          <el-form-item label="请求头">
+            <el-input
+              v-model="form.headers"
+              type="textarea"
+              :rows="4"
+              placeholder='{"Authorization": "Bearer xxx"}'
+            />
+            <span class="desc">
+              JSON 键值对，值只能使用可见 ASCII 字符；Host、Content-Type 等系统请求头不可自定义。
+            </span>
+          </el-form-item>
           <el-form-item label="开启通知">
             <el-switch v-model="form.enabled" />
             <span class="desc" style="margin-left: 12px;">打开后才会往这个地址发</span>
@@ -44,14 +64,14 @@
 
         <div class="hint-note" v-pre>
           模板是一段 JSON。里面可以写 {{title}}、{{content}}、{{page}}、{{time}}
-          四个占位符，发送时会被替换成通知的标题、正文、站内链接和时间。
-          清空则用默认模板（就是上面输入框里灰字显示的那份），那种写法可以直接贴到
-          企业微信 / 钉钉 / 飞书机器人里。
+          四个通知占位符，还可以写 {{name}}、{{student_no}}、{{phone}}、{{email}}、{{qq}}
+          读取你的档案信息。清空则用默认模板（就是上面输入框里灰字显示的那份），
+          那种写法可以直接贴到企业微信 / 钉钉 / 飞书机器人里。
         </div>
 
         <div class="actions">
-          <el-button size="small" :loading="testing" @click="handleTest">发送测试</el-button>
-          <el-button type="primary" size="small" :loading="saving" @click="handleSave">保存</el-button>
+          <el-button size="small" :disabled="!available" :loading="testing" @click="handleTest">发送测试</el-button>
+          <el-button type="primary" size="small" :disabled="!available" :loading="saving" @click="handleSave">保存</el-button>
         </div>
       </el-collapse-item>
     </el-collapse>
@@ -66,7 +86,7 @@ import { getWebhookSetting, saveWebhookSetting, testWebhook } from '@/api/notify
 // 空数组 = 全部收起。每次进页面都是折叠的，展开状态不记住是有意的：
 // 这东西不该成为「顺手点开看看」的入口。
 const active = ref([])
-const form = reactive({ url: '', template: '', enabled: false })
+const form = reactive({ url: '', template: '', headers: '', enabled: false })
 const defaultTemplate = ref('')
 // 库里已存的开关和地址，只用来显示标题右边那个状态角标，不参与提交
 // （提交一律用输入框里的值）。不用 form 里的值：那是用户正在编辑、还没保存的东西，
@@ -75,13 +95,17 @@ const saved = reactive({ url: '', enabled: false })
 const saving = ref(false)
 const testing = ref(false)
 const busy = ref(false)
+// 管理员可以在「运行维护 → 消息通知」里全局停用 Webhook
+const available = ref(true)
 
 async function load() {
   try {
     const data = await getWebhookSetting()
     form.url = data.url || ''
     form.template = data.template || ''
+    form.headers = data.headers || ''
     form.enabled = !!data.enabled
+    available.value = data.available !== false
     defaultTemplate.value = data.default_template || ''
     saved.url = data.url || ''
     saved.enabled = !!data.enabled
@@ -95,7 +119,7 @@ async function doSave() {
   // 没填地址就没有「开着」的意义，后端保存时也是这么归一的（见 set_webhook）。
   // 这里跟着算一遍，免得保存完开关还亮着、库里其实已经是关的了
   const enabled = form.enabled && !!form.url.trim()
-  const res = await saveWebhookSetting(form.url.trim(), form.template, enabled)
+  const res = await saveWebhookSetting(form.url.trim(), form.template, enabled, form.headers.trim())
   form.enabled = enabled
   saved.url = form.url.trim()
   saved.enabled = enabled

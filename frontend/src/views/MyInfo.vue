@@ -469,7 +469,7 @@
                 <!-- ==================== 后加的渠道 ====================
                      整块藏在 newChannelsAvailable 后面：新前端配旧后端时这几个接口是 404，
                      与其给用户看半截能用、点一下报错的界面，不如不显示（见 fetchAccountData）。
-                     顺序是「浏览器通知 → 邮件 → Bark → Webhook → 天气提醒」：由简到繁，最常用的在前。
+                     顺序是「浏览器通知 → 邮件 → Bark → Webhook → PushPlus → Server酱 → 天气提醒」：由简到繁，最常用的在前。
                      每个渠道是一张**独立折叠卡**（默认全收起），不再用分割线串成一条 -->
 
                 <EmailNotifySetting
@@ -482,9 +482,18 @@
                   name="bark"
                   title="Bark 推送"
                   sub="在手机安装 Bark App，填入设备 ID"
-                  :badge="savedBarkKey ? '已绑定' : '未绑定'"
-                  :badge-off="!savedBarkKey"
+                  :badge="!barkAvailable ? '已停用' : savedBarkKey ? '已绑定' : '未绑定'"
+                  :badge-off="!barkAvailable || !savedBarkKey"
                 >
+
+                  <el-alert
+                    v-if="!barkAvailable"
+                    type="info"
+                    :closable="false"
+                    show-icon
+                    style="margin-bottom: 16px;"
+                    title="管理员已暂时关闭 Bark 推送功能，暂不可用"
+                  />
 
                   <el-alert type="info" :closable="false" show-icon style="margin-bottom: 16px;">
                     <template #title>怎么拿到设备 ID</template>
@@ -492,7 +501,7 @@
                     复制粘贴到下面即可（粘整条链接也行，会自动识别）。
                   </el-alert>
 
-                  <el-form :model="barkForm" label-width="100px">
+                  <el-form :model="barkForm" label-width="100px" :disabled="!barkAvailable || barkSaving || barkTesting">
                     <el-form-item label="设备 ID">
                       <el-input
                         v-model="barkForm.bark_key"
@@ -510,9 +519,9 @@
                   </el-form>
 
                   <div class="actions">
-                    <el-button size="small" :loading="barkTesting" @click="handleBarkTest">发送测试推送</el-button>
-                    <el-button type="primary" size="small" :loading="barkSaving" @click="handleBarkSave">保存</el-button>
-                    <el-button v-if="savedBarkKey" link type="danger" size="small" @click="handleBarkUnbind">
+                    <el-button size="small" :disabled="!barkAvailable" :loading="barkTesting" @click="handleBarkTest">发送测试推送</el-button>
+                    <el-button type="primary" size="small" :disabled="!barkAvailable" :loading="barkSaving" @click="handleBarkSave">保存</el-button>
+                    <el-button v-if="savedBarkKey" link type="danger" size="small" :disabled="!barkAvailable" @click="handleBarkUnbind">
                       解除绑定
                     </el-button>
                   </div>
@@ -521,6 +530,28 @@
                 <WebhookSetting
                   v-if="newChannelsAvailable"
                   class="notify-channel"
+                />
+
+                <TokenNotifySetting
+                  v-if="newChannelsAvailable"
+                  class="notify-channel"
+                  channel="pushplus"
+                  title="PushPlus 推送"
+                  sub="微信扫码登录 PushPlus，填入 Token 即可推送到微信"
+                  token-label="Token"
+                  placeholder="从 PushPlus 官网复制的 Token"
+                  hint="在 PushPlus 官网（pushplus.plus）微信扫码登录后，复制「一对一推送」的 Token 填到这里。保存后本站通知会推送到你的微信。"
+                />
+
+                <TokenNotifySetting
+                  v-if="newChannelsAvailable"
+                  class="notify-channel"
+                  channel="serverchan"
+                  title="Server酱（Turbo）"
+                  sub="微信扫码登录 Server酱，填入 SendKey 即可推送到微信"
+                  token-label="SendKey"
+                  placeholder="从 Server酱控制台复制的 SendKey"
+                  hint="在 Server酱（sct.ftqq.com）微信扫码登录后，复制 Turbo 版 SendKey 填到这里。保存后本站通知会推送到你的微信。"
                 />
 
                 <!-- 天气提醒：和上面的推送渠道是两件事 —— 上面决定「发到哪」，
@@ -768,6 +799,7 @@ import { getMyGrades } from '@/api/grade'
 import { getMyAttendance } from '@/api/attendance'
 import { getWebhookSetting } from '@/api/notifyChannels'
 import WebhookSetting from '@/components/WebhookSetting.vue'
+import TokenNotifySetting from '@/components/TokenNotifySetting.vue'
 import WeatherNotifySetting from '@/components/WeatherNotifySetting.vue'
 import NotifyChannelPanel from '@/components/NotifyChannelPanel.vue'
 import SignaturePadDialog from '@/components/SignaturePadDialog.vue'
@@ -897,6 +929,8 @@ const vapidKey = ref('')
 const barkSaving = ref(false)
 const barkTesting = ref(false)
 const savedBarkKey = ref('')
+// 管理员在「运行维护 → 消息通知」里的 Bark 全局开关
+const barkAvailable = ref(true)
 const barkForm = reactive({ bark_key: '', auto_read: false })
 
 // 后端有没有自定义 webhook / 邮件这两个渠道的接口。探测失败（旧后端 404）就整块不显示
@@ -1518,6 +1552,7 @@ async function fetchAccountData() {
   try {
     const data = await getBarkSetting()
     savedBarkKey.value = data.bark_key || ''
+    barkAvailable.value = data.available !== false
     barkForm.bark_key = savedBarkKey.value
     barkForm.auto_read = !!data.auto_read
   } catch (e) {

@@ -55,6 +55,12 @@ class User(Base):
         Text, nullable=False, default="", server_default=text("('')"),
         comment="webhook 请求体模板（JSON 对象），空表示用默认模板",
     )
+    # 自定义请求头（JSON 对象字符串）。发送前由 webhook_service 解析并做防注入校验，
+    # 只允许普通业务头；Host / Content-Length / Connection 等由程序控制的头会被拒绝
+    webhook_headers = Column(
+        Text, nullable=False, default="", server_default=text("('')"),
+        comment="webhook 自定义请求头（JSON 对象），空表示不带额外请求头",
+    )
     # webhook 渠道开关。默认关闭：这是给懂行的人用的渠道，不该有人稀里糊涂就开了。
     # 和 email 那边同一条约定：**开关决定发不发，地址决定发到哪**。
     # 区别是 webhook 没有「档案邮箱」那种回退地址，所以地址空时开关没有意义 ——
@@ -76,6 +82,17 @@ class User(Base):
     notify_email_enabled = Column(
         Boolean, nullable=False, default=False, server_default=text("0"),
         comment="是否接收通知邮件",
+    )
+    # ---------- PushPlus / Server酱（Turbo）渠道 ----------
+    # 两者都是「填了 token 就是开启」的极简渠道，空串表示未配置/关闭。
+    # Token 属于个人凭据，只通过本人登录后的设置接口读写，列表接口不返回
+    pushplus_token = Column(
+        String(128), nullable=False, default="", server_default=text("''"),
+        comment="PushPlus token，空 = 未开启",
+    )
+    serverchan_key = Column(
+        String(128), nullable=False, default="", server_default=text("''"),
+        comment="Server酱（Turbo）SendKey，空 = 未开启",
     )
     # ---------- 以下几列仅域外账号用 ----------
     # 展示用户名：同时用作姓名、水印名、日志操作人、通知/公告发布人。

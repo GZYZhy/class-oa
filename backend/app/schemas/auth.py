@@ -161,11 +161,18 @@ class WebhookSettingRequest(BaseModel):
     # 不加 max_length：长度上限由 webhook_service.MAX_TEMPLATE_LEN 一处管，
     # 那边给的是「模板太长了，请控制在 N 个字符以内」这种能看懂的话
     template: str = Field("", description="请求体 JSON 模板；空 = 用内置默认模板")
+    # 自定义请求头（JSON 对象字符串）。安全校验在接口层做，失败返回可直接展示的中文原因
+    headers: str = Field("", description="自定义请求头 JSON 对象；空 = 不带额外请求头")
     # 三态，别改成 bool：开关是后加的，而 webhook 渠道**已经在线上了** ——
     # 浏览器里缓存的旧前端 PUT 过来时是不带这个字段的，若默认 False，用户
     # 什么都不改、只点一下「保存」，正在收通知的 webhook 就被静默关掉了。
     # None 表示「旧前端没传」，接口那边按老规则（有地址就是开着）处理
     enabled: Optional[bool] = Field(None, description="是否往这个地址发通知；不传 = 沿用旧规则")
+
+
+class NotifyTokenRequest(BaseModel):
+    """PushPlus / Server酱（Turbo）的凭据保存请求；传空串表示解除绑定"""
+    token: str = Field("", max_length=128, description="PushPlus Token 或 Server酱 SendKey；空 = 解除绑定")
 
 
 class QqAvatarSettingRequest(BaseModel):

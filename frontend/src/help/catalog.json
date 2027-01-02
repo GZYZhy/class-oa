@@ -488,6 +488,15 @@
     ]
   },
   {
+    "id": "admin-notify",
+    "group": "运行维护",
+    "title": "消息通知",
+    "route": "/admin-ops",
+    "tabs": [
+      "消息通知"
+    ]
+  },
+  {
     "id": "admin-ops",
     "group": "运行维护",
     "title": "全局配置",

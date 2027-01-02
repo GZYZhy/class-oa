@@ -6,8 +6,8 @@
       <el-collapse-item name="email">
         <template #title>
           <span class="collapse-title">电子邮件通知</span>
-          <span class="collapse-badge" :class="{ off: !smtpEnabled || !form.enabled }">
-            {{ !smtpEnabled ? '不可用' : form.enabled ? '已开启' : '未开启' }}
+          <span class="collapse-badge" :class="{ off: !usable || !form.enabled }">
+            {{ !smtpEnabled ? '不可用' : !notifyEnabled ? '已停用' : form.enabled ? '已开启' : '未开启' }}
           </span>
         </template>
 
@@ -20,7 +20,12 @@
           等管理员配好之后，这里的开关会自动变成可用的，你到时再打开就行。
         </el-alert>
 
-        <el-form :model="form" label-width="100px" :disabled="!smtpEnabled || busy">
+        <el-alert v-if="smtpEnabled && !notifyEnabled" type="info" :closable="false" show-icon style="margin-bottom: 16px;">
+          <template #title>管理员已暂时关闭邮件通知功能，此渠道暂不可用</template>
+          重新开启后，你之前的设置会自动恢复。
+        </el-alert>
+
+        <el-form :model="form" label-width="100px" :disabled="!usable || busy">
           <el-form-item label="接收邮箱">
             <el-input v-model="form.email" :placeholder="emailPlaceholder" clearable />
           </el-form-item>
@@ -31,10 +36,10 @@
         </el-form>
 
         <div class="actions">
-          <el-button size="small" :disabled="!smtpEnabled" :loading="testing" @click="handleTest">
+          <el-button size="small" :disabled="!usable" :loading="testing" @click="handleTest">
             发送测试
           </el-button>
-          <el-button type="primary" size="small" :disabled="!smtpEnabled" :loading="saving" @click="handleSave">
+          <el-button type="primary" size="small" :disabled="!usable" :loading="saving" @click="handleSave">
             保存
           </el-button>
         </div>
@@ -58,6 +63,9 @@ const form = reactive({ email: '', enabled: false })
 // 学生档案里**可用**的邮箱，留空时回退到它。域外账号没有档案，后端回空串
 const defaultEmail = ref('')
 const smtpEnabled = ref(false)
+// 管理员在「运行维护 → 消息通知」里的邮件全局开关
+const notifyEnabled = ref(true)
+const usable = computed(() => smtpEnabled.value && notifyEnabled.value)
 const saving = ref(false)
 const testing = ref(false)
 const busy = ref(false)
@@ -78,6 +86,7 @@ async function load() {
     form.enabled = !!data.enabled
     defaultEmail.value = data.default_email || ''
     smtpEnabled.value = !!data.smtp_enabled
+    notifyEnabled.value = data.available !== false
   } catch (e) {
     ElMessage.error(e?.response?.data?.detail || '读取邮件通知设置失败')
   }

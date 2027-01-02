@@ -1,6 +1,6 @@
 # API · 系统管理
 
-[返回 API 总览](api) · 43 个接口。访问条件来自依赖声明，额外数据范围和状态限制见接口说明。
+[返回 API 总览](api) · 47 个接口。访问条件来自依赖声明，额外数据范围和状态限制见接口说明。
 
 ## 账号列表
 
@@ -1540,6 +1540,183 @@ PUT /api/admin/ops/config
 | --- | --- | --- | --- |
 | `message` | string | 是 | — |
 | `changed` | string[] | 是 | — |
+
+[通用认证与错误处理](api)
+
+---
+
+## 消息通知全局设置与统计（仅管理员）
+
+```http
+GET /api/admin/notify-settings
+```
+
+**访问条件：** 管理员
+
+### 响应
+
+**200 · 成功**
+
+媒体类型：`application/json`；模型：`NotifySettingsResponse`。
+
+| 字段路径 | 类型 | 必需 | 说明 / 约束 |
+| --- | --- | --- | --- |
+| `email` | NotifyEmailStats | 是 | — |
+| `email.enabled` | boolean | 是 | — |
+| `email.enabled_users` | integer | 是 | — |
+| `email.total_users` | integer | 是 | — |
+| `email.smtp_enabled` | boolean | 否 | 默认：`false` |
+| `bark` | NotifyChannelStats | 是 | — |
+| `bark.enabled` | boolean | 是 | — |
+| `bark.enabled_users` | integer | 是 | — |
+| `bark.total_users` | integer | 是 | — |
+| `webhook` | NotifyWebhookStats | 是 | — |
+| `webhook.enabled` | boolean | 是 | — |
+| `webhook.enabled_users` | integer | 是 | — |
+| `webhook.total_users` | integer | 是 | — |
+| `webhook.domains` | string | 否 | 默认：`""` |
+| `webhook.global_url` | string | 否 | 默认：`""` |
+| `webhook.global_template` | string | 否 | 默认：`""` |
+| `webhook.default_global_template` | string | 否 | 默认：`""` |
+| `webhook.placeholders` | string[] | 否 | — |
+| `pushplus` | NotifyChannelStats | 是 | — |
+| `pushplus.enabled` | boolean | 是 | — |
+| `pushplus.enabled_users` | integer | 是 | — |
+| `pushplus.total_users` | integer | 是 | — |
+| `serverchan` | NotifyChannelStats | 是 | — |
+| `serverchan.enabled` | boolean | 是 | — |
+| `serverchan.enabled_users` | integer | 是 | — |
+| `serverchan.total_users` | integer | 是 | — |
+| `browser` | NotifyBrowserStats | 是 | — |
+| `browser.enabled_users` | integer | 是 | — |
+| `browser.subscriptions` | integer | 是 | — |
+| `browser.total_users` | integer | 是 | — |
+
+[通用认证与错误处理](api)
+
+---
+
+## 保存消息通知全局设置（仅管理员）
+
+```http
+PUT /api/admin/notify-settings
+```
+
+**访问条件：** 管理员
+
+### 请求体
+
+媒体类型：`application/json`；请求体必填。
+
+模型：`NotifySettingsUpdate`。表中嵌套字段的必需性以所属对象存在为前提。
+
+| 字段路径 | 类型 | 必需 | 说明 / 约束 |
+| --- | --- | --- | --- |
+| `email_enabled` | boolean | 否 | 默认：`true` |
+| `bark_enabled` | boolean | 否 | 默认：`true` |
+| `webhook_enabled` | boolean | 否 | 默认：`true` |
+| `pushplus_enabled` | boolean | 否 | 默认：`true` |
+| `serverchan_enabled` | boolean | 否 | 默认：`true` |
+| `webhook_domains` | string | 否 | 默认：`""` |
+| `global_webhook_url` | string | 否 | 默认：`""` |
+| `global_webhook_template` | string | 否 | 默认：`""` |
+
+### 响应
+
+**200 · 成功**
+
+媒体类型：`application/json`；模型：`NotifySettingsResponse`。
+
+| 字段路径 | 类型 | 必需 | 说明 / 约束 |
+| --- | --- | --- | --- |
+| `email` | NotifyEmailStats | 是 | — |
+| `email.enabled` | boolean | 是 | — |
+| `email.enabled_users` | integer | 是 | — |
+| `email.total_users` | integer | 是 | — |
+| `email.smtp_enabled` | boolean | 否 | 默认：`false` |
+| `bark` | NotifyChannelStats | 是 | — |
+| `bark.enabled` | boolean | 是 | — |
+| `bark.enabled_users` | integer | 是 | — |
+| `bark.total_users` | integer | 是 | — |
+| `webhook` | NotifyWebhookStats | 是 | — |
+| `webhook.enabled` | boolean | 是 | — |
+| `webhook.enabled_users` | integer | 是 | — |
+| `webhook.total_users` | integer | 是 | — |
+| `webhook.domains` | string | 否 | 默认：`""` |
+| `webhook.global_url` | string | 否 | 默认：`""` |
+| `webhook.global_template` | string | 否 | 默认：`""` |
+| `webhook.default_global_template` | string | 否 | 默认：`""` |
+| `webhook.placeholders` | string[] | 否 | — |
+| `pushplus` | NotifyChannelStats | 是 | — |
+| `pushplus.enabled` | boolean | 是 | — |
+| `pushplus.enabled_users` | integer | 是 | — |
+| `pushplus.total_users` | integer | 是 | — |
+| `serverchan` | NotifyChannelStats | 是 | — |
+| `serverchan.enabled` | boolean | 是 | — |
+| `serverchan.enabled_users` | integer | 是 | — |
+| `serverchan.total_users` | integer | 是 | — |
+| `browser` | NotifyBrowserStats | 是 | — |
+| `browser.enabled_users` | integer | 是 | — |
+| `browser.subscriptions` | integer | 是 | — |
+| `browser.total_users` | integer | 是 | — |
+
+[通用认证与错误处理](api)
+
+---
+
+## 强制开启或关闭所有人的邮件通知（仅管理员）
+
+```http
+POST /api/admin/notify-settings/email/force
+```
+
+**访问条件：** 管理员
+
+### 请求体
+
+媒体类型：`application/json`；请求体必填。
+
+模型：`EmailForceRequest`。表中嵌套字段的必需性以所属对象存在为前提。
+
+| 字段路径 | 类型 | 必需 | 说明 / 约束 |
+| --- | --- | --- | --- |
+| `enabled` | boolean | 是 | — |
+
+### 响应
+
+**200 · 成功**
+
+媒体类型：`application/json`；模型：`NotifyActionResponse`。
+
+| 字段路径 | 类型 | 必需 | 说明 / 约束 |
+| --- | --- | --- | --- |
+| `message` | string | 是 | — |
+| `affected` | integer | 否 | 默认：`0` |
+| `users` | integer | 否 | 默认：`0` |
+
+[通用认证与错误处理](api)
+
+---
+
+## 吊销全部浏览器通知订阅（仅管理员）
+
+```http
+POST /api/admin/notify-settings/webpush/revoke-all
+```
+
+**访问条件：** 管理员
+
+### 响应
+
+**200 · 成功**
+
+媒体类型：`application/json`；模型：`NotifyActionResponse`。
+
+| 字段路径 | 类型 | 必需 | 说明 / 约束 |
+| --- | --- | --- | --- |
+| `message` | string | 是 | — |
+| `affected` | integer | 否 | 默认：`0` |
+| `users` | integer | 否 | 默认：`0` |
 
 [通用认证与错误处理](api)
 

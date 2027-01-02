@@ -67,3 +67,59 @@ class UpdateCheckResponse(BaseModel):
     cached: bool = False
     error: str = ""
     """unreachable = 查不到（静默，不弹错误）"""
+
+
+class NotifyChannelStats(BaseModel):
+    """单个通知渠道的全局开关与开启人数统计"""
+    enabled: bool
+    enabled_users: int
+    total_users: int
+
+
+class NotifyEmailStats(NotifyChannelStats):
+    smtp_enabled: bool = False
+
+
+class NotifyBrowserStats(BaseModel):
+    """浏览器通知没有全局开关，只统计开启人数和吊销全部"""
+    enabled_users: int
+    subscriptions: int
+    total_users: int
+
+
+class NotifyWebhookStats(NotifyChannelStats):
+    domains: str = ""
+    global_url: str = ""
+    global_template: str = ""
+    default_global_template: str = ""
+    placeholders: list[str] = Field(default_factory=list)
+
+
+class NotifySettingsResponse(BaseModel):
+    email: NotifyEmailStats
+    bark: NotifyChannelStats
+    webhook: NotifyWebhookStats
+    pushplus: NotifyChannelStats
+    serverchan: NotifyChannelStats
+    browser: NotifyBrowserStats
+
+
+class NotifySettingsUpdate(BaseModel):
+    email_enabled: bool = True
+    bark_enabled: bool = True
+    webhook_enabled: bool = True
+    pushplus_enabled: bool = True
+    serverchan_enabled: bool = True
+    webhook_domains: str = ""
+    global_webhook_url: str = ""
+    global_webhook_template: str = ""
+
+
+class EmailForceRequest(BaseModel):
+    enabled: bool
+
+
+class NotifyActionResponse(BaseModel):
+    message: str
+    affected: int = 0
+    users: int = 0

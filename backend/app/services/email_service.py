@@ -72,6 +72,10 @@ def _address_rows(
     exclude_no: str | None = None,
 ) -> list[tuple[str, str]]:
     """查 (学号, 邮箱) 对，保留每个账号一行（同一地址可能对应多人）"""
+    # 全局邮件通知开关关闭或 SMTP 未配置时，通知收件人查询直接短路；
+    # 注意只影响通知发送，不影响登录验证码等直接调用 push() 的邮件
+    if not settings.notify_email_enabled or not smtp_enabled():
+        return []
     query = (
         db.query(User.student_no, User.notify_email, Student.email)
         .outerjoin(Student, Student.student_no == User.student_no)

@@ -26,7 +26,7 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 
 from ..config import settings
-from ..models import User
+from ..models import Student, User
 from ..utils.notify_text import BODY_LIMIT, TITLE_LIMIT, clip
 from ..utils.url_guard import is_allowed_webhook_url
 
@@ -40,9 +40,33 @@ BUDGET = 20
 MAX_TARGETS = 100
 # 模板长度上限。给足空间写嵌套结构，同时挡住「把整个文件塞进这个字段」
 MAX_TEMPLATE_LEN = 4000
+# 自定义请求头的限制：数量、单条长度、整体 JSON 长度，防止构造超大请求头
+MAX_HEADERS = 20
+MAX_HEADER_NAME_LEN = 64
+MAX_HEADER_VALUE_LEN = 1024
+MAX_HEADERS_TEXT_LEN = 8000
+# 全局 webhook 是给每个收件人各发一次，上限比个人 webhook 宽一些
+MAX_GLOBAL_TARGETS = 200
 
-# 模板里认的占位符。只认这 4 个，**值全部由服务端生成，绝不接受用户模板传变量值**
-_PLACEHOLDER = re.compile(r"\{\{(title|content|page|time)\}\}")
+# 以下请求头由程序控制或属于逐跳头，用户自定义会破坏请求语义甚至有注入风险，直接禁止。
+# proxy-* 另外按下面前缀再拦一层
+_FORBIDDEN_HEADERS = frozenset({
+    "host", "content-length", "content-type", "transfer-encoding",
+    "connection", "keep-alive", "upgrade", "expect", "te", "trailer",
+    "proxy-authorization", "proxy-authenticate", "proxy-connection",
+})
+# RFC 7230 token 字符集，排除冒号、空白和逗号等分隔符
+_HEADER_NAME = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
+# 值只允许可见 ASCII + 空格（不含控制字符与换行），避免 CRLF 注入和编码问题
+_HEADER_VALUE = re.compile(r"^[\x20-\x7e]*$")
+
+# 模板里认的占位符。**值全部由服务端生成，绝不接受用户模板传变量值**。
+# 后五项是收件人档案里的信息，主要给全局 webhook 使用，个人 webhook 同样可用
+PLACEHOLDER_KEYS = (
+    "title", "content", "page", "time",
+    "name", "student_no", "phone", "email", "qq",
+)
+_PLACEHOLDER = re.compile(r"\{\{(" + "|".join(PLACEHOLDER_KEYS) + r")\}\}")
 
 # 没填模板时用的默认结构。挑这四个键是因为企微/钉钉/飞书/Slack 的群机器人
 # 都能靠改键名对上（飞书 msg_type+content.text、钉钉 msgtype+text.content、
@@ -55,6 +79,22 @@ DEFAULT_TEMPLATE = {
 }
 # 给前端当 placeholder / 说明用，和上面必须同一份，别在两处各写一遍
 DEFAULT_TEMPLATE_TEXT = json.dumps(DEFAULT_TEMPLATE, ensure_ascii=False, indent=2)
+
+# 全局 webhook 的默认模板：除了通知本身，还把收件人的档案信息一起带上
+DEFAULT_GLOBAL_TEMPLATE = {
+    "title": "{{title}}",
+    "content": "{{content}}",
+    "page": "{{page}}",
+    "time": "{{time}}",
+    "student": {
+        "name": "{{name}}",
+        "student_no": "{{student_no}}",
+        "phone": "{{phone}}",
+        "email": "{{email}}",
+        "qq": "{{qq}}",
+    },
+}
+DEFAULT_GLOBAL_TEMPLATE_TEXT = json.dumps(DEFAULT_GLOBAL_TEMPLATE, ensure_ascii=False, indent=2)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -85,6 +125,78 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _OPENER = urllib.request.build_opener(_NoRedirect, urllib.request.ProxyHandler({}))
 
 
+def parse_headers(text: str) -> dict[str, str]:
+    """解析并校验用户填写的自定义请求头（JSON 对象）
+
+    安全约束：键必须是合法 HTTP 头名称，值只能是可见 ASCII（不含 CR/LF/控制字符），
+    禁止 Host / Content-Length / Transfer-Encoding / Connection 等由程序控制的头，
+    限制条目数、单条长度和总长度。校验失败抛 ValueError（中文原因可直接展示）。
+    """
+    raw = (text or "").strip()
+    if not raw:
+        return {}
+    if len(raw) > MAX_HEADERS_TEXT_LEN:
+        raise ValueError(f"请求头内容太长了，请控制在 {MAX_HEADERS_TEXT_LEN} 个字符以内")
+    if raw.startswith("["):
+        raise ValueError("请求头必须是一个 JSON 对象（用一对花括号包起来）")
+    try:
+        parsed = json.loads(raw)
+    except ValueError as exc:
+        raise ValueError(f"请求头不是合法的 JSON：{exc}")
+    if not isinstance(parsed, dict):
+        raise ValueError("请求头必须是一个 JSON 对象（用一对花括号包起来）")
+    if len(parsed) > MAX_HEADERS:
+        raise ValueError(f"请求头最多只能填 {MAX_HEADERS} 项")
+
+    result: dict[str, str] = {}
+    seen: set[str] = set()
+    for raw_name, raw_value in parsed.items():
+        if not isinstance(raw_name, str) or not isinstance(raw_value, str):
+            raise ValueError("请求头必须是 JSON 对象，且每个键和值都必须是字符串")
+        name = raw_name.strip()
+        value = raw_value.strip()
+        if not name:
+            raise ValueError("请求头名称不能为空")
+        if len(name) > MAX_HEADER_NAME_LEN:
+            raise ValueError(f"请求头名称太长了：{name[:20]}…")
+        if not _HEADER_NAME.match(name):
+            raise ValueError(f"请求头名称格式不正确：{name}")
+        lower = name.lower()
+        if lower in _FORBIDDEN_HEADERS or lower.startswith("proxy-"):
+            raise ValueError(f"请求头 {name} 由系统控制，不能自定义")
+        if lower in seen:
+            raise ValueError(f"请求头重复（名称不区分大小写）：{name}")
+        if len(value) > MAX_HEADER_VALUE_LEN:
+            raise ValueError(f"请求头 {name} 的值太长了，请控制在 {MAX_HEADER_VALUE_LEN} 个字符以内")
+        if not _HEADER_VALUE.match(value):
+            raise ValueError(f"请求头 {name} 的值包含不允许的字符（只支持可见 ASCII 字符）")
+        seen.add(lower)
+        result[name] = value
+    return result
+
+
+def check_headers(text: str) -> str | None:
+    """校验请求头 JSON；返回错误原因，None 表示合法。空串合法（= 不带额外请求头）"""
+    try:
+        parse_headers(text)
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+
+def profile_context(
+    student_no: str, name: str = "", phone: str = "", email: str = "", qq: str = "",
+) -> dict[str, str]:
+    """收件人档案占位符的取值；所有值都由服务端从库里读出并经 clip 清洗"""
+    return {
+        "name": clip(name or "", 50),
+        "student_no": clip(student_no or "", 50),
+        "phone": clip(phone or "", 50),
+        "email": clip(email or "", 100),
+        "qq": clip(qq or "", 30),
+    }
+
+
 def webhook_targets(
     db: Session,
     roles: list[str] | None = None,
@@ -106,9 +218,19 @@ def webhook_targets(
     单独看开关会漏掉「开着但没地址」的空发；单独看地址会让用户没法在不丢掉
     地址和模板的情况下先停一阵子 —— 那正是加这个开关的原因。
     """
-    query = db.query(User.webhook_url, User.webhook_template).filter(
-        User.webhook_enabled.is_(True),
-        User.webhook_url.isnot(None), User.webhook_url != "",
+    if not settings.notify_webhook_enabled:
+        return []
+    query = (
+        db.query(
+            User.student_no, User.webhook_url, User.webhook_template,
+            User.webhook_headers, User.display_name,
+            Student.name, Student.phone, Student.email, Student.qq,
+        )
+        .outerjoin(Student, Student.student_no == User.student_no)
+        .filter(
+            User.webhook_enabled.is_(True),
+            User.webhook_url.isnot(None), User.webhook_url != "",
+        )
     )
     if roles:
         query = query.filter(User.role.in_(roles))
@@ -117,10 +239,22 @@ def webhook_targets(
     if exclude_no:
         query = query.filter(User.student_no != exclude_no)
 
-    targets = [
-        {"url": url.strip(), "template": parse_template(template)}
-        for url, template in query.all()
-    ]
+    targets = []
+    for (student_no, url, template, headers_text, display_name,
+         name, phone, email, qq) in query.all():
+        try:
+            headers = parse_headers(headers_text or "")
+        except ValueError:
+            # 保存时已校验；这里只兜底手动改库等异常情况，不让整条渠道失效
+            headers = {}
+        targets.append({
+            "url": (url or "").strip(),
+            "template": parse_template(template),
+            "headers": headers,
+            "context": profile_context(
+                student_no, name or display_name or "", phone, email, qq
+            ),
+        })
     if len(targets) > MAX_TARGETS:
         print(
             f"[Webhook] 收件人多于 {MAX_TARGETS} 个，只发前 {MAX_TARGETS} 个"
@@ -128,6 +262,53 @@ def webhook_targets(
             flush=True,
         )
     return targets[:MAX_TARGETS]
+
+
+def global_webhook_targets(db: Session, inbox: list[str]) -> list[dict]:
+    """给这次站内信的每个收件人生成全局 webhook 目标
+
+    域外账号（is_external=True）没有学生档案，按需求不请求全局 webhook；
+    其余收件人每人一条目标，模板占位符里的姓名/学号/手机号/邮箱/QQ 都取自学生表。
+    全局开关关闭、未配置地址或没有非域外收件人时返回空列表。
+    """
+    if not settings.notify_webhook_enabled:
+        return []
+    url = (settings.notify_global_webhook_url or "").strip()
+    if not url:
+        return []
+    numbers = list(dict.fromkeys(no for no in (inbox or []) if no))
+    if not numbers:
+        return []
+    template = _parse_template(settings.notify_global_webhook_template, DEFAULT_GLOBAL_TEMPLATE)
+    rows = (
+        db.query(
+            User.student_no, User.display_name, User.is_external,
+            Student.name, Student.phone, Student.email, Student.qq,
+        )
+        .outerjoin(Student, Student.student_no == User.student_no)
+        .filter(User.student_no.in_(numbers))
+        .all()
+    )
+    by_no = {row[0]: row for row in rows}
+    targets: list[dict] = []
+    for no in numbers:
+        row = by_no.get(no)
+        if row is None or bool(row[2]):
+            continue
+        _, display_name, _, name, phone, email, qq = row
+        targets.append({
+            "url": url,
+            "template": template,
+            "headers": {},
+            "context": profile_context(no, name or display_name or "", phone, email, qq),
+        })
+    if len(targets) > MAX_GLOBAL_TARGETS:
+        print(
+            f"[Webhook] 全局 Webhook 收件人多于 {MAX_GLOBAL_TARGETS} 个，只发前 "
+            f"{MAX_GLOBAL_TARGETS} 个（共 {len(targets)} 个）",
+            flush=True,
+        )
+    return targets[:MAX_GLOBAL_TARGETS]
 
 
 def push(
@@ -170,17 +351,24 @@ def _send(target: dict, title: str, body: str, page: str | None) -> bool:
     url = target["url"]
     host = _host_of(url)
 
-    allowed, reason = is_allowed_webhook_url(url)
+    allowed, reason = is_allowed_webhook_url(
+        url, domains=settings.notify_webhook_domains,
+    )
     if not allowed:
         print(f"[Webhook] 跳过 {host}：{reason}", flush=True)
         return False
 
-    payload = _render(target["template"], _context(title, body, page))
+    payload = _render(
+        target["template"],
+        _context(title, body, page, target.get("context")),
+    )
+    headers = {"Content-Type": "application/json; charset=utf-8"}
+    headers.update(target.get("headers") or {})
     try:
         request = urllib.request.Request(
             url,
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            headers={"Content-Type": "application/json; charset=utf-8"},
+            headers=headers,
             method="POST",
         )
         with _OPENER.open(request, timeout=TIMEOUT) as response:
@@ -225,17 +413,28 @@ def _host_of(url: str) -> str:
         return "?"
 
 
-def _context(title: str, body: str, page: str | None) -> dict[str, str]:
+def _context(
+    title: str, body: str, page: str | None, extra: dict[str, str] | None = None,
+) -> dict[str, str]:
     """模板占位符的取值。**全部由服务端生成，用户模板只能引用、不能定义**"""
     base = settings.public_base_url.rstrip("/")
-    return {
+    ctx = {
         "title": clip(title, TITLE_LIMIT),
         "content": clip(body, BODY_LIMIT),
         # 没配 public_base_url 时给空串而不是相对路径：相对路径在别人的服务器上
         # 毫无意义，给空串至少能让「用 if 判空」的模板自己处理
         "page": f"{base}/#{page}" if base and page else base,
         "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "name": "",
+        "student_no": "",
+        "phone": "",
+        "email": "",
+        "qq": "",
     }
+    for key in ("name", "student_no", "phone", "email", "qq"):
+        if extra and extra.get(key):
+            ctx[key] = clip(str(extra.get(key)), 100)
+    return ctx
 
 
 def _render(node, ctx: dict[str, str]):
@@ -262,6 +461,17 @@ def _render(node, ctx: dict[str, str]):
     return node
 
 
+def _parse_template(text: str, default: dict) -> dict:
+    raw = (text or "").strip()
+    if not raw:
+        return dict(default)
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return dict(default)
+    return parsed if isinstance(parsed, dict) else dict(default)
+
+
 def parse_template(text: str) -> dict:
     """把库里存的模板串解析成对象；空值或坏值一律回落到默认模板
 
@@ -269,14 +479,7 @@ def parse_template(text: str) -> dict:
     「手动改库」「以后接口改坏了」留的兜底 —— 宁可发默认结构，也不要因为
     一个字段把整条渠道弄失效。
     """
-    raw = (text or "").strip()
-    if not raw:
-        return dict(DEFAULT_TEMPLATE)
-    try:
-        parsed = json.loads(raw)
-    except ValueError:
-        return dict(DEFAULT_TEMPLATE)
-    return parsed if isinstance(parsed, dict) else dict(DEFAULT_TEMPLATE)
+    return _parse_template(text, DEFAULT_TEMPLATE)
 
 
 def check_template(text: str) -> str | None:
@@ -300,7 +503,15 @@ def check_template(text: str) -> str | None:
         # 而且顶层是对象才能让用户自己加 msgtype 这类平级字段
         return "模板必须是一个 JSON 对象（用一对花括号包起来）"
     try:
-        json.dumps(_render(parsed, _context("测试标题", "测试内容", "/")), ensure_ascii=False)
+        sample = _context(
+            "测试标题", "测试内容", "/",
+            {
+                "name": "测试学生", "student_no": "2024000001",
+                "phone": "13800138000", "email": "student@example.com",
+                "qq": "10001",
+            },
+        )
+        json.dumps(_render(parsed, sample), ensure_ascii=False)
     except Exception as exc:
         return f"模板渲染失败：{exc!r}"
     return None

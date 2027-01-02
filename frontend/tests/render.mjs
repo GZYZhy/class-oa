@@ -8785,6 +8785,118 @@ console.log('\n▶ 附件预览统一收进 FileViewer')
   '学生备注附件：点击材料预览，点下载按钮直接下载')
 }
 
+console.log('\n▶ 消息通知：PushPlus / Server酱 / Webhook 请求头 / 管理员消息通知页签')
+{
+  const read = (p) => readFileSync(`${ROOT}${p}`, 'utf8')
+
+  // 个人通知设置：新渠道接入与 Webhook 请求头
+  const myInfo = read('/src/views/MyInfo.vue')
+  const iHook = myInfo.indexOf('<WebhookSetting')
+  const iPushplus = myInfo.indexOf('channel="pushplus"')
+  const iServerchan = myInfo.indexOf('channel="serverchan"')
+  check(iHook > 0 && iPushplus > iHook && iServerchan > iPushplus,
+    '通知渠道顺序：Webhook → PushPlus → Server酱')
+  check(myInfo.includes("import TokenNotifySetting from '@/components/TokenNotifySetting.vue'"),
+    '个人通知页引入 PushPlus / Server酱 共用组件')
+
+  const tokenSetting = read('/src/components/TokenNotifySetting.vue')
+  check(/const active = ref\(\[\]\)/.test(tokenSetting),
+    'PushPlus / Server酱 默认收起')
+  check(tokenSetting.includes('getPushPlusSetting') && tokenSetting.includes('savePushPlusSetting') &&
+    tokenSetting.includes('testPushPlus') && tokenSetting.includes('getServerChanSetting') &&
+    tokenSetting.includes('saveServerChanSetting') && tokenSetting.includes('testServerChan'),
+  '共用组件按渠道调用 PushPlus / Server酱 各自接口')
+  check(tokenSetting.includes('解除绑定') && tokenSetting.includes('发送测试'),
+    '可发送测试与解除绑定')
+
+  const webhookSetting = read('/src/components/WebhookSetting.vue')
+  check(webhookSetting.includes('v-model="form.headers"') && webhookSetting.includes('请求头'),
+    'Webhook 设置里可填写自定义请求头')
+  check(webhookSetting.includes('Host、Content-Type 等系统请求头不可自定义'),
+    '请求头输入框说明安全限制')
+  check(webhookSetting.includes('{{name}}') && webhookSetting.includes('{{student_no}}') &&
+    webhookSetting.includes('{{phone}}') && webhookSetting.includes('{{email}}') &&
+    webhookSetting.includes('{{qq}}'),
+  'Webhook 模板说明包含收件人档案占位符')
+  const notifyApi = read('/src/api/notifyChannels.js')
+  check(/export function saveWebhookSetting\(url, template, enabled, headers = ''\)/.test(notifyApi) &&
+    notifyApi.includes('data: { url, template, enabled, headers }'),
+  '保存 Webhook 时一并提交 headers')
+  check(notifyApi.includes("url: '/auth/pushplus'") && notifyApi.includes("url: '/auth/pushplus/test'") &&
+    notifyApi.includes("url: '/auth/serverchan'") && notifyApi.includes("url: '/auth/serverchan/test'"),
+  'PushPlus / Server酱 接口路径与后端一致')
+
+  check(myInfo.includes('barkAvailable') && myInfo.includes('管理员已暂时关闭 Bark 推送功能'),
+    'Bark 推送卡片遵循管理员全局开关')
+
+  const emailSetting = read('/src/components/EmailNotifySetting.vue')
+  check(emailSetting.includes('管理员已暂时关闭邮件通知功能') &&
+    emailSetting.includes('notifyEnabled'),
+  '邮件通知设置遵循管理员全局开关')
+
+  // 运行维护 → 消息通知
+  const adminOps = read('/src/views/AdminOps.vue')
+  check(adminOps.includes('label="消息通知" name="notify"') &&
+    adminOps.includes('<NotifySettingsPanel />'),
+  '运行维护页新增「消息通知」页签')
+  check(adminOps.includes("group !== '消息通知'") &&
+    adminOps.includes("if (field.group === '消息通知') continue"),
+  '消息通知组不在全局配置页重复渲染，也不参与全局配置脏检查')
+  const adminApi = read('/src/api/admin.js')
+  check(adminApi.includes("url: '/admin/notify-settings'") &&
+    adminApi.includes("url: '/admin/notify-settings/email/force'") &&
+    adminApi.includes("url: '/admin/notify-settings/webpush/revoke-all'"),
+  '消息通知管理接口路径与后端一致')
+
+  const panel = read('/src/components/NotifySettingsPanel.vue')
+  check(panel.includes('forceEmailNotify') && panel.includes('revokeAllWebPush'),
+    '面板提供强制邮件开关和吊销全部浏览器订阅动作')
+  check(panel.includes('ElMessageBox.confirm') &&
+    panel.includes('强制开启所有人的邮件通知') &&
+    panel.includes('强制关闭所有人的邮件通知') &&
+    panel.includes('一键吊销全部浏览器通知订阅'),
+  '危险批量动作都有二次确认')
+  check(panel.includes('v-model="form.webhook_domains"') &&
+    panel.includes('v-model="form.global_webhook_url"') &&
+    panel.includes('v-model="form.global_webhook_template"'),
+  'Webhook 卡片可配置域名白名单、全局 webhook 地址与模板')
+
+  const sample = {
+    email: { enabled: true, enabled_users: 3, total_users: 36, smtp_enabled: false },
+    bark: { enabled: true, enabled_users: 2, total_users: 36 },
+    webhook: {
+      enabled: false, enabled_users: 1, total_users: 36,
+      domains: 'example.com',
+      global_url: 'https://1.1.1.1/hook',
+      global_template: '{"name":"{{name}}","qq":"{{qq}}"}',
+      default_global_template: '{"title":"{{title}}"}',
+      placeholders: ['title', 'content', 'page', 'time', 'name', 'student_no', 'phone', 'email', 'qq']
+    },
+    pushplus: { enabled: true, enabled_users: 4, total_users: 36 },
+    serverchan: { enabled: false, enabled_users: 1, total_users: 36 },
+    browser: { enabled_users: 5, subscriptions: 8, total_users: 36 }
+  }
+  const { html: notifyHtml, warns: notifyWarns } = await renderPatched(
+    '/src/components/NotifySettingsPanel.vue',
+    'onMounted(() => fetchSettings())',
+    `applyData(${JSON.stringify(sample)})`
+  )
+  for (const text of [
+    '电子邮件', 'Webhook', 'Bark 推送', 'PushPlus 推送', 'Server酱（Turbo）',
+    '浏览器通知（Web Push）', '强制开启所有人的邮件通知', '强制关闭所有人的邮件通知',
+    '一键吊销全部浏览器通知订阅', '域名白名单', '全局 Webhook 地址', '全局 Webhook 模板',
+    '保存设置', 'SMTP 尚未配置'
+  ]) {
+    check(notifyHtml.includes(text), `消息通知面板渲染：${text}`)
+  }
+  check(notifyHtml.includes('{{name}}') && notifyHtml.includes('{{qq}}'),
+    '模板可用占位符展示在后端给出的说明里')
+  check(notifyHtml.includes('已开启') && notifyHtml.includes('8') && notifyHtml.includes('36'),
+    '各渠道开启人数与总数显示出来')
+  check(!notifyWarns.some((w) => /Failed to resolve (component|directive)/.test(w)),
+    '消息通知面板没有未解析的组件/指令')
+}
+
 await server.close()
 
 console.log(`\n${'='.repeat(46)}`)

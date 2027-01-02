@@ -84,7 +84,68 @@ def _addr_is_public(text: str) -> bool:
     return True
 
 
-def is_allowed_webhook_url(url: str, *, resolve: bool = True) -> tuple[bool, str]:
+# 域名白名单里允许的单个域名标签：字母数字和连字符，不能以连字符开头/结尾
+_DOMAIN_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+
+
+def normalize_webhook_domains(text: str) -> str:
+    """把管理员填写的域名白名单规范成「一行一个」的字符串
+
+    支持换行、逗号、分号、空格分隔；允许直接粘贴 URL（只取主机名）或带 `*.` 前缀。
+    格式不对时抛 ValueError（带中文原因），由调用方转成 400 或回落默认值。
+    留空返回空串，表示不限制域名。
+    """
+    raw = (text or "").strip()
+    if not raw:
+        return ""
+    tokens = [item for item in re.split(r"[\s,;，；]+", raw) if item]
+    result: list[str] = []
+    seen: set[str] = set()
+    for token in tokens:
+        item = token.strip()
+        if "://" in item:
+            try:
+                item = urllib.parse.urlsplit(item).hostname or ""
+            except ValueError:
+                raise ValueError(f"域名白名单格式不正确：{token}")
+        item = item.strip().lower().rstrip(".")
+        if item.startswith("*."):
+            item = item[2:]
+        elif item.startswith("."):
+            item = item[1:]
+        if not item or len(item) > 253 or "." not in item:
+            raise ValueError(f"域名白名单格式不正确：{token}")
+        labels = item.split(".")
+        if any(not _DOMAIN_LABEL.match(label) for label in labels):
+            raise ValueError(f"域名白名单格式不正确：{token}")
+        if item not in seen:
+            seen.add(item)
+            result.append(item)
+    return "\n".join(result)
+
+
+def host_in_webhook_domains(host: str, domains: str) -> bool:
+    """主机名是否命中白名单；白名单为空表示全部放通（仍会做公网 IP 校验）"""
+    raw = (domains or "").strip()
+    if not raw:
+        return True
+    try:
+        normalized = normalize_webhook_domains(raw)
+    except ValueError:
+        # 配置坏了就拒绝发送，避免白名单形同虚设
+        return False
+    name = (host or "").strip().lower().rstrip(".")
+    if not name:
+        return False
+    for rule in normalized.splitlines():
+        if name == rule or name.endswith("." + rule):
+            return True
+    return False
+
+
+def is_allowed_webhook_url(
+    url: str, *, resolve: bool = True, domains: str = "",
+) -> tuple[bool, str]:
     """这个 webhook 地址允许服务器去请求吗
 
     返回 `(是否允许, 拒绝原因)`；允许时原因为空串，拒绝时原因可以直接
@@ -126,6 +187,11 @@ def is_allowed_webhook_url(url: str, *, resolve: bool = True) -> tuple[bool, str
 
     if not host:
         return False, "地址里没有主机名"
+
+    # 管理员配置了域名白名单时，只允许白名单内的域名及其子域名。
+    # 白名单与「解析出的每个 IP 都必须是公网」是叠加关系，不是替代关系
+    if not host_in_webhook_domains(host, domains):
+        return False, "这个域名不在管理员配置的 Webhook 域名白名单内"
 
     # 主机名本身就是 IP 字面量时**不需要 DNS，所以 resolve=False 也要判**。
     # 少了这一步，resolve=False 就成了「IP 直连一律放行」，而直连 IP
