@@ -25,6 +25,7 @@ Starlette 的 SessionMiddleware 只有一个全局 max_age，
 
 import json
 import re
+import time
 
 from starlette import status
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -152,11 +153,31 @@ class DefaultCacheControlMiddleware(BaseHTTPMiddleware):
         return response
 
 
+# serverInfo.serverStatus 的预留取值：当前固定正常 OK，未来接入健康检查/维护开关时
+# 只需要改 current_server_status() 的判断，不必再动响应包装本身。
+SERVER_STATUS_OK = "OK"
+SERVER_STATUS_DEGRADED = "DEGRADED"
+SERVER_STATUS_MAINTENANCE = "MAINTENANCE"
+SERVER_STATUS_DOWN = "DOWN"
+SERVER_STATUS_LABELS = {
+    SERVER_STATUS_OK: "正常",
+    SERVER_STATUS_DEGRADED: "降级",
+    SERVER_STATUS_MAINTENANCE: "维护",
+    SERVER_STATUS_DOWN: "停机",
+}
+
+
+def current_server_status() -> str:
+    """当前服务状态；未来支持降级 / 维护 / 停机时在这里统一判定"""
+    return SERVER_STATUS_OK
+
+
 class ApiEnvelopeMiddleware(BaseHTTPMiddleware):
     """给 /api 下的 JSON 响应统一带上服务元数据
 
     约定：
-      · 对象响应：在业务字段外侧加上 statusOK / httpCode / serverInfo，原业务字段仍在顶层；
+      · 对象响应：在业务字段外侧加上 statusOK / httpCode / serverInfo / respondTimestamp，
+        原业务字段仍在顶层；
       · 数组或标量响应：无法直接在 JSON 上挂字段，包成 {元数据, "data": 原值}；
       · 错误响应（4xx/5xx 的 JSON）：同样带元数据，statusOK=false，保留 detail 等原字段；
       · 文件下载、图片、HTML、XML/iCal、重定向、204/304/HEAD 等非 JSON 响应原样放行。
@@ -221,8 +242,10 @@ class ApiEnvelopeMiddleware(BaseHTTPMiddleware):
             "serverInfo": {
                 "siteName": settings.site_name.strip() or settings.app_name,
                 "serverVersion": settings.app_version,
-                "serverStatus": "OK",
+                "serverStatus": current_server_status(),
             },
+            # 响应生成的 Unix 秒级时间戳
+            "respondTimestamp": int(time.time()),
         }
         if isinstance(payload, dict):
             wrapped = dict(meta)

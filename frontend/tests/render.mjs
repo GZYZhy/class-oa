@@ -8948,7 +8948,8 @@ console.log('\n▶ API 响应外层字段：对象合并、数组 data 解包')
   const meta = {
     statusOK: true,
     httpCode: 200,
-    serverInfo: { siteName: '统1办', serverVersion: '1.0.0', serverStatus: 'OK' }
+    serverInfo: { siteName: '统1办', serverVersion: '1.0.0', serverStatus: 'OK' },
+    respondTimestamp: 1767350000
   }
   const wrappedArray = { ...meta, data: [1, 2, 3] }
   const arr = unwrapApiResponse(wrappedArray)
@@ -8972,8 +8973,13 @@ console.log('\n▶ API 响应外层字段：对象合并、数组 data 解包')
   const mainPy = readFileSync(`${ROOT}../backend/app/main.py`, 'utf8')
   check(middleware.includes('class ApiEnvelopeMiddleware') &&
     middleware.includes('statusOK') && middleware.includes('serverInfo') &&
-    middleware.includes('serverVersion') && middleware.includes('serverStatus'),
-  '后端中间件给响应添加统一元数据')
+    middleware.includes('serverVersion') && middleware.includes('serverStatus') &&
+    middleware.includes('respondTimestamp'),
+  '后端中间件给响应添加统一元数据与响应时间戳')
+  check(middleware.includes('SERVER_STATUS_DEGRADED') &&
+    middleware.includes('SERVER_STATUS_MAINTENANCE') &&
+    middleware.includes('SERVER_STATUS_DOWN'),
+  'serverStatus 预留降级 / 维护 / 停机扩展')
   check(mainPy.includes('ApiEnvelopeMiddleware'),
     '响应包装中间件已注册到应用')
 }

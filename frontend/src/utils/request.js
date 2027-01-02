@@ -97,6 +97,8 @@ function redirectToLogin() {
  *   - 数组/标量响应：业务值放在 data 里，这里还原成原来的数组/标量，
  *     其余业务代码不需要知道外层包装的存在。
  */
+const API_ENVELOPE_KEYS = ['statusOK', 'httpCode', 'serverInfo', 'respondTimestamp']
+
 export function unwrapApiResponse(payload) {
   if (
     payload &&
@@ -104,10 +106,15 @@ export function unwrapApiResponse(payload) {
     !Array.isArray(payload) &&
     payload.statusOK === true &&
     payload.serverInfo &&
-    Object.prototype.hasOwnProperty.call(payload, 'data') &&
-    Object.keys(payload).length === 4
+    Object.prototype.hasOwnProperty.call(payload, 'data')
   ) {
-    return payload.data
+    const keys = Object.keys(payload)
+    const onlyMetaAndData = keys.every(
+      (key) => key === 'data' || API_ENVELOPE_KEYS.includes(key)
+    )
+    if (onlyMetaAndData && keys.length === API_ENVELOPE_KEYS.length + 1) {
+      return payload.data
+    }
   }
   return payload
 }

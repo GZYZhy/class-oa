@@ -86,7 +86,7 @@ class _BootFailed(RuntimeError):
 # 全局 API 响应包装加入后，既有业务测试原本断言的是"去掉元数据后的业务视图"。
 # 测试客户端在这里按前端 request.js 的同一套规则解包，业务测试不必逐条改写；
 # 包装本身的字段、状态码、数组 data 包法由 tests/test_api_envelope.py 用原始响应验证。
-_ENVELOPE_KEYS = {"statusOK", "httpCode", "serverInfo"}
+_ENVELOPE_KEYS = {"statusOK", "httpCode", "serverInfo", "respondTimestamp"}
 
 
 def _strip_api_envelope(data):

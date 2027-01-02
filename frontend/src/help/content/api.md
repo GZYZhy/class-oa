@@ -29,7 +29,7 @@ curl -H "Authorization: Bearer <令牌>" https://oa.example.com/api/inbox
 
 业务错误通常形如 `{"detail":"原因"}`，但 `detail` 也可能是数组或结构化对象。客户端应区分处理，不能假设它总是中文字符串。模块页只列 OpenAPI 明确声明的响应，不代表运行时只会返回这些状态。
 
-所有 `/api` 的 JSON 响应都在最外层带有 `statusOK`、`httpCode` 和 `serverInfo`（含 `siteName`、`serverVersion`、`serverStatus`）：对象响应的业务字段与这些字段平级合并，数组或标量响应则把原值放在 `data` 中，错误响应同样带这些字段且 `statusOK=false`。文件下载、图片、HTML、XML/iCal、重定向以及 204/304/HEAD 等非 JSON 响应原样返回。只有声明了 `page` / `page_size` 的接口才采用相应分页参数，字段、默认值和上限见各页。日期、日期时间遵从字段格式；很多业务时间采用无时区的北京时间，客户端不能统一按 UTC 解析。
+所有 `/api` 的 JSON 响应都在最外层带有 `statusOK`、`httpCode`、`serverInfo`（含 `siteName`、`serverVersion`、`serverStatus`）和 `respondTimestamp`（响应生成的 Unix 秒级时间戳）：对象响应的业务字段与这些字段平级合并，数组或标量响应则把原值放在 `data` 中，错误响应同样带这些字段且 `statusOK=false`。`serverStatus` 当前为 `OK`（正常），并预留 `DEGRADED`（降级）、`MAINTENANCE`（维护）、`DOWN`（停机）等状态扩展。文件下载、图片、HTML、XML/iCal、重定向以及 204/304/HEAD 等非 JSON 响应原样返回。只有声明了 `page` / `page_size` 的接口才采用相应分页参数，字段、默认值和上限见各页。日期、日期时间遵从字段格式；很多业务时间采用无时区的北京时间，客户端不能统一按 UTC 解析。
 
 ## 按模块查阅
 

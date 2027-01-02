@@ -43,6 +43,8 @@ def _assert_meta(data, status_code, status_ok=True):
     assert data["serverInfo"]["siteName"] == "测试站点"
     assert data["serverInfo"]["serverVersion"]
     assert data["serverInfo"]["serverStatus"] == "OK"
+    assert isinstance(data["respondTimestamp"], int)
+    assert abs(data["respondTimestamp"] - int(__import__("time").time())) <= 10
 
 
 def test_object_response_gets_metadata_merged_at_top_level(b):
@@ -66,7 +68,9 @@ def test_array_response_is_wrapped_under_data(b):
         assert r.status_code == 200, r.text
         data = r.json()
         _assert_meta(data, 200)
-        assert set(data.keys()) == {"statusOK", "httpCode", "serverInfo", "data"}
+        assert set(data.keys()) == {
+            "statusOK", "httpCode", "serverInfo", "respondTimestamp", "data",
+        }
         assert isinstance(data["data"], list)
     finally:
         raw.close()
@@ -107,3 +111,17 @@ def test_validation_error_also_carries_metadata(b):
         assert isinstance(data["detail"], list)
     finally:
         raw.close()
+
+
+def test_server_status_values_are_extensible():
+    """serverStatus 当前为 OK，并预留降级 / 维护 / 停机三种状态取值"""
+    from app import middleware
+
+    assert middleware.current_server_status() == "OK"
+    assert set(middleware.SERVER_STATUS_LABELS) == {
+        "OK", "DEGRADED", "MAINTENANCE", "DOWN",
+    }
+    assert middleware.SERVER_STATUS_LABELS["OK"] == "正常"
+    assert middleware.SERVER_STATUS_LABELS["DEGRADED"] == "降级"
+    assert middleware.SERVER_STATUS_LABELS["MAINTENANCE"] == "维护"
+    assert middleware.SERVER_STATUS_LABELS["DOWN"] == "停机"
