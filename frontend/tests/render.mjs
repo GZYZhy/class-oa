@@ -8858,8 +8858,12 @@ console.log('\n▶ 消息通知：PushPlus / Server酱 / Webhook 请求头 / 管
   '危险批量动作都有二次确认')
   check(panel.includes('v-model="form.webhook_domains"') &&
     panel.includes('v-model="form.global_webhook_url"') &&
-    panel.includes('v-model="form.global_webhook_template"'),
-  'Webhook 卡片可配置域名白名单、全局 webhook 地址与模板')
+    panel.includes('v-model="form.global_webhook_template"') &&
+    panel.includes('v-model="form.global_webhook_headers"'),
+  'Webhook 卡片可配置域名白名单、全局 webhook 地址、模板与请求头')
+  check(panel.includes('全局 Webhook 不受该开关和域名白名单限制') &&
+    panel.includes('只作用于个人 Webhook 及其测试发送'),
+  '页面说明全局 Webhook 不受开关与白名单限制')
 
   const sample = {
     email: { enabled: true, enabled_users: 3, total_users: 36, smtp_enabled: false },
@@ -8869,6 +8873,7 @@ console.log('\n▶ 消息通知：PushPlus / Server酱 / Webhook 请求头 / 管
       domains: 'example.com',
       global_url: 'https://1.1.1.1/hook',
       global_template: '{"name":"{{name}}","qq":"{{qq}}"}',
+      global_headers: '{"Authorization": "Bearer global"}',
       default_global_template: '{"title":"{{title}}"}',
       placeholders: ['title', 'content', 'page', 'time', 'name', 'student_no', 'phone', 'email', 'qq']
     },
@@ -8885,7 +8890,7 @@ console.log('\n▶ 消息通知：PushPlus / Server酱 / Webhook 请求头 / 管
     '电子邮件', 'Webhook', 'Bark 推送', 'PushPlus 推送', 'Server酱（Turbo）',
     '浏览器通知（Web Push）', '强制开启所有人的邮件通知', '强制关闭所有人的邮件通知',
     '一键吊销全部浏览器通知订阅', '域名白名单', '全局 Webhook 地址', '全局 Webhook 模板',
-    '保存设置', 'SMTP 尚未配置'
+    '全局 Webhook 请求头', '保存设置', 'SMTP 尚未配置'
   ]) {
     check(notifyHtml.includes(text), `消息通知面板渲染：${text}`)
   }

@@ -61,6 +61,7 @@ def get_settings(db: Session) -> dict:
             "domains": settings.notify_webhook_domains or "",
             "global_url": settings.notify_global_webhook_url or "",
             "global_template": settings.notify_global_webhook_template or "",
+            "global_headers": settings.notify_global_webhook_headers or "",
             "default_global_template": DEFAULT_GLOBAL_TEMPLATE_TEXT,
             "placeholders": list(PLACEHOLDER_KEYS),
         },
@@ -97,6 +98,7 @@ def save_settings(db: Session, payload, *, updated_by_no: str, updated_by_name: 
         "notify_webhook_domains": (payload.webhook_domains or "").strip(),
         "notify_global_webhook_url": (payload.global_webhook_url or "").strip(),
         "notify_global_webhook_template": (payload.global_webhook_template or "").strip(),
+        "notify_global_webhook_headers": (payload.global_webhook_headers or "").strip(),
     }
     return runtime_config.save(
         db, values,

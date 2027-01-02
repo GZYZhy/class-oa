@@ -192,7 +192,7 @@ FIELDS: tuple[Field, ...] = (
     Field("notify_bark_enabled", "Bark 全局开关", "消息通知", kind="bool",
           help="关闭后所有人的 Bark 推送都暂停发送，个人设置保留"),
     Field("notify_webhook_enabled", "Webhook 全局开关", "消息通知", kind="bool",
-          help="关闭后个人 Webhook 和全局 Webhook 都暂停发送"),
+          help="关闭后个人 Webhook 暂停发送；全局 Webhook 不受此开关限制"),
     Field("notify_pushplus_enabled", "PushPlus 全局开关", "消息通知", kind="bool",
           help="关闭后所有人的 PushPlus 推送都暂停发送，个人设置保留"),
     Field("notify_serverchan_enabled", "Server酱（Turbo）全局开关", "消息通知", kind="bool",
@@ -203,6 +203,8 @@ FIELDS: tuple[Field, ...] = (
           help="任何人的站内信都会向此地址 POST 一次（域外账号除外），留空关闭"),
     Field("notify_global_webhook_template", "全局 Webhook 模板", "消息通知",
           help="JSON 对象模板；留空使用内置默认模板"),
+    Field("notify_global_webhook_headers", "全局 Webhook 请求头", "消息通知",
+          help="JSON 对象，自定义请求头；留空表示不带额外请求头"),
 )
 
 FIELD_BY_KEY = {field.key: field for field in FIELDS}
@@ -320,6 +322,14 @@ def _coerce(field: Field, raw: str) -> object:
             error = check_template(text)
             if error:
                 raise ValueError(f"全局 Webhook 模板校验失败：{error}")
+        return text
+
+    if field.key == "notify_global_webhook_headers":
+        if text:
+            from .webhook_service import check_headers
+            error = check_headers(text)
+            if error:
+                raise ValueError(f"全局 Webhook 请求头校验失败：{error}")
         return text
     return text
 
@@ -460,20 +470,25 @@ def save(
     # 通知相关字段保存前做一次跨字段校验（只在本次改动涉及这三项时做，
     # 避免因为外部 DNS 临时抖动导致保存其它无关配置也被卡住）
     notify_keys = ("notify_webhook_domains", "notify_global_webhook_url",
-                   "notify_global_webhook_template")
+                   "notify_global_webhook_template", "notify_global_webhook_headers")
     if any(key in values for key in notify_keys):
         from ..utils.url_guard import is_allowed_webhook_url, normalize_webhook_domains
-        from .webhook_service import check_template
+        from .webhook_service import check_headers, check_template
 
-        domains = normalize_webhook_domains(str(merged.get("notify_webhook_domains") or ""))
+        # 域名白名单只约束个人 Webhook；这里仍规范化一次以保证存库格式正确
+        normalize_webhook_domains(str(merged.get("notify_webhook_domains") or ""))
         global_url = str(merged.get("notify_global_webhook_url") or "").strip()
         if global_url:
-            allowed, reason = is_allowed_webhook_url(global_url, domains=domains)
+            # 全局 Webhook 不受白名单限制，但仍要做 HTTPS 与公网 IP 的 SSRF 校验
+            allowed, reason = is_allowed_webhook_url(global_url)
             if not allowed:
                 raise ValueError(f"全局 Webhook 地址不可用：{reason}")
         template_error = check_template(str(merged.get("notify_global_webhook_template") or ""))
         if template_error:
             raise ValueError(f"全局 Webhook 模板校验失败：{template_error}")
+        headers_error = check_headers(str(merged.get("notify_global_webhook_headers") or ""))
+        if headers_error:
+            raise ValueError(f"全局 Webhook 请求头校验失败：{headers_error}")
 
     changed: list[str] = []
     for key, raw in values.items():

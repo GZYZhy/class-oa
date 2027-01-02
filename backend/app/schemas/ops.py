@@ -91,6 +91,7 @@ class NotifyWebhookStats(NotifyChannelStats):
     domains: str = ""
     global_url: str = ""
     global_template: str = ""
+    global_headers: str = ""
     default_global_template: str = ""
     placeholders: list[str] = Field(default_factory=list)
 
@@ -113,6 +114,7 @@ class NotifySettingsUpdate(BaseModel):
     webhook_domains: str = ""
     global_webhook_url: str = ""
     global_webhook_template: str = ""
+    global_webhook_headers: str = ""
 
 
 class EmailForceRequest(BaseModel):

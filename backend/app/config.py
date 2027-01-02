@@ -234,9 +234,12 @@ class Settings(BaseSettings):
     # 填写后同时作用于个人 webhook、测试发送和全局 webhook 保存/发送
     notify_webhook_domains: str = ""
     # 全局 Webhook：配置后任何人的站内信都会额外向这个地址 POST 一次；
-    # 域外账号的站内信不会触发（没有学生档案可填模板里的个人信息占位符）
+    # 域外账号的站内信不会触发（没有学生档案可填模板里的个人信息占位符）。
+    # 全局 Webhook 由管理员配置，不受个人 Webhook 的全局开关和域名白名单限制，
+    # 仍会校验 HTTPS 与公网 IP；请求头同样是 JSON 对象，走同一套安全校验
     notify_global_webhook_url: str = ""
     notify_global_webhook_template: str = ""
+    notify_global_webhook_headers: str = ""
 
     # ---------- 文件维护 ----------
     orphan_cleanup_enabled: bool = False

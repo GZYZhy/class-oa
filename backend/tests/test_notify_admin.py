@@ -46,6 +46,7 @@ def _payload(**overrides):
         "webhook_domains": "",
         "global_webhook_url": "",
         "global_webhook_template": "",
+        "global_webhook_headers": "",
     }
     data.update(overrides)
     return data
@@ -75,6 +76,7 @@ def test_settings_shape_and_switches(b):
     ]
     assert "{{name}}" in data["webhook"]["default_global_template"]
     assert "{{qq}}" in data["webhook"]["default_global_template"]
+    assert data["webhook"]["global_headers"] == ""
 
     r = _save(
         b,
@@ -112,24 +114,22 @@ def test_global_webhook_and_domain_whitelist_validation(b):
     assert r.status_code == 200, r.text
     assert r.json()["webhook"]["domains"] == "example.com\nfoo.org"
 
-    # 白名单已配置，不在名单内的全局 webhook 地址应被拒绝
-    r = _save(
-        b, webhook_domains="example.com",
-        global_webhook_url="https://1.1.1.1/hook",
-    )
-    assert r.status_code == 400
-    assert "全局 Webhook 地址不可用" in r.json()["detail"]
-
-    # 清空白名单后允许公网 https IP；模板允许新增占位符
+    # 全局 Webhook 不受白名单和 Webhook 全局开关限制，并允许配置请求头
     template = '{"name":"{{name}}","no":"{{student_no}}","phone":"{{phone}}","email":"{{email}}","qq":"{{qq}}","title":"{{title}}"}'
+    headers = '{"Authorization": "Bearer global", "X-Source": "oa"}'
     r = _save(
-        b, webhook_domains="", global_webhook_url="https://1.1.1.1/hook",
+        b, webhook_enabled=False, webhook_domains="example.com",
+        global_webhook_url="https://1.1.1.1/hook",
         global_webhook_template=template,
+        global_webhook_headers=headers,
     )
     assert r.status_code == 200, r.text
     webhook = r.json()["webhook"]
     assert webhook["global_url"] == "https://1.1.1.1/hook"
     assert webhook["global_template"] == template
+    assert webhook["global_headers"] == headers
+    assert webhook["domains"] == "example.com"
+    assert webhook["enabled"] is False
 
     r = _save(b, global_webhook_url="http://1.1.1.1/hook")
     assert r.status_code == 400
@@ -142,6 +142,17 @@ def test_global_webhook_and_domain_whitelist_validation(b):
     r = _save(b, global_webhook_template="{bad json")
     assert r.status_code == 400
     assert "全局 Webhook 模板" in r.json()["detail"]
+
+    for bad in [
+        '{"Host": "evil.example"}',
+        '{"Content-Type": "text/plain"}',
+        '{"X-Test": "a\\r\\nb"}',
+        '["not", "object"]',
+        '{"X-Test": 1}',
+    ]:
+        r = _save(b, global_webhook_headers=bad)
+        assert r.status_code == 400, f"全局请求头 {bad} 应被拒绝"
+        assert "全局 Webhook 请求头" in r.json()["detail"]
 
 
 def test_email_force_and_revoke_all_browser_subscriptions(b):

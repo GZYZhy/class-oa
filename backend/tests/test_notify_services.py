@@ -269,30 +269,60 @@ def test_webhook_targets_carry_headers_and_profile(monkeypatch):
     assert external["context"]["name"] == "外聘"
 
 
-def test_global_webhook_targets_skip_external_and_respect_switch(monkeypatch):
+def test_global_webhook_targets_skip_external_and_bypass_switch(monkeypatch):
     db = _db_with_users()
-    monkeypatch.setattr(settings, "notify_webhook_enabled", True)
+    # 全局 Webhook 不受 Webhook 全局开关限制，关闭时仍应生成目标
+    monkeypatch.setattr(settings, "notify_webhook_enabled", False)
     monkeypatch.setattr(settings, "notify_global_webhook_url", "https://global.example.com/hook")
     monkeypatch.setattr(settings, "notify_global_webhook_template", "")
+    monkeypatch.setattr(
+        settings, "notify_global_webhook_headers",
+        '{"Authorization": "Bearer global", "X-Source": "oa"}',
+    )
     targets = webhook_service.global_webhook_targets(db, ["2024000001", "external"])
     assert len(targets) == 1
     target = targets[0]
     assert target["url"] == "https://global.example.com/hook"
     assert target["template"] == webhook_service.DEFAULT_GLOBAL_TEMPLATE
+    assert target["headers"] == {"Authorization": "Bearer global", "X-Source": "oa"}
+    assert target["skip_domain_whitelist"] is True
     assert target["context"] == {
         "name": "张三", "student_no": "2024000001", "phone": "13800138000",
         "email": "a@example.com", "qq": "10001",
     }
-    monkeypatch.setattr(settings, "notify_webhook_enabled", False)
-    assert webhook_service.global_webhook_targets(db, ["2024000001"]) == []
+
+
+def test_webhook_send_applies_whitelist_only_to_personal(monkeypatch):
+    monkeypatch.setattr(settings, "notify_webhook_domains", "allowed.example.com")
+    monkeypatch.setattr(webhook_service, "_OPENER", type(
+        "FakeOpener", (), {"open": lambda self, request, timeout=0: _Resp({})}
+    )())
+    seen = []
+
+    def fake_check(url, **kw):
+        seen.append(kw.get("domains"))
+        return True, ""
+
+    monkeypatch.setattr(webhook_service, "is_allowed_webhook_url", fake_check)
+    personal = {
+        "url": "https://other.example.com/p", "template": {}, "headers": {},
+        "context": {},
+    }
+    global_target = {
+        "url": "https://other.example.com/g", "template": {}, "headers": {"X-G": "1"},
+        "context": {}, "skip_domain_whitelist": True,
+    }
+    assert webhook_service.push([personal, global_target], "标题", "正文") is True
+    assert seen == ["allowed.example.com", ""]
 
 
 def test_recipients_build_global_webhook_from_real_database(monkeypatch):
     db = _db_with_users()
     PushSubscription.__table__.create(db.get_bind())
-    monkeypatch.setattr(settings, "notify_webhook_enabled", True)
+    monkeypatch.setattr(settings, "notify_webhook_enabled", False)
     monkeypatch.setattr(settings, "notify_global_webhook_url", "https://global.example.com/hook")
     monkeypatch.setattr(settings, "notify_global_webhook_template", "")
+    monkeypatch.setattr(settings, "notify_global_webhook_headers", "")
     monkeypatch.setattr(notify_service, "smtp_enabled", lambda: False)
     targets = notify_service.recipients(db)
     # 站内信里两个账号都有（包括域外账号），但全局 webhook 只给有学生档案的账号发

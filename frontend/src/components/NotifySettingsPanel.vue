@@ -43,7 +43,7 @@
           已开启：<strong>{{ settings.webhook.enabled_users }}</strong> / {{ settings.webhook.total_users }} 人
         </div>
         <p class="tip">
-          Webhook 全局开关同时控制个人 Webhook 与全局 Webhook；关闭后都不会再发起请求。
+          Webhook 全局开关只控制个人 Webhook；全局 Webhook 不受该开关和域名白名单限制（仍会校验 HTTPS 与公网 IP）。
         </p>
         <el-form label-width="140px" class="webhook-form" @submit.prevent>
           <el-form-item label="域名白名单">
@@ -54,7 +54,7 @@
               placeholder="每行一个域名，例如 example.com&#10;留空表示不限制域名"
             />
             <span class="help">
-              填写后只允许这些域名及其子域名作为 Webhook 目标，仍会执行 HTTPS 与公网 IP 校验；留空默认全部放通。
+              只作用于个人 Webhook 及其测试发送：填写后只允许这些域名及其子域名，仍会执行 HTTPS 与公网 IP 校验；留空默认全部放通。
             </span>
           </el-form-item>
           <el-form-item label="全局 Webhook 地址">
@@ -72,6 +72,17 @@
             />
             <span class="help">
               JSON 对象，留空使用内置默认模板。可用占位符：{{ placeholderText }}（后五项取自收件人档案）。
+            </span>
+          </el-form-item>
+          <el-form-item label="全局 Webhook 请求头">
+            <el-input
+              v-model="form.global_webhook_headers"
+              type="textarea"
+              :rows="4"
+              placeholder='{"Authorization": "Bearer xxx"}'
+            />
+            <span class="help">
+              JSON 键值对，留空表示不带额外请求头；值只能使用可见 ASCII 字符，Host、Content-Type 等系统请求头不可自定义。
             </span>
           </el-form-item>
         </el-form>
@@ -150,7 +161,8 @@ const form = reactive({
   serverchan_enabled: true,
   webhook_domains: '',
   global_webhook_url: '',
-  global_webhook_template: ''
+  global_webhook_template: '',
+  global_webhook_headers: ''
 })
 
 const placeholderText = computed(() => {
@@ -196,6 +208,7 @@ function applyData(data) {
   form.webhook_domains = data.webhook.domains || ''
   form.global_webhook_url = data.webhook.global_url || ''
   form.global_webhook_template = data.webhook.global_template || ''
+  form.global_webhook_headers = data.webhook.global_headers || ''
 }
 
 async function fetchSettings(showError = true) {

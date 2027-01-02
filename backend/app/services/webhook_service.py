@@ -269,10 +269,9 @@ def global_webhook_targets(db: Session, inbox: list[str]) -> list[dict]:
 
     域外账号（is_external=True）没有学生档案，按需求不请求全局 webhook；
     其余收件人每人一条目标，模板占位符里的姓名/学号/手机号/邮箱/QQ 都取自学生表。
-    全局开关关闭、未配置地址或没有非域外收件人时返回空列表。
+    全局 Webhook 由管理员配置：不受个人 Webhook 全局开关和域名白名单限制，
+    仍要经过 HTTPS / 公网 IP 校验；未配置地址或没有非域外收件人时返回空列表。
     """
-    if not settings.notify_webhook_enabled:
-        return []
     url = (settings.notify_global_webhook_url or "").strip()
     if not url:
         return []
@@ -280,6 +279,11 @@ def global_webhook_targets(db: Session, inbox: list[str]) -> list[dict]:
     if not numbers:
         return []
     template = _parse_template(settings.notify_global_webhook_template, DEFAULT_GLOBAL_TEMPLATE)
+    try:
+        headers = parse_headers(settings.notify_global_webhook_headers or "")
+    except ValueError:
+        # 保存时已校验；手动改库等异常情况回落到不带额外请求头
+        headers = {}
     rows = (
         db.query(
             User.student_no, User.display_name, User.is_external,
@@ -299,8 +303,10 @@ def global_webhook_targets(db: Session, inbox: list[str]) -> list[dict]:
         targets.append({
             "url": url,
             "template": template,
-            "headers": {},
+            "headers": headers,
             "context": profile_context(no, name or display_name or "", phone, email, qq),
+            # 全局 Webhook 由管理员配置，发送时跳过域名白名单（公网 IP 校验仍执行）
+            "skip_domain_whitelist": True,
         })
     if len(targets) > MAX_GLOBAL_TARGETS:
         print(
@@ -351,9 +357,10 @@ def _send(target: dict, title: str, body: str, page: str | None) -> bool:
     url = target["url"]
     host = _host_of(url)
 
-    allowed, reason = is_allowed_webhook_url(
-        url, domains=settings.notify_webhook_domains,
-    )
+    # 全局 Webhook 不受域名白名单限制；个人 Webhook 仍按管理员配置的白名单校验。
+    # 两种情况都会在 is_allowed_webhook_url 里继续做 HTTPS + 公网 IP 校验
+    domains = "" if target.get("skip_domain_whitelist") else settings.notify_webhook_domains
+    allowed, reason = is_allowed_webhook_url(url, domains=domains)
     if not allowed:
         print(f"[Webhook] 跳过 {host}：{reason}", flush=True)
         return False

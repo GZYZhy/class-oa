@@ -1577,6 +1577,7 @@ GET /api/admin/notify-settings
 | `webhook.domains` | string | 否 | 默认：`""` |
 | `webhook.global_url` | string | 否 | 默认：`""` |
 | `webhook.global_template` | string | 否 | 默认：`""` |
+| `webhook.global_headers` | string | 否 | 默认：`""` |
 | `webhook.default_global_template` | string | 否 | 默认：`""` |
 | `webhook.placeholders` | string[] | 否 | — |
 | `pushplus` | NotifyChannelStats | 是 | — |
@@ -1620,6 +1621,7 @@ PUT /api/admin/notify-settings
 | `webhook_domains` | string | 否 | 默认：`""` |
 | `global_webhook_url` | string | 否 | 默认：`""` |
 | `global_webhook_template` | string | 否 | 默认：`""` |
+| `global_webhook_headers` | string | 否 | 默认：`""` |
 
 ### 响应
 
@@ -1645,6 +1647,7 @@ PUT /api/admin/notify-settings
 | `webhook.domains` | string | 否 | 默认：`""` |
 | `webhook.global_url` | string | 否 | 默认：`""` |
 | `webhook.global_template` | string | 否 | 默认：`""` |
+| `webhook.global_headers` | string | 否 | 默认：`""` |
 | `webhook.default_global_template` | string | 否 | 默认：`""` |
 | `webhook.placeholders` | string[] | 否 | — |
 | `pushplus` | NotifyChannelStats | 是 | — |
