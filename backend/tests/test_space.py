@@ -576,8 +576,16 @@ def test_dav_initial_connection_logs_once_per_client(drive):
     assert second.status_code == 204
     assert _dav_events(drive) == [("dav_login", DAV_ALLOWED_IP)]
 
-    other_device = _dav_get(drive, STUDENT, pat["token"], ip=DAV_ALLOWED_IP, ua="Finder/2")
-    assert other_device.status_code == 204
+    # 同一令牌、同一 IP 换成另一个客户端标识（如 Finder 的 WebDAVLib → WebDAVFS）不重复记
+    same_ip_other_ua = _dav_get(
+        drive, STUDENT, pat["token"], ip=DAV_ALLOWED_IP, ua="Finder/2"
+    )
+    assert same_ip_other_ua.status_code == 204
+    assert len(_dav_events(drive)) == 1
+
+    # 换一个 IP 再连才算新的登录
+    other_ip = _dav_get(drive, STUDENT, pat["token"], ip="203.0.113.10", ua="Finder/1")
+    assert other_ip.status_code == 204
     assert len(_dav_events(drive)) == 2
 
     # 失败的认证不写登录日志

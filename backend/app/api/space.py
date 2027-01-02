@@ -541,11 +541,14 @@ def _dav_basic_credentials(request: ApiRequest):
     return username, password
 
 
-def _dav_note_login(db, request: ApiRequest, user: User, ip: str,
+def _dav_note_login(db, user: User, ip: str,
                     credential_key: tuple, token_row: AccessToken | None) -> None:
-    """同一令牌/账号 + IP + UA 首次成功连接记一条 DAV 登录；后续读写只刷新令牌使用时间。"""
-    ua = (request.headers.get('user-agent') or '')[:300]
-    key = (credential_key, ip, ua)
+    """同一令牌/账号在同一 IP 首次成功连接记一条 DAV 登录；后续读写只刷新令牌使用时间。
+
+    不把 User-Agent 算进去：macOS Finder 首次连接会先后以 WebDAVLib 和 WebDAVFS
+    两个标识发请求，按 UA 区分会把同一次登录记成两条。
+    """
+    key = (credential_key, ip)
     with _dav_seen_lock:
         first = key not in _dav_seen_clients
         if first:
@@ -680,7 +683,7 @@ def dav_identity(
         'X-Archive-Groups': ','.join(_groups(user, _is_league_member(db, user))),
         'Cache-Control': 'no-store',
     }
-    _dav_note_login(db, request, user, ip, credential_key, token_row)
+    _dav_note_login(db, user, ip, credential_key, token_row)
     return Response(status_code=204, headers=headers)
 
 
