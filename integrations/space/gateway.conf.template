@@ -25,6 +25,11 @@ map "$request_method:$http_depth" $archive_dav_depth_blocked {
     ~*^PROPFIND:(?:0|1)$ 0;
     ~*^PROPFIND:.*$ 1;
 }
+# macOS Finder 需要 DAV Class 2（伪锁）才会按可写挂载；Quantum 不支持真实 LOCK。
+map $request_method $archive_dav_options_allow {
+    default "";
+    OPTIONS "OPTIONS, PROPFIND, PROPPATCH, GET, HEAD, PUT, DELETE, MKCOL, COPY, MOVE, LOCK, UNLOCK";
+}
 # 云盘只允许由 OA 页面内的同源 iframe 打开；复制地址到新标签页时拒绝顶层文档。
 map "$uri:$http_sec_fetch_dest" $archive_top_level_document {
     default 0;
@@ -98,12 +103,22 @@ server {
     location ~ ^/space/api/(public|shares?|auth/(?:token|signup|webauthn|logout))(/|$) { return 404; }
     # WebDAV：认证后给 Quantum 一个非空占位 Basic 头（它只检查存在），真实身份靠代理头。
     location ^~ /space/dav/ {
+        # 伪锁响应在内部 location 中生成，$uri 会被改写成内部路径，先记下原始路径。
+        set $archive_dav_lockroot $uri;
         # Finder 会自动探测 AppleDouble 和 QuickLook 标记文件；直接 404，省掉认证和 Quantum 一跳。
         if ($uri ~ "/\._[^/]+$") { return 404; }
         if ($uri ~ "/\.ql_disable(?:thumbnails|cache)$") { return 404; }
         if ($archive_dav_depth_blocked) { return 403; }
         if ($archive_unsafe_args) { return 400; }
         if ($archive_cross_origin_site) { return 403; }
+        # Finder 保存前会先 LOCK 再带 If 锁令牌 PUT/MOVE；这里返回伪锁成功，
+        # 真实写入仍由下面的认证和 Quantum 权限校验。PROPPATCH 也返回空成功。
+        error_page 418 = /_dav_lock;
+        error_page 419 = /_dav_proppatch;
+        error_page 420 = /_dav_unlock;
+        if ($request_method = LOCK) { return 418; }
+        if ($request_method = PROPPATCH) { return 419; }
+        if ($request_method = UNLOCK) { return 420; }
         auth_request /_archive_dav_identity;
         auth_request_set $archive_user $upstream_http_x_archive_user;
         auth_request_set $archive_groups $upstream_http_x_archive_groups;
@@ -135,6 +150,13 @@ server {
         proxy_send_timeout 3600s;
         client_body_timeout 3600s;
         send_timeout 3600s;
+        # 伪锁没有真实状态：去掉 Finder 的 If 锁令牌头，避免 Quantum 按无锁校验返回 412。
+        proxy_set_header If "";
+        # OPTIONS 对 Finder 宣称 DAV Class 2 和完整方法；实际写权限仍由 Quantum 判定。
+        proxy_hide_header DAV;
+        proxy_hide_header Allow;
+        add_header DAV "1, 2" always;
+        add_header Allow $archive_dav_options_allow always;
         # 只压缩 DAV 自己的 XML 响应；不碰 Quantum 网页 HTML/JS/CSS（隐藏菜单等页面改动不受影响）
         gzip on;
         gzip_types application/xml text/xml;
@@ -155,6 +177,37 @@ server {
         }
         add_header Cache-Control "no-store" always;
         return 403;
+    }
+
+    # Finder 的伪锁响应：返回合法的 XML/锁令牌，不维护真实锁状态。
+    # 用内部精确 location 而不是命名 location，命名的 @ 里 default_type 不生效（会变成 text/plain）。
+    # rewrite 阶段的 return 早于 access 阶段的 auth_request，所以伪锁不经过认证；
+    # 它不读写任何文件，真实读写仍走下面 DAV location 的认证和 Quantum 权限校验。
+    location = /_dav_lock {
+        internal;
+        default_type application/xml;
+        add_header DAV "1, 2" always;
+        add_header Lock-Token "<opaquelocktoken:class-oa-dav-lock>" always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Cache-Control "no-store" always;
+        return 200 "<?xml version='1.0' encoding='utf-8'?><D:prop xmlns:D='DAV:'><D:lockdiscovery><D:activelock><D:locktype><D:write/></D:locktype><D:lockscope><D:exclusive/></D:lockscope><D:depth>infinity</D:depth><D:owner/><D:timeout>Second-3600</D:timeout><D:locktoken><D:href>opaquelocktoken:class-oa-dav-lock</D:href></D:locktoken><D:lockroot><D:href>$archive_dav_lockroot</D:href></D:lockroot></D:activelock></D:lockdiscovery></D:prop>";
+    }
+
+    location = /_dav_proppatch {
+        internal;
+        default_type application/xml;
+        add_header DAV "1, 2" always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Cache-Control "no-store" always;
+        return 207 "<?xml version='1.0' encoding='utf-8'?><D:multistatus xmlns:D='DAV:'></D:multistatus>";
+    }
+
+    location = /_dav_unlock {
+        internal;
+        add_header DAV "1, 2" always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Cache-Control "no-store" always;
+        return 204;
     }
 
     location @dav_gateway_error {

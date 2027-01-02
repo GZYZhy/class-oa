@@ -434,6 +434,17 @@ def test_quantum_defaults_enable_clear_completed_queue():
     assert "archive_dav_depth_blocked" in gateway
     assert r"~*^PROPFIND:(?:0|1)$ 0;" in gateway
     assert "if ($archive_dav_depth_blocked) { return 403; }" in gateway
+    # Finder 需要 DAV Class 2 和 LOCK/UNLOCK 才按可写挂载；网关提供伪锁响应。
+    assert 'OPTIONS "OPTIONS, PROPFIND, PROPPATCH, GET, HEAD, PUT, DELETE, MKCOL, COPY, MOVE, LOCK, UNLOCK"' in gateway
+    assert 'add_header DAV "1, 2" always;' in gateway
+    assert 'proxy_set_header If "";' in gateway
+    assert "location = /_dav_lock {" in gateway
+    assert "location = /_dav_proppatch {" in gateway
+    assert "location = /_dav_unlock {" in gateway
+    assert "default_type application/xml;" in gateway
+    assert "Lock-Token" in gateway and "opaquelocktoken:" in gateway
+    assert "$archive_dav_lockroot" in gateway
+    assert "error_page 418 = /_dav_lock;" in gateway
     assert "proxy_buffering on;" in gateway and "proxy_buffers 8 64k;" in gateway
     assert gateway.count("gzip_proxied any;") == 1
     assert gateway.index("gzip_proxied any;") > gateway.index("location ^~ /space/dav/")
