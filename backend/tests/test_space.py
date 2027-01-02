@@ -433,6 +433,14 @@ def test_quantum_defaults_enable_clear_completed_queue():
     assert 'if ($uri ~ "/\\._[^/]+$") { return 404; }' not in gateway
     assert "map \"$http_x_expected_entity_length:$content_length\" $archive_dav_file_total_size" in gateway
     assert "proxy_set_header X-File-Total-Size $archive_dav_file_total_size;" in gateway
+    assert 'map $request_method $archive_dav_quota_available_match' in gateway
+    assert 'map $request_method $archive_dav_quota_used_match' in gateway
+    assert 'map $request_method $archive_dav_propfind_not_found_match' in gateway
+    assert "sub_filter $archive_dav_quota_available_match" in gateway
+    assert "sub_filter $archive_dav_quota_used_match" in gateway
+    assert "sub_filter $archive_dav_propfind_not_found_match" in gateway
+    assert "sub_filter_types application/xml text/xml;" in gateway
+    assert 'sub_filter_once off;' in gateway
     assert "archive_dav_depth_blocked" in gateway
     assert r"~*^PROPFIND:(?:0|1)$ 0;" in gateway
     assert "if ($archive_dav_depth_blocked) { return 403; }" in gateway

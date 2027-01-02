@@ -41,6 +41,22 @@ map "$http_x_expected_entity_length:$content_length" $archive_dav_file_total_siz
     ~^(\d+): $1;
     ~^:0$ 0;
 }
+# Finder 挂载后会通过 PROPFIND 查询可用空间；Quantum 不支持配额属性，会返回空值
+# 且放在 404 propstat 里，访达认为卷没有空间，上传时直接报 100060（不发 PUT）。
+# 只在 PROPFIND 响应里补上配额值并把该 propstat 改为 200；可用空间取足够大的固定值，
+# 真实配额仍由 Quantum 在写入时校验。
+map $request_method $archive_dav_quota_available_match {
+    default "__OA_NO_SUB_FILTER_MATCH__";
+    PROPFIND "<D:quota-available-bytes></D:quota-available-bytes>";
+}
+map $request_method $archive_dav_quota_used_match {
+    default "__OA_NO_SUB_FILTER_MATCH__";
+    PROPFIND "<D:quota-used-bytes></D:quota-used-bytes>";
+}
+map $request_method $archive_dav_propfind_not_found_match {
+    default "__OA_NO_SUB_FILTER_MATCH__";
+    PROPFIND "<D:status>HTTP/1.1 404 Not Found</D:status>";
+}
 # 云盘只允许由 OA 页面内的同源 iframe 打开；复制地址到新标签页时拒绝顶层文档。
 map "$uri:$http_sec_fetch_dest" $archive_top_level_document {
     default 0;
@@ -169,6 +185,13 @@ server {
         proxy_hide_header Allow;
         add_header DAV "1, 2" always;
         add_header Allow $archive_dav_options_allow always;
+        # 给 PROPFIND 响应补上配额属性，避免访达误判空间不足（100060）。
+        proxy_set_header Accept-Encoding "";
+        sub_filter $archive_dav_quota_available_match "<D:quota-available-bytes>1099511627776</D:quota-available-bytes>";
+        sub_filter $archive_dav_quota_used_match "<D:quota-used-bytes>0</D:quota-used-bytes>";
+        sub_filter $archive_dav_propfind_not_found_match "<D:status>HTTP/1.1 200 OK</D:status>";
+        sub_filter_types application/xml text/xml;
+        sub_filter_once off;
         # 只压缩 DAV 自己的 XML 响应；不碰 Quantum 网页 HTML/JS/CSS（隐藏菜单等页面改动不受影响）
         gzip on;
         gzip_types application/xml text/xml;
