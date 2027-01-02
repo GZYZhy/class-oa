@@ -444,6 +444,7 @@ def test_quantum_defaults_enable_clear_completed_queue():
     assert "default_type application/xml;" in gateway
     assert "Lock-Token" in gateway and "opaquelocktoken:" in gateway
     assert "$archive_dav_lockroot" in gateway
+    assert "map $request_uri $archive_dav_lockroot" in gateway
     assert "error_page 418 = /_dav_lock;" in gateway
     assert "proxy_buffering on;" in gateway and "proxy_buffers 8 64k;" in gateway
     assert gateway.count("gzip_proxied any;") == 1

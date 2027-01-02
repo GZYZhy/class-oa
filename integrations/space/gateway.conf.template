@@ -30,6 +30,10 @@ map $request_method $archive_dav_options_allow {
     default "";
     OPTIONS "OPTIONS, PROPFIND, PROPPATCH, GET, HEAD, PUT, DELETE, MKCOL, COPY, MOVE, LOCK, UNLOCK";
 }
+# 伪锁的 lockroot 用原始请求路径并去掉查询串：保留 % 编码，避免文件名里的 & 等字符破坏 XML。
+map $request_uri $archive_dav_lockroot {
+    ~^([^?]*) $1;
+}
 # 云盘只允许由 OA 页面内的同源 iframe 打开；复制地址到新标签页时拒绝顶层文档。
 map "$uri:$http_sec_fetch_dest" $archive_top_level_document {
     default 0;
@@ -103,8 +107,6 @@ server {
     location ~ ^/space/api/(public|shares?|auth/(?:token|signup|webauthn|logout))(/|$) { return 404; }
     # WebDAV：认证后给 Quantum 一个非空占位 Basic 头（它只检查存在），真实身份靠代理头。
     location ^~ /space/dav/ {
-        # 伪锁响应在内部 location 中生成，$uri 会被改写成内部路径，先记下原始路径。
-        set $archive_dav_lockroot $uri;
         # Finder 会自动探测 AppleDouble 和 QuickLook 标记文件；直接 404，省掉认证和 Quantum 一跳。
         if ($uri ~ "/\._[^/]+$") { return 404; }
         if ($uri ~ "/\.ql_disable(?:thumbnails|cache)$") { return 404; }
