@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from ..config import settings, smtp_enabled
 from ..models import PushSubscription, User
-from . import runtime_config
+from . import runtime_config, weather_notify_service
 from .webhook_service import DEFAULT_GLOBAL_TEMPLATE_TEXT, PLACEHOLDER_KEYS
 
 
@@ -79,6 +79,29 @@ def get_settings(db: Session) -> dict:
             ),
             "total_users": total,
         },
+        "weather": {
+            "enabled": bool(settings.notify_weather_enabled),
+            "enabled_users": weather_notify_service.count_enabled_users(db),
+            "total_users": total,
+            "defaults": {
+                "conditions": list(weather_notify_service.DEFAULT_CONDITIONS),
+                "rain_threshold": weather_notify_service.DEFAULT_RAIN_THRESHOLD,
+                "heat_threshold": weather_notify_service.DEFAULT_HEAT_THRESHOLD,
+                "cold_threshold": weather_notify_service.DEFAULT_COLD_THRESHOLD,
+                "wind_threshold": weather_notify_service.DEFAULT_WIND_THRESHOLD,
+                "window": "tomorrow",
+                "quiet_start": weather_notify_service.DEFAULT_QUIET_START,
+                "quiet_end": weather_notify_service.DEFAULT_QUIET_END,
+            },
+            "available_conditions": [
+                {"code": code, "label": label}
+                for code, label in weather_notify_service.CONDITIONS.items()
+            ],
+            "windows": [
+                {"code": code, "label": label}
+                for code, label in weather_notify_service.WINDOWS.items()
+            ],
+        },
         "browser": {
             "enabled_users": browser_users,
             "subscriptions": browser_subscriptions,
@@ -95,6 +118,7 @@ def save_settings(db: Session, payload, *, updated_by_no: str, updated_by_name: 
         "notify_webhook_enabled": "true" if payload.webhook_enabled else "false",
         "notify_pushplus_enabled": "true" if payload.pushplus_enabled else "false",
         "notify_serverchan_enabled": "true" if payload.serverchan_enabled else "false",
+        "notify_weather_enabled": "true" if payload.weather_enabled else "false",
         "notify_webhook_domains": (payload.webhook_domains or "").strip(),
         "notify_global_webhook_url": (payload.global_webhook_url or "").strip(),
         "notify_global_webhook_template": (payload.global_webhook_template or "").strip(),
@@ -122,3 +146,13 @@ def revoke_all_webpush(db: Session) -> tuple[int, int]:
     )
     deleted = db.query(PushSubscription).delete(synchronize_session=False)
     return deleted or 0, users
+
+
+def force_weather_enable(db: Session, payload) -> int:
+    """按指定配置强制开启尚未开启者的天气提醒；已开启者保持原配置"""
+    return weather_notify_service.force_enable(db, payload)
+
+
+def force_weather_disable(db: Session) -> int:
+    """强制关闭所有真实账号的天气提醒，返回受影响账号数"""
+    return weather_notify_service.force_disable(db)

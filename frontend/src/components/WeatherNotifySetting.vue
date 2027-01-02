@@ -5,25 +5,34 @@
       <el-collapse-item name="weather">
         <template #title>
           <span class="collapse-title">天气提醒</span>
-          <span class="collapse-badge" :class="{ off: !rule.enabled }">
-            {{ rule.enabled ? '已开启' : '未开启' }}
+          <span class="collapse-badge" :class="{ off: !available || !rule.enabled }">
+            {{ !available ? '已停用' : rule.enabled ? '已开启' : '未开启' }}
           </span>
         </template>
 
         <div class="panel-sub">按你选的条件定期看一次预报，命中就推给你</div>
 
+        <el-alert
+          v-if="!available"
+          type="info"
+          :closable="false"
+          show-icon
+          style="margin-bottom: 16px;"
+          title="管理员已暂时关闭天气提醒功能，暂不可用"
+        />
+
         <div v-loading="loading">
-          <el-form label-width="96px">
+          <el-form label-width="96px" :disabled="!available">
             <el-form-item label="开启提醒">
               <el-switch v-model="rule.enabled" />
               <span class="rule-hint">关掉就什么都不会推</span>
             </el-form-item>
           </el-form>
 
-          <WeatherRuleForm :rule="rule" :meta="meta" show-quiet :disabled="!rule.enabled" />
+          <WeatherRuleForm :rule="rule" :meta="meta" show-quiet :disabled="!available || !rule.enabled" />
 
           <div class="actions">
-            <el-button type="primary" size="small" :loading="saving" @click="handleSave">
+            <el-button type="primary" size="small" :disabled="!available" :loading="saving" @click="handleSave">
               保存
             </el-button>
           </div>
@@ -50,6 +59,8 @@ const active = ref([])
 
 const loading = ref(false)
 const saving = ref(false)
+// 管理员在「运行维护 → 消息通知」里的天气提醒全局开关
+const available = ref(true)
 
 // 字段名和后端一一对应；未加载完成时给一份保守默认值，避免表单项闪成空
 const rule = reactive({
@@ -85,6 +96,7 @@ async function load() {
     meta.conditions = data.available_conditions || []
     meta.windows = data.windows || []
     sourceLabel.value = data.source_label || 'Open-Meteo'
+    available.value = data.available !== false
   } catch (e) {
     ElMessage.error('天气提醒设置加载失败')
   } finally {

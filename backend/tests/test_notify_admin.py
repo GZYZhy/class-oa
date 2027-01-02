@@ -43,6 +43,7 @@ def _payload(**overrides):
         "webhook_enabled": True,
         "pushplus_enabled": True,
         "serverchan_enabled": True,
+        "weather_enabled": True,
         "webhook_domains": "",
         "global_webhook_url": "",
         "global_webhook_template": "",
@@ -77,21 +78,33 @@ def test_settings_shape_and_switches(b):
     assert "{{name}}" in data["webhook"]["default_global_template"]
     assert "{{qq}}" in data["webhook"]["default_global_template"]
     assert data["webhook"]["global_headers"] == ""
+    weather = data["weather"]
+    assert weather["enabled"] is True
+    assert weather["enabled_users"] == 0 and weather["total_users"] == 2
+    assert weather["defaults"]["conditions"] == ["rain"]
+    assert weather["defaults"]["window"] == "tomorrow"
+    assert {item["code"] for item in weather["available_conditions"]} >= {
+        "rain", "snow", "storm", "heat", "cold", "wind", "alert",
+    }
+    assert {item["code"] for item in weather["windows"]} == {
+        "today", "tomorrow", "next24h",
+    }
 
     r = _save(
         b,
         email_enabled=False, bark_enabled=False, webhook_enabled=False,
-        pushplus_enabled=False, serverchan_enabled=False,
+        pushplus_enabled=False, serverchan_enabled=False, weather_enabled=False,
     )
     assert r.status_code == 200, r.text
     data = r.json()
-    for key in ("email", "bark", "webhook", "pushplus", "serverchan"):
+    for key in ("email", "bark", "webhook", "pushplus", "serverchan", "weather"):
         assert data[key]["enabled"] is False
 
     assert b.client.get("/api/auth/email-notify").json()["available"] is False
     assert b.client.get("/api/auth/pushplus").json()["available"] is False
     assert b.client.get("/api/auth/serverchan").json()["available"] is False
     assert b.client.get("/api/auth/webhook").json()["available"] is False
+    assert b.client.get("/api/weather/notify").json()["available"] is False
 
     logs = b.rows(
         "SELECT detail FROM operation_logs WHERE action = ? ORDER BY id DESC LIMIT 1",
@@ -314,3 +327,101 @@ def test_global_switches_block_test_endpoints(b):
         assert r.status_code == 400, f"{url}: {r.text}"
         assert "管理员已关闭" in r.json()["detail"]
         assert keyword in r.json()["detail"]
+
+
+def test_weather_force_enable_and_disable(b):
+    # 管理员先给自己开启一套个性化配置，之后强制开启不能覆盖它
+    r = b.client.put("/api/weather/notify", json={
+        "enabled": True,
+        "conditions": ["heat"],
+        "rain_threshold": 50,
+        "heat_threshold": 30,
+        "cold_threshold": 5,
+        "wind_threshold": 45,
+        "window": "today",
+        "quiet_start": 1,
+        "quiet_end": 2,
+    })
+    assert r.status_code == 200, r.text
+    assert _settings(b)["weather"]["enabled_users"] == 1
+
+    config = {
+        "enabled": True,
+        "conditions": ["rain", "snow"],
+        "rain_threshold": 75,
+        "heat_threshold": 38,
+        "cold_threshold": -5,
+        "wind_threshold": 50,
+        "window": "next24h",
+        "quiet_start": 23,
+        "quiet_end": 6,
+    }
+    r = b.client.post("/api/admin/notify-settings/weather/force", json=config)
+    assert r.status_code == 200, r.text
+    assert r.json()["affected"] == 1, "只应开启尚未开启的学生账号"
+    assert _settings(b)["weather"]["enabled_users"] == 2
+
+    admin_row = b.rows(
+        "SELECT enabled, conditions, rain_threshold, heat_threshold, cold_threshold,"
+        " wind_threshold, window, quiet_start, quiet_end FROM weather_notify_settings"
+        " WHERE student_no = ?", ADMIN_NO,
+    )[0]
+    assert bool(admin_row[0]) is True
+    assert json_loads(admin_row[1]) == ["heat"]
+    assert admin_row[2:] == (50, 30, 5, 45, "today", 1, 2), "已开启账号的配置不能被覆盖"
+
+    student_row = b.rows(
+        "SELECT enabled, conditions, rain_threshold, heat_threshold, cold_threshold,"
+        " wind_threshold, window, quiet_start, quiet_end FROM weather_notify_settings"
+        " WHERE student_no = ?", STUDENT_NO,
+    )[0]
+    assert bool(student_row[0]) is True
+    assert json_loads(student_row[1]) == ["rain", "snow"]
+    assert student_row[2:] == (75, 38, -5, 50, "next24h", 23, 6)
+
+    # 再强制开启一次：所有人都已开启，受影响 0，配置保持各自原样
+    r = b.client.post("/api/admin/notify-settings/weather/force", json={
+        **config, "conditions": ["wind"], "window": "today",
+    })
+    assert r.status_code == 200, r.text
+    assert r.json()["affected"] == 0
+    assert b.rows(
+        "SELECT conditions, window FROM weather_notify_settings WHERE student_no = ?",
+        STUDENT_NO,
+    )[0] == ('["rain", "snow"]', "next24h")
+
+    # 条件为空时拒绝开启
+    r = b.client.post("/api/admin/notify-settings/weather/force", json={
+        **config, "conditions": [],
+    })
+    assert r.status_code == 400
+    assert "天气条件" in r.json()["detail"]
+
+    # 强制关闭所有人的提醒：开关全部关闭，个人配置保留
+    r = b.client.post("/api/admin/notify-settings/weather/force", json={"enabled": False})
+    assert r.status_code == 200, r.text
+    assert r.json()["affected"] == 2
+    assert _settings(b)["weather"]["enabled_users"] == 0
+    rows = b.rows(
+        "SELECT student_no, enabled, conditions, window FROM weather_notify_settings"
+        " ORDER BY student_no"
+    )
+    assert [(no, bool(enabled)) for no, enabled, _, _ in rows] == [
+        (ADMIN_NO, False), (STUDENT_NO, False),
+    ]
+    assert rows[0][2:] == ('["heat"]', "today")
+    assert rows[1][2:] == ('["rain", "snow"]', "next24h")
+
+    logs = b.rows(
+        "SELECT action FROM operation_logs WHERE action LIKE '%天气提醒%' ORDER BY id"
+    )
+    assert [row[0] for row in logs] == [
+        "强制开启所有人的天气提醒",
+        "强制开启所有人的天气提醒",
+        "强制关闭所有人的天气提醒",
+    ]
+
+
+def json_loads(text):
+    import json
+    return json.loads(text)

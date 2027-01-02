@@ -39,6 +39,7 @@ GET /api/weather/notify
 | 字段路径 | 类型 | 必需 | 说明 / 约束 |
 | --- | --- | --- | --- |
 | `enabled` | boolean | 是 | — |
+| `available` | boolean | 否 | 默认：`true` |
 | `conditions` | string[] | 是 | — |
 | `rain_threshold` | integer | 是 | — |
 | `heat_threshold` | integer | 是 | — |

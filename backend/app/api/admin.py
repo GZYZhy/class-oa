@@ -70,6 +70,7 @@ from ..schemas import (
     NotifySettingsResponse,
     NotifySettingsUpdate,
     EmailForceRequest,
+    WeatherForceRequest,
     UpdateCheckResponse,
 )
 from ..services import token_guard
@@ -2659,6 +2660,36 @@ def force_email_notify(
     db.commit()
     text = "已强制开启所有人的邮件通知" if data.enabled else "已强制关闭所有人的邮件通知"
     return {"message": f"{text}（{affected} 个账号）", "affected": affected, "users": affected}
+
+
+@router.post(
+    "/notify-settings/weather/force",
+    summary="强制开启或关闭所有人的天气提醒（仅管理员）",
+    response_model=NotifyActionResponse,
+)
+def force_weather_notify(
+    data: WeatherForceRequest,
+    user: User = Depends(admin_required),
+    db: Session = Depends(get_db),
+    ip: str = Depends(get_client_ip),
+):
+    if data.enabled:
+        try:
+            affected = notify_admin_service.force_weather_enable(db, data)
+        except ValueError as exc:
+            db.rollback()
+            raise HTTPException(status_code=400, detail=str(exc))
+        action = "强制开启所有人的天气提醒"
+        detail = f"按指定配置开启 {affected} 个账号（已开启账号的配置不覆盖）"
+        message = f"已按指定配置开启 {affected} 个账号的天气提醒（已开启的账号不受影响）"
+    else:
+        affected = notify_admin_service.force_weather_disable(db)
+        action = "强制关闭所有人的天气提醒"
+        detail = f"关闭 {affected} 个账号的天气提醒"
+        message = f"已关闭所有人的天气提醒（{affected} 个账号）"
+    log_operation(db, user, action, target="全部账号", detail=detail, ip=ip)
+    db.commit()
+    return {"message": message, "affected": affected, "users": affected}
 
 
 @router.post(

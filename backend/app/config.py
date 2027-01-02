@@ -230,6 +230,8 @@ class Settings(BaseSettings):
     notify_webhook_enabled: bool = True
     notify_pushplus_enabled: bool = True
     notify_serverchan_enabled: bool = True
+    # 个人天气提醒功能全局开关；不影响首页天气卡和管理员天气横幅
+    notify_weather_enabled: bool = True
     # Webhook 域名白名单：一行/逗号一个域名，留空 = 不限制域名（仍走公网 IP 校验）。
     # 填写后同时作用于个人 webhook、测试发送和全局 webhook 保存/发送
     notify_webhook_domains: str = ""

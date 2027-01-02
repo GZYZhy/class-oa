@@ -100,6 +100,46 @@
         <p class="tip">{{ item.desc }}</p>
       </section>
 
+      <!-- 天气提醒 -->
+      <section class="notify-card">
+        <div class="card-head">
+          <span class="card-title">天气提醒</span>
+          <el-switch v-model="form.weather_enabled" active-text="开启" inactive-text="关闭" />
+        </div>
+        <div class="card-stats">
+          已开启：<strong>{{ settings.weather.enabled_users }}</strong> / {{ settings.weather.total_users }} 人
+        </div>
+        <p class="tip">
+          关闭后所有人的个人天气提醒都会暂停推送，个人设置保留；不影响首页天气卡和管理员天气横幅。
+        </p>
+        <div class="weather-force">
+          <div class="force-title">按指定配置强制开启</div>
+          <p class="tip">
+            只应用到尚未开启天气提醒的账号；已经开启的账号会保留自己的配置，不会被覆盖。
+          </p>
+          <WeatherRuleForm :rule="weatherRule" :meta="weatherMeta" show-quiet />
+          <div class="card-actions">
+            <el-button
+              size="small"
+              plain
+              :loading="forcingWeather === 'on'"
+              @click="handleForceWeather(true)"
+            >
+              按以上配置强制开启所有人的提醒
+            </el-button>
+            <el-button
+              size="small"
+              plain
+              :loading="forcingWeather === 'off'"
+              @click="handleForceWeather(false)"
+            >
+              强制关闭所有人的天气提醒
+            </el-button>
+          </div>
+        </div>
+        <p class="tip">强制关闭所有人的天气提醒会保留每个人已保存的天气条件，之后可自行重新开启。</p>
+      </section>
+
       <!-- 浏览器通知 -->
       <section class="notify-card">
         <div class="card-head">
@@ -143,13 +183,16 @@ import {
   getNotifySettings,
   saveNotifySettings,
   forceEmailNotify,
-  revokeAllWebPush
+  revokeAllWebPush,
+  forceWeatherNotify
 } from '@/api/admin'
+import WeatherRuleForm from '@/components/WeatherRuleForm.vue'
 
 const loading = ref(false)
 const saving = ref(false)
 // '' | 'on' | 'off'，用来只让被点击的那个强制按钮转圈
 const forcing = ref('')
+const forcingWeather = ref('')
 const revoking = ref(false)
 const settings = ref(null)
 
@@ -159,11 +202,25 @@ const form = reactive({
   webhook_enabled: true,
   pushplus_enabled: true,
   serverchan_enabled: true,
+  weather_enabled: true,
   webhook_domains: '',
   global_webhook_url: '',
   global_webhook_template: '',
   global_webhook_headers: ''
 })
+
+// 管理员强制开启天气提醒时使用的配置；默认值由后端下发
+const weatherRule = reactive({
+  conditions: ['rain'],
+  rain_threshold: 60,
+  heat_threshold: 35,
+  cold_threshold: 0,
+  wind_threshold: 39,
+  window: 'tomorrow',
+  quiet_start: 22,
+  quiet_end: 7
+})
+const weatherMeta = reactive({ conditions: [], windows: [] })
 
 const placeholderText = computed(() => {
   const keys = settings.value?.webhook?.placeholders || []
@@ -198,23 +255,37 @@ const simpleChannels = computed(() => {
   ]
 })
 
-function applyData(data) {
+function applyData(data, keepWeatherRule = false) {
   settings.value = data
   form.email_enabled = !!data.email.enabled
   form.bark_enabled = !!data.bark.enabled
   form.webhook_enabled = !!data.webhook.enabled
   form.pushplus_enabled = !!data.pushplus.enabled
   form.serverchan_enabled = !!data.serverchan.enabled
+  form.weather_enabled = !!data.weather?.enabled
   form.webhook_domains = data.webhook.domains || ''
   form.global_webhook_url = data.webhook.global_url || ''
   form.global_webhook_template = data.webhook.global_template || ''
   form.global_webhook_headers = data.webhook.global_headers || ''
+  if (!keepWeatherRule) {
+    const defaults = data.weather?.defaults || {}
+    weatherRule.conditions = defaults.conditions || ['rain']
+    weatherRule.rain_threshold = defaults.rain_threshold ?? 60
+    weatherRule.heat_threshold = defaults.heat_threshold ?? 35
+    weatherRule.cold_threshold = defaults.cold_threshold ?? 0
+    weatherRule.wind_threshold = defaults.wind_threshold ?? 39
+    weatherRule.window = defaults.window || 'tomorrow'
+    weatherRule.quiet_start = defaults.quiet_start ?? 22
+    weatherRule.quiet_end = defaults.quiet_end ?? 7
+    weatherMeta.conditions = data.weather?.available_conditions || []
+    weatherMeta.windows = data.weather?.windows || []
+  }
 }
 
-async function fetchSettings(showError = true) {
+async function fetchSettings(showError = true, keepWeatherRule = false) {
   loading.value = true
   try {
-    applyData(await getNotifySettings())
+    applyData(await getNotifySettings(), keepWeatherRule)
   } catch (e) {
     if (showError) ElMessage.error(e?.response?.data?.detail || '消息通知设置加载失败')
   } finally {
@@ -226,7 +297,7 @@ async function handleSave() {
   saving.value = true
   try {
     const data = await saveNotifySettings({ ...form })
-    applyData(data)
+    applyData(data, true)
     ElMessage.success('已保存，立即生效')
   } catch (e) {
     ElMessage.error(e?.response?.data?.detail || '保存失败')
@@ -255,6 +326,34 @@ async function handleForceEmail(enabled) {
     ElMessage.error(e?.response?.data?.detail || `强制${action}失败`)
   } finally {
     forcing.value = ''
+  }
+}
+
+async function handleForceWeather(enabled) {
+  if (enabled && !weatherRule.conditions.length) {
+    ElMessage.warning('请至少选择一种天气条件')
+    return
+  }
+  const title = enabled ? '强制开启所有人的天气提醒' : '强制关闭所有人的天气提醒'
+  const tip = enabled
+    ? '将按当前选择的配置开启所有尚未开启天气提醒的账号；已经开启的账号配置不会被覆盖。确定继续吗？'
+    : '将关闭所有人的天气提醒，个人已保存的天气条件会保留。确定继续吗？'
+  try {
+    await ElMessageBox.confirm(tip, title, {
+      type: 'warning', confirmButtonText: '确定', cancelButtonText: '取消'
+    })
+  } catch (e) {
+    return
+  }
+  forcingWeather.value = enabled ? 'on' : 'off'
+  try {
+    const res = await forceWeatherNotify({ enabled, ...weatherRule })
+    ElMessage.success(res.message || title)
+    await fetchSettings(false, true)
+  } catch (e) {
+    ElMessage.error(e?.response?.data?.detail || `${title}失败`)
+  } finally {
+    forcingWeather.value = ''
   }
 }
 
@@ -329,6 +428,19 @@ onMounted(() => fetchSettings())
 
 .webhook-form {
   margin-top: 12px;
+}
+
+.weather-force {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--el-border-color-lighter);
+}
+
+.force-title {
+  margin-bottom: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
 }
 
 .webhook-form :deep(.el-form-item) {

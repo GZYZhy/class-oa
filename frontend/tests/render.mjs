@@ -8845,7 +8845,8 @@ console.log('\n▶ 消息通知：PushPlus / Server酱 / Webhook 请求头 / 管
   const adminApi = read('/src/api/admin.js')
   check(adminApi.includes("url: '/admin/notify-settings'") &&
     adminApi.includes("url: '/admin/notify-settings/email/force'") &&
-    adminApi.includes("url: '/admin/notify-settings/webpush/revoke-all'"),
+    adminApi.includes("url: '/admin/notify-settings/webpush/revoke-all'") &&
+    adminApi.includes("url: '/admin/notify-settings/weather/force'"),
   '消息通知管理接口路径与后端一致')
 
   const panel = read('/src/components/NotifySettingsPanel.vue')
@@ -8861,6 +8862,16 @@ console.log('\n▶ 消息通知：PushPlus / Server酱 / Webhook 请求头 / 管
     panel.includes('v-model="form.global_webhook_template"') &&
     panel.includes('v-model="form.global_webhook_headers"'),
   'Webhook 卡片可配置域名白名单、全局 webhook 地址、模板与请求头')
+  check(panel.includes('v-model="form.weather_enabled"') &&
+    panel.includes('handleForceWeather') &&
+    panel.includes('按以上配置强制开启所有人的提醒') &&
+    panel.includes('强制关闭所有人的天气提醒') &&
+    panel.includes('已经开启的账号会保留自己的配置'),
+  '天气提醒卡片可切换全局开关并按指定配置强制开关')
+  const personalWeather = read('/src/components/WeatherNotifySetting.vue')
+  check(personalWeather.includes('管理员已暂时关闭天气提醒功能') &&
+    personalWeather.includes('available'),
+  '个人天气提醒设置遵循管理员全局开关')
   check(panel.includes('全局 Webhook 不受该开关和域名白名单限制') &&
     panel.includes('只作用于个人 Webhook 及其测试发送'),
   '页面说明全局 Webhook 不受开关与白名单限制')
@@ -8879,6 +8890,21 @@ console.log('\n▶ 消息通知：PushPlus / Server酱 / Webhook 请求头 / 管
     },
     pushplus: { enabled: true, enabled_users: 4, total_users: 36 },
     serverchan: { enabled: false, enabled_users: 1, total_users: 36 },
+    weather: {
+      enabled: true, enabled_users: 6, total_users: 36,
+      defaults: {
+        conditions: ['rain'], rain_threshold: 60, heat_threshold: 35,
+        cold_threshold: 0, wind_threshold: 39, window: 'tomorrow',
+        quiet_start: 22, quiet_end: 7
+      },
+      available_conditions: [
+        { code: 'rain', label: '降雨' }, { code: 'snow', label: '降雪' }
+      ],
+      windows: [
+        { code: 'today', label: '今天' }, { code: 'tomorrow', label: '明天' },
+        { code: 'next24h', label: '未来 24 小时' }
+      ]
+    },
     browser: { enabled_users: 5, subscriptions: 8, total_users: 36 }
   }
   const { html: notifyHtml, warns: notifyWarns } = await renderPatched(
@@ -8890,7 +8916,9 @@ console.log('\n▶ 消息通知：PushPlus / Server酱 / Webhook 请求头 / 管
     '电子邮件', 'Webhook', 'Bark 推送', 'PushPlus 推送', 'Server酱（Turbo）',
     '浏览器通知（Web Push）', '强制开启所有人的邮件通知', '强制关闭所有人的邮件通知',
     '一键吊销全部浏览器通知订阅', '域名白名单', '全局 Webhook 地址', '全局 Webhook 模板',
-    '全局 Webhook 请求头', '保存设置', 'SMTP 尚未配置'
+    '全局 Webhook 请求头', '天气提醒', '按以上配置强制开启所有人的提醒',
+    '强制关闭所有人的天气提醒', '关注天气', '降雨概率', '夜间免打扰',
+    '保存设置', 'SMTP 尚未配置'
   ]) {
     check(notifyHtml.includes(text), `消息通知面板渲染：${text}`)
   }

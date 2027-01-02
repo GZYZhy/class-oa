@@ -7,6 +7,7 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
+from ..config import settings
 from ..database import get_db
 from ..models import User
 from ..schemas import (
@@ -33,6 +34,7 @@ def current_weather(db: Session = Depends(get_db)):
 def _notify_payload(db: Session, row) -> WeatherNotifySettingsResponse:
     return WeatherNotifySettingsResponse(
         enabled=bool(row.enabled),
+        available=bool(settings.notify_weather_enabled),
         conditions=weather_notify_service.parse_conditions(row.conditions),
         rain_threshold=row.rain_threshold,
         heat_threshold=row.heat_threshold,

@@ -393,6 +393,11 @@ export function revokeAllWebPush() {
   return request({ url: '/admin/notify-settings/webpush/revoke-all', method: 'post' })
 }
 
+/** 强制开启（按指定配置，不覆盖已开启账号）或关闭所有人的天气提醒 */
+export function forceWeatherNotify(data) {
+  return request({ url: '/admin/notify-settings/weather/force', method: 'post', data })
+}
+
 /**
  * 检查有没有新版本
  *

@@ -197,6 +197,8 @@ FIELDS: tuple[Field, ...] = (
           help="关闭后所有人的 PushPlus 推送都暂停发送，个人设置保留"),
     Field("notify_serverchan_enabled", "Server酱（Turbo）全局开关", "消息通知", kind="bool",
           help="关闭后所有人的 Server酱推送都暂停发送，个人设置保留"),
+    Field("notify_weather_enabled", "天气提醒全局开关", "消息通知", kind="bool",
+          help="关闭后所有人的个人天气提醒暂停发送，个人设置保留；不影响首页天气卡和天气横幅"),
     Field("notify_webhook_domains", "Webhook 域名白名单", "消息通知",
           help="每行或逗号分隔一个域名；留空表示不限制域名（仍会校验 HTTPS 和公网 IP）"),
     Field("notify_global_webhook_url", "全局 Webhook 地址", "消息通知",

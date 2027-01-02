@@ -9,6 +9,8 @@ class WeatherNotifyOption(BaseModel):
 
 class WeatherNotifySettingsResponse(BaseModel):
     enabled: bool
+    # 管理员是否在「运行维护 → 消息通知」关闭了天气提醒功能
+    available: bool = True
     conditions: list[str]
     rain_threshold: int
     heat_threshold: int

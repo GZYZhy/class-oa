@@ -28,9 +28,11 @@ import json
 import os
 from datetime import datetime, time, timedelta
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..models import WeatherNotifySettings
+from ..config import settings
+from ..models import User, WeatherNotifySettings
 from . import weather_service
 from .notify_service import deliver_now, recipients
 
@@ -120,6 +122,20 @@ def get_settings(db: Session, student_no: str) -> WeatherNotifySettings:
     return row if row is not None else _default_notify_row(student_no)
 
 
+def apply_rule_fields(row: WeatherNotifySettings, data, *, enabled: bool | None = None) -> None:
+    """把一份天气规则写进行对象（不提交）。阈值统一夹紧，避免越界值进库"""
+    row.enabled = bool(data.enabled) if enabled is None else bool(enabled)
+    row.conditions = dump_conditions(getattr(data, "conditions", []))
+    row.rain_threshold = _clamp(getattr(data, "rain_threshold", DEFAULT_RAIN_THRESHOLD), 10, 100)
+    row.heat_threshold = _clamp(getattr(data, "heat_threshold", DEFAULT_HEAT_THRESHOLD), 20, 45)
+    row.cold_threshold = _clamp(getattr(data, "cold_threshold", DEFAULT_COLD_THRESHOLD), -40, 15)
+    row.wind_threshold = _clamp(getattr(data, "wind_threshold", DEFAULT_WIND_THRESHOLD), 10, 120)
+    window = getattr(data, "window", "tomorrow")
+    row.window = window if window in WINDOWS else "tomorrow"
+    row.quiet_start = _clamp(getattr(data, "quiet_start", DEFAULT_QUIET_START), 0, 23)
+    row.quiet_end = _clamp(getattr(data, "quiet_end", DEFAULT_QUIET_END), 0, 23)
+
+
 def put_settings(db: Session, student_no: str, data) -> WeatherNotifySettings:
     """保存（整体覆盖）。阈值做一次夹紧，防止前端传进越界值"""
     row = (
@@ -131,20 +147,77 @@ def put_settings(db: Session, student_no: str, data) -> WeatherNotifySettings:
         row = WeatherNotifySettings(student_no=student_no)
         db.add(row)
 
-    row.enabled = bool(data.enabled)
-    row.conditions = dump_conditions(data.conditions)
-    row.rain_threshold = _clamp(getattr(data, "rain_threshold", DEFAULT_RAIN_THRESHOLD), 10, 100)
-    row.heat_threshold = _clamp(getattr(data, "heat_threshold", DEFAULT_HEAT_THRESHOLD), 20, 45)
-    row.cold_threshold = _clamp(getattr(data, "cold_threshold", DEFAULT_COLD_THRESHOLD), -40, 15)
-    row.wind_threshold = _clamp(getattr(data, "wind_threshold", DEFAULT_WIND_THRESHOLD), 10, 120)
-    window = getattr(data, "window", "tomorrow")
-    row.window = window if window in WINDOWS else "tomorrow"
-    row.quiet_start = _clamp(getattr(data, "quiet_start", DEFAULT_QUIET_START), 0, 23)
-    row.quiet_end = _clamp(getattr(data, "quiet_end", DEFAULT_QUIET_END), 0, 23)
-
+    apply_rule_fields(row, data)
     db.commit()
     db.refresh(row)
     return row
+
+
+def count_enabled_users(db: Session) -> int:
+    """当前开启天气提醒的真实账号数（排除初始化临时账号）"""
+    return (
+        db.query(func.count(WeatherNotifySettings.id))
+        .join(User, User.student_no == WeatherNotifySettings.student_no)
+        .filter(
+            User.is_bootstrap.is_(False),
+            WeatherNotifySettings.enabled.is_(True),
+        )
+        .scalar()
+        or 0
+    )
+
+
+def force_enable(db: Session, data) -> int:
+    """按指定配置强制开启所有尚未开启者的天气提醒，已开启者保持原配置不动
+
+    返回本次实际开启/覆盖配置的账号数（不提交，由调用方统一提交和记日志）。
+    未开启但没有行、或已有行但 enabled=False 的账号都按这份配置开启并重置去重键。
+    """
+    if not parse_conditions(dump_conditions(getattr(data, "conditions", []))):
+        raise ValueError("请至少选择一种天气条件")
+    users = [
+        row[0]
+        for row in db.query(User.student_no)
+        .filter(User.is_bootstrap.is_(False))
+        .all()
+    ]
+    if not users:
+        return 0
+    rows = {
+        row.student_no: row
+        for row in db.query(WeatherNotifySettings)
+        .filter(WeatherNotifySettings.student_no.in_(users))
+        .all()
+    }
+    applied = 0
+    for student_no in users:
+        row = rows.get(student_no)
+        if row is not None and row.enabled:
+            continue  # 已开启的人保留自己的配置，不覆盖
+        if row is None:
+            row = WeatherNotifySettings(student_no=student_no)
+            db.add(row)
+        apply_rule_fields(row, data, enabled=True)
+        row.last_key = ""
+        applied += 1
+    db.flush()
+    return applied
+
+
+def force_disable(db: Session) -> int:
+    """关闭所有真实账号的天气提醒开关（保留各自配置和去重记录），返回受影响账号数"""
+    users = [
+        row[0]
+        for row in db.query(User.student_no)
+        .filter(User.is_bootstrap.is_(False))
+        .all()
+    ]
+    if not users:
+        return 0
+    return db.query(WeatherNotifySettings).filter(
+        WeatherNotifySettings.student_no.in_(users),
+        WeatherNotifySettings.enabled.is_(True),
+    ).update({WeatherNotifySettings.enabled: False}, synchronize_session=False)
 
 
 def _clamp(value, low, high) -> int:
@@ -448,6 +521,8 @@ def run_once(db: Session, now: datetime | None = None) -> int:
     由 scheduler 的线程调用，所以这里**同步发**（deliver_now），并且必须用
     调用方传进来的会话 —— 线程里自开第二个连接会和主请求撞 SQLite 的写锁。
     """
+    if not settings.notify_weather_enabled:
+        return 0
     now = now or datetime.now()
     rows = db.query(WeatherNotifySettings).filter(WeatherNotifySettings.enabled.is_(True)).all()
     if not rows:

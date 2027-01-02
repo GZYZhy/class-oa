@@ -23,7 +23,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.config import settings
 from app.database import Base
-from app.models import WeatherBannerSettings
+from app.models import WeatherBannerSettings, WeatherNotifySettings
 from app.schemas import WeatherBannerSettingsUpdate
 from app.services import weather_notify_service as wn
 from app.services import weather_service as ws
@@ -719,3 +719,27 @@ def test_notification_key_is_stable_across_sources_and_alerts():
     assert a != b
     assert a.startswith("today:2026-11-08:alert:")
 
+
+
+def test_run_once_respects_global_weather_switch(tmp_path, monkeypatch):
+    """管理员关闭天气提醒全局开关后，巡检不再取预报也不发送"""
+    engine = create_engine(f"sqlite:///{tmp_path / 'weather_switch.db'}")
+    Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine)()
+    try:
+        row = wn._default_notify_row("2024000001")
+        row.enabled = True
+        db.add(row)
+        db.commit()
+        monkeypatch.setattr(settings, "notify_weather_enabled", False)
+        called = {"forecast": False}
+
+        def fake_forecast(_db):
+            called["forecast"] = True
+            return _forecast()
+
+        monkeypatch.setattr(wn.weather_service, "forecast", fake_forecast)
+        assert wn.run_once(db, datetime(2026, 10, 25, 8, 0)) == 0
+        assert called["forecast"] is False
+    finally:
+        db.close()

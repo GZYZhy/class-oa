@@ -8,6 +8,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
+from .weather import WeatherNotifyOption
+
 
 class OpsConfigField(BaseModel):
     key: str
@@ -96,12 +98,39 @@ class NotifyWebhookStats(NotifyChannelStats):
     placeholders: list[str] = Field(default_factory=list)
 
 
+class NotifyWeatherDefaults(BaseModel):
+    """管理员强制开启天气提醒时使用的默认配置"""
+    conditions: list[str] = Field(default_factory=lambda: ["rain"])
+    rain_threshold: int = 60
+    heat_threshold: int = 35
+    cold_threshold: int = 0
+    wind_threshold: int = 39
+    window: str = "tomorrow"
+    quiet_start: int = 22
+    quiet_end: int = 7
+
+
+class NotifyWeatherStats(BaseModel):
+    enabled: bool
+    enabled_users: int
+    total_users: int
+    defaults: NotifyWeatherDefaults
+    available_conditions: list[WeatherNotifyOption] = Field(default_factory=list)
+    windows: list[WeatherNotifyOption] = Field(default_factory=list)
+
+
+class WeatherForceRequest(NotifyWeatherDefaults):
+    """强制开启/关闭所有人的天气提醒；enabled=True 时按其余字段的配置开启未开启者"""
+    enabled: bool = True
+
+
 class NotifySettingsResponse(BaseModel):
     email: NotifyEmailStats
     bark: NotifyChannelStats
     webhook: NotifyWebhookStats
     pushplus: NotifyChannelStats
     serverchan: NotifyChannelStats
+    weather: NotifyWeatherStats
     browser: NotifyBrowserStats
 
 
@@ -111,6 +140,7 @@ class NotifySettingsUpdate(BaseModel):
     webhook_enabled: bool = True
     pushplus_enabled: bool = True
     serverchan_enabled: bool = True
+    weather_enabled: bool = True
     webhook_domains: str = ""
     global_webhook_url: str = ""
     global_webhook_template: str = ""
