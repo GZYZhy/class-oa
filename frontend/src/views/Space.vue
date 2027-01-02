@@ -1,19 +1,15 @@
 <template>
   <section class="archive-page" v-loading="preparing">
     <p v-if="error" class="archive-error" role="alert">{{ error }}</p>
-    <template v-else-if="ready">
-      <div class="archive-toolbar">
-        <el-button size="small" @click="copyDirectoryLink">复制本目录链接</el-button>
-      </div>
-      <iframe
-        ref="frame"
-        :src="spaceUrl"
-        title="班级云盘"
-        class="archive-frame"
-        allow="clipboard-read; clipboard-write"
-        @load="hideNativeMenus"
-      />
-    </template>
+    <iframe
+      v-else-if="ready"
+      ref="frame"
+      :src="spaceUrl"
+      title="班级云盘"
+      class="archive-frame"
+      allow="clipboard-read; clipboard-write"
+      @load="hideNativeMenus"
+    />
   </section>
 </template>
 
@@ -144,16 +140,6 @@ function hideNativeMenus() {
   observer.observe(doc.body, { childList: true, subtree: true })
 }
 
-function copyDirectoryLink() {
-  let raw = ''
-  try {
-    raw = pathnameToSpacePath(frame.value?.contentWindow?.location?.pathname || '')
-  } catch {
-    raw = ''
-  }
-  copyText(buildSpaceDeepLink(raw, window.location))
-}
-
 async function prepare() {
   preparing.value = true
   error.value = ''
@@ -180,27 +166,15 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .archive-page {
-  display: flex;
-  flex-direction: column;
   height: calc(100% + 48px);
   min-height: calc(100dvh - var(--header-h) - 64px);
   margin: -24px -28px;
   background: var(--el-bg-color);
 }
-.archive-toolbar {
-  display: flex;
-  flex: none;
-  justify-content: flex-end;
-  align-items: center;
-  padding: 8px 16px;
-  border-bottom: 1px solid var(--el-border-color-lighter);
-  background: var(--el-bg-color);
-}
 .archive-frame {
   display: block;
-  flex: 1;
   width: 100%;
-  min-height: 0;
+  height: 100%;
   border: 0;
 }
 .archive-error {

@@ -3318,7 +3318,6 @@ console.log('\n▶ 班级云盘')
   const ready = await renderPatched('/src/views/Space.vue', 'onMounted(prepare)', 'ready.value = true')
   check(ready.html.includes('src="/space/"') && ready.html.includes('title="班级云盘"'),
     '准备完成后用同源 iframe 嵌入班级云盘')
-  check(ready.html.includes('复制本目录链接'), '云盘页提供复制当前目录链接按钮')
   const deepReady = await renderPatchedMany('/src/views/Space.vue', [
     ['onMounted(prepare)', 'ready.value = true'],
     ['const route = useRoute()', "const route = { query: { path: '公共空间/公告' } }"],
@@ -3345,9 +3344,11 @@ console.log('\n▶ 班级云盘')
     !failed.html.includes('<iframe'), '同步失败时显示说明，不进入文件界面')
   const archiveSrc = readFileSync(`${ROOT}/src/views/Space.vue`, 'utf8')
   check(archiveSrc.includes('useRoute()') && archiveSrc.includes('route.query.path') &&
-    archiveSrc.includes('copyDirectoryLink') &&
+    archiveSrc.includes('openFolderLink') &&
     archiveSrc.includes('contentWindow?.location?.pathname'),
   '云盘页用 ?path= 作为 iframe 目录并能读取当前目录生成链接')
+  check(!archiveSrc.includes('archive-toolbar') && !archiveSrc.includes('>复制本目录链接</el-button>'),
+    '目录链接入口只在右键菜单里，页面顶部不再占一条工具栏')
   check(archiveSrc.includes('oa-copy-dir-link') && archiveSrc.includes('injectCopyDirAction') &&
     archiveSrc.includes("querySelector('.listing-view-root')") &&
     archiveSrc.includes("addEventListener('contextmenu'") &&
