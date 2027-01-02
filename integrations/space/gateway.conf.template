@@ -107,8 +107,8 @@ server {
     location ~ ^/space/api/(public|shares?|auth/(?:token|signup|webauthn|logout))(/|$) { return 404; }
     # WebDAV：认证后给 Quantum 一个非空占位 Basic 头（它只检查存在），真实身份靠代理头。
     location ^~ /space/dav/ {
-        # Finder 会自动探测 AppleDouble 和 QuickLook 标记文件；直接 404，省掉认证和 Quantum 一跳。
-        if ($uri ~ "/\._[^/]+$") { return 404; }
+        # Finder 会自动探测 QuickLook 标记文件；直接 404，省掉认证和 Quantum 一跳。
+        # 注意不能拦截 ._* AppleDouble 文件：Finder 上传带扩展属性的文件时会 PUT 它。
         if ($uri ~ "/\.ql_disable(?:thumbnails|cache)$") { return 404; }
         if ($archive_dav_depth_blocked) { return 403; }
         if ($archive_unsafe_args) { return 400; }
@@ -154,6 +154,9 @@ server {
         send_timeout 3600s;
         # 伪锁没有真实状态：去掉 Finder 的 If 锁令牌头，避免 Quantum 按无锁校验返回 412。
         proxy_set_header If "";
+        # Finder 的分块 PUT 没有 Content-Length，但会带 X-Expected-Entity-Length；
+        # Quantum 在启用配额时要求提前知道上传大小，转成它认可的 X-File-Total-Size。
+        proxy_set_header X-File-Total-Size $http_x_expected_entity_length;
         # OPTIONS 对 Finder 宣称 DAV Class 2 和完整方法；实际写权限仍由 Quantum 判定。
         proxy_hide_header DAV;
         proxy_hide_header Allow;

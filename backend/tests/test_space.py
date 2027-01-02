@@ -429,8 +429,9 @@ def test_quantum_defaults_enable_clear_completed_queue():
     assert "server ${ARCHIVE_OA_HOST}:${ARCHIVE_OA_PORT} resolve;" in gateway
     assert "proxy_pass http://archive_oa/api/space/dav-identity;" in gateway
     assert gateway.index("proxy_pass http://archive_oa/api/space/dav-identity;") > gateway.index("upstream archive_oa")
-    assert 'if ($uri ~ "/\\._[^/]+$") { return 404; }' in gateway
     assert "ql_disable" in gateway
+    assert 'if ($uri ~ "/\\._[^/]+$") { return 404; }' not in gateway
+    assert "proxy_set_header X-File-Total-Size $http_x_expected_entity_length;" in gateway
     assert "archive_dav_depth_blocked" in gateway
     assert r"~*^PROPFIND:(?:0|1)$ 0;" in gateway
     assert "if ($archive_dav_depth_blocked) { return 403; }" in gateway
