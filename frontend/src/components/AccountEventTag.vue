@@ -18,6 +18,7 @@ const props = defineProps({
 
 const EVENT_LABELS = {
   login: { label: '登录', type: 'info' },
+  dav_login: { label: 'DAV 登录', type: 'info' },
   change_password: { label: '修改密码', type: 'warning' },
   token_create: { label: '创建令牌', type: 'success' },
   token_revoke: { label: '吊销令牌', type: 'danger' },

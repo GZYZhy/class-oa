@@ -1,12 +1,12 @@
 import request, { progressHandler } from '@/utils/request'
 
 /** 班级云盘开关与空间限额（仅管理员） */
-export function getWorkArchiveLimits() {
-  return request({ url: '/work-archive/limits', method: 'get' })
+export function getSpaceLimits() {
+  return request({ url: '/space/limits', method: 'get' })
 }
 
-export function saveWorkArchiveLimits(data) {
-  return request({ url: '/work-archive/limits', method: 'put', data })
+export function saveSpaceLimits(data) {
+  return request({ url: '/space/limits', method: 'put', data })
 }
 
 /** 账号列表（学号 / 姓名 / 角色 / 是否待改密） */

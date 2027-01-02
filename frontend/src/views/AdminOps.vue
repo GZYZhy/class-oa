@@ -319,8 +319,8 @@ import {
   getOpsConfig,
   saveOpsConfig,
   checkUpdate,
-  getWorkArchiveLimits,
-  saveWorkArchiveLimits
+  getSpaceLimits,
+  saveSpaceLimits
 } from '@/api/admin'
 import { formatDate, formatDateTime, formatFileSize } from '@/utils/format'
 import { copyText } from '@/utils/clipboard'
@@ -382,7 +382,7 @@ function fillArchiveLimits(values) {
 async function fetchOpsConfig() {
   loadingOps.value = true
   try {
-    const [config, limits] = await Promise.all([getOpsConfig(), getWorkArchiveLimits()])
+    const [config, limits] = await Promise.all([getOpsConfig(), getSpaceLimits()])
     opsConfig.value = config
     fillOpsForm()
     fillArchiveLimits(limits)
@@ -460,7 +460,7 @@ async function handleSaveOps() {
   savingOps.value = true
   try {
     if (Object.keys(values).length) await saveOpsConfig(values)
-    if (archiveLimitsDirty.value) await saveWorkArchiveLimits({ ...archiveLimits })
+    if (archiveLimitsDirty.value) await saveSpaceLimits({ ...archiveLimits })
     ElMessage.success('已保存，立即生效')
     if (archiveLimitsDirty.value) await userStore.fetchMe()
     window.dispatchEvent(new Event('site-footer-settings-changed'))

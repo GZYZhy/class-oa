@@ -195,7 +195,7 @@ init_about_settings()
 
 def init_archive_accounts() -> None:
     """班级云盘账号对齐失败不阻塞 OA 启动。"""
-    from .api.work_archive import reconcile_archive_accounts
+    from .api.space import reconcile_archive_accounts
 
     if reconcile_archive_accounts():
         print("[初始化] 班级云盘账号列表已与 OA 对齐", flush=True)

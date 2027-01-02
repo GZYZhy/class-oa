@@ -20,7 +20,7 @@ python3 scripts/screenshots/run.py checklists --apply
 
 脚本会构建前端，在临时目录复制后端代码与模板，初始化演示数据，启动只监听本机的8189与5191端口，依次进入菜单、Tab、弹窗和分享页拍摄，最后压缩为WebP。退出时关闭本次服务，演示目录与日志保留用于排错；不会自动提交或推送。
 
-“班级云盘”截图依赖独立运行的 Quantum 与网关，不由上述离线演示流程启动。更新它时先用隔离演示库启动完整 Compose，登录管理员进入“班级云盘”，只截取同源 iframe 内容并保持文件名为 `work-archive.webp`；不得截入真实班级信息。
+“班级云盘”截图依赖独立运行的 Quantum 与网关，不由上述离线演示流程启动。更新它时先用隔离演示库启动完整 Compose，登录管理员进入“班级云盘”，只截取同源 iframe 内容并保持文件名为 `space.webp`；不得截入真实班级信息。
 
 需要已有的后端开发依赖（包括httpx、Pillow、openpyxl与ReportLab）、前端依赖及Playwright。默认寻找本机npm缓存中的Playwright，浏览器默认使用本机已安装的 Playwright Chromium。尚未安装时，先按当前 Playwright 版本安装 Chromium，也可通过 `BROWSER_PATH` 指向其他兼容的浏览器。可通过环境变量指定：
 

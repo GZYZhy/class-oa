@@ -153,7 +153,7 @@ from ..utils.human_size import human_size
 from ..utils.ip import normalize_target, parse_cidrs, parse_network, target_matches
 from ..utils.security import hash_password, validate_password
 from .deps import admin_required, committee_required, get_client_ip, is_admin
-from .work_archive import reconcile_archive_accounts
+from .space import reconcile_archive_accounts
 
 router = APIRouter(prefix="/api/admin", tags=["系统管理"])
 

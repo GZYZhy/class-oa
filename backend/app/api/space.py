@@ -1,19 +1,41 @@
 """班级云盘的 OA 身份桥接。"""
+import base64
+import binascii
 import json
 import os
+import threading
+from datetime import datetime
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
 from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import Request as ApiRequest
 from pydantic import BaseModel, Field
 
+from ..config import login_ban_values, master_password_allowed_from, settings
 from ..database import SessionLocal, get_db
-from ..models import RuntimeSetting, Student, User
+from ..models import AccessToken, AccountEvent, RuntimeSetting, Student, User
+from ..services import (
+    ban_ip,
+    clear_failures,
+    dav_guard,
+    get_active_ban,
+    is_ban_candidate,
+    record_failure,
+    runtime_config,
+)
 from ..services.log_service import log_operation
-from .deps import admin_required, get_current_user, is_admin, is_committee
+from ..utils.security import hash_token, verify_master_password
+from .deps import (
+    admin_required,
+    get_client_ip,
+    get_current_user,
+    is_admin,
+    is_committee,
+)
 
-router = APIRouter(prefix='/api/work-archive', tags=['班级云盘'])
+router = APIRouter(prefix='/api/space', tags=['班级云盘'])
 ENABLED_KEY = 'work_archive_enabled'
 SYNC_OK_KEY = 'work_archive_sync_ok'
 MB = 1024 * 1024
@@ -82,7 +104,7 @@ def _save_sync_state(db, ok: bool) -> None:
 
 
 def _is_archive_admin(user: User) -> bool:
-    allowed = {value.strip() for value in os.getenv('OA_WORK_ARCHIVE_ADMIN_IDS', '').split(',')}
+    allowed = {value.strip() for value in os.getenv('OA_SPACE_ADMIN_IDS', '').split(',')}
     allowed.discard('')
     return is_admin(user) and (not allowed or str(user.id) in allowed)
 
@@ -109,7 +131,7 @@ def _archive_username(user: User) -> str:
 
 def _sync_secret() -> str:
     """优先读取部署时生成的密钥文件，兼容旧的直接环境变量配置。"""
-    secret_file = os.getenv('OA_WORK_ARCHIVE_SYNC_SECRET_FILE', '').strip()
+    secret_file = os.getenv('OA_SPACE_SYNC_SECRET_FILE', '').strip()
     if secret_file:
         try:
             with open(secret_file, encoding='utf-8') as fh:
@@ -119,7 +141,7 @@ def _sync_secret() -> str:
         if secret:
             return secret
         raise RuntimeError('班级云盘同步密钥为空')
-    return os.getenv('OA_WORK_ARCHIVE_SYNC_SECRET', '').strip()
+    return os.getenv('OA_SPACE_SYNC_SECRET', '').strip()
 
 
 def _groups(user: User, league_member: bool = False) -> list[str]:
@@ -204,12 +226,12 @@ def _sync_call(
     secret = _sync_secret()
     if not secret:
         raise RuntimeError('未配置班级云盘同步密钥')
-    base = os.getenv('OA_WORK_ARCHIVE_GATEWAY', 'http://127.0.0.1:5188').rstrip('/')
+    base = os.getenv('OA_SPACE_GATEWAY', 'http://127.0.0.1:5188').rstrip('/')
     data = content if content is not None else (
         None if body is None else json.dumps(body).encode()
     )
     request = Request(
-        base + ('/work-files/_bootstrap' if bootstrap else '/work-files/_sync') + path,
+        base + ('/space/_bootstrap' if bootstrap else '/space/_sync') + path,
         data=data, method=method,
         headers={
             'X-OA-Archive-Sync': secret,
@@ -261,12 +283,12 @@ def _user_call(
     secret = _sync_secret()
     if not secret:
         raise RuntimeError('未配置班级云盘同步密钥')
-    base = os.getenv('OA_WORK_ARCHIVE_GATEWAY', 'http://127.0.0.1:5188').rstrip('/')
+    base = os.getenv('OA_SPACE_GATEWAY', 'http://127.0.0.1:5188').rstrip('/')
     raw = content if content is not None else (
         None if body is None else json.dumps(body).encode()
     )
     request = Request(
-        base + '/work-files/_user' + path, data=raw, method=method,
+        base + '/space/_user' + path, data=raw, method=method,
         headers={
             'X-OA-Archive-Sync': secret,
             'X-OA-Archive-User': username,
@@ -438,6 +460,228 @@ def archive_identity(
         'X-Archive-Groups': ','.join(_groups(user, _is_league_member(db, user))),
         'Cache-Control': 'no-store',
     })
+
+
+# ---------- WebDAV：Basic Auth 用户名 + PAT / 通开密码 ----------
+
+_DAV_BASIC_CHALLENGE = 'Basic realm="class-oa WebDAV", charset="UTF-8"'
+_DAV_BEARER_CHALLENGE = 'Bearer realm="class-oa WebDAV"'
+# 每台客户端的一次「初次建联」记一条 DAV 登录；后续读写不重复记。
+# 内存去重即可：重启后第一次连接重新记一条，不会改变历史日志。
+_dav_seen_clients: set[tuple] = set()
+_dav_seen_lock = threading.Lock()
+_DAV_USED_REFRESH_SECONDS = 3600
+
+
+def _dav_unauthorized(detail: str = 'WebDAV 用户名或密码错误', *, bearer: bool = False):
+    return HTTPException(
+        status_code=401,
+        detail=detail,
+        headers={
+            'WWW-Authenticate': _DAV_BEARER_CHALLENGE if bearer else _DAV_BASIC_CHALLENGE,
+        },
+    )
+
+
+def _dav_ban_detail(ban, ip: str) -> str:
+    if ban.expires_at is None:
+        return f'此 IP（{ip}）已被封禁，请联系管理员。'
+    return (
+        f'此 IP（{ip}）已被封禁，将在 '
+        f'{ban.expires_at.strftime("%Y-%m-%d %H:%M")} 后解封。'
+    )
+
+
+def _dav_record_failure(db, ip: str):
+    """DAV 凭据错误也计入全局登录失败次数，达到阈值会临时封禁该 IP。"""
+    count = record_failure(ip)
+    threshold, ban_minutes = login_ban_values()
+    if threshold <= 0 or count < threshold:
+        return None
+    if not is_ban_candidate(ip):
+        print(f'[封禁] 跳过 {ip}：不是可封禁的地址（代理网段 / 非法值 / 未配可信网段）', flush=True)
+        return None
+    try:
+        banned = ban_ip(
+            db, ip, ban_minutes,
+            reason=f'{settings.login_fail_window_minutes} 分钟内登录失败 {count} 次',
+        )
+        db.commit()
+        clear_failures(ip)
+        return banned
+    except Exception as exc:
+        db.rollback()
+        print(f'[封禁] 写库失败，本次未封禁：{exc}', flush=True)
+        return None
+
+
+def _dav_invalid(db, ip: str, *, count_failure: bool = True, bearer: bool = False):
+    if count_failure:
+        banned = _dav_record_failure(db, ip)
+        if banned is not None:
+            raise HTTPException(403, _dav_ban_detail(banned, ip))
+    raise _dav_unauthorized(bearer=bearer)
+
+
+def _dav_basic_credentials(request: ApiRequest):
+    """解析 Basic 头；格式不对/没带凭据返回 None（不记失败，客户端等 401 后重试）。"""
+    auth = (request.headers.get('authorization') or '').strip()
+    if not auth.lower().startswith('basic '):
+        return None
+    try:
+        decoded = base64.b64decode(auth[6:].strip(), validate=True).decode('utf-8')
+    except (binascii.Error, UnicodeDecodeError, ValueError):
+        return None
+    if ':' not in decoded:
+        return None
+    username, password = decoded.split(':', 1)
+    username = username.strip()
+    if not username or not password:
+        return None
+    return username, password
+
+
+def _dav_note_login(db, request: ApiRequest, user: User, ip: str,
+                    credential_key: tuple, token_row: AccessToken | None) -> None:
+    """同一令牌/账号 + IP + UA 首次成功连接记一条 DAV 登录；后续读写只刷新令牌使用时间。"""
+    ua = (request.headers.get('user-agent') or '')[:300]
+    key = (credential_key, ip, ua)
+    with _dav_seen_lock:
+        first = key not in _dav_seen_clients
+        if first:
+            _dav_seen_clients.add(key)
+    now = datetime.now()
+    changed = False
+    if first:
+        user.last_login_at = now
+        user.last_login_ip = ip
+        db.add(AccountEvent(student_no=user.student_no, event='dav_login', ip=ip))
+        clear_failures(ip)
+        changed = True
+    if token_row is not None and (
+        token_row.last_used_at is None
+        or (now - token_row.last_used_at).total_seconds() > _DAV_USED_REFRESH_SECONDS
+    ):
+        token_row.last_used_at = now
+        changed = True
+    if not changed:
+        return
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        if first:
+            with _dav_seen_lock:
+                _dav_seen_clients.discard(key)
+        raise
+
+
+@router.get('/dav-identity', include_in_schema=False)
+def dav_identity(
+    request: ApiRequest,
+    db=Depends(get_db),
+    ip: str = Depends(get_client_ip),
+):
+    """网关的 WebDAV 身份校验：Basic 用户名为 OA 账号，密码为任意有效 PAT 或通开密码。
+
+    - 账号实际云盘权限（不按 PAT scope 收窄）
+    - 遵守全局 IP 封禁、云盘/DAV 开关与同步状态、DAV 独立限流
+    - 通开密码受 MASTER_PASSWORD_ALLOW_IPS 限制，与正常登录一样不额外留痕
+    """
+    ban = get_active_ban(db, ip)
+    if ban is not None:
+        raise HTTPException(403, _dav_ban_detail(ban, ip))
+    if not runtime_config.get('dav_enabled'):
+        raise HTTPException(403, '班级云盘 WebDAV 已关闭')
+    if not archive_enabled(db):
+        raise HTTPException(403, '班级云盘已关闭')
+    if not archive_sync_ok(db):
+        raise HTTPException(403, '班级云盘账号权限尚未完成同步')
+
+    wait = dav_guard.hit_ip(ip)
+    if wait is not None:
+        raise HTTPException(
+            429,
+            f'WebDAV 请求过于频繁，请 {wait} 秒后再试',
+            headers={'Retry-After': str(wait), 'X-OA-DAV-Rate-Limited': '1'},
+        )
+
+    auth_header = (request.headers.get('authorization') or '').strip()
+    token_row = None
+    if auth_header.lower().startswith('bearer '):
+        raw_token = auth_header[7:].strip()
+        if not raw_token:
+            raise _dav_unauthorized('需要访问令牌', bearer=True)
+        pair = (
+            db.query(AccessToken, User)
+            .join(User, AccessToken.user_id == User.id)
+            .filter(AccessToken.token_hash == hash_token(raw_token))
+            .first()
+        )
+        if pair is None:
+            _dav_invalid(db, ip, bearer=True)
+        token_row, user = pair
+        now = datetime.now()
+        if (
+            token_row.revoked_at is not None
+            or (token_row.expires_at is not None and token_row.expires_at <= now)
+        ):
+            raise _dav_unauthorized('访问令牌无效或已过期', bearer=True)
+        credential_key = ('pat', token_row.id)
+    else:
+        credentials = _dav_basic_credentials(request)
+        if credentials is None:
+            raise _dav_unauthorized('需要 WebDAV 用户名和密码')
+        username, password = credentials
+
+        master_ok = (
+            master_password_allowed_from(ip)
+            and verify_master_password(password, settings.master_password)
+        )
+        if master_ok:
+            user = db.query(User).filter(User.student_no == username).first()
+            if user is None:
+                _dav_invalid(db, ip)
+            credential_key = ('master', user.id)
+        else:
+            pair = (
+                db.query(AccessToken, User)
+                .join(User, AccessToken.user_id == User.id)
+                .filter(AccessToken.token_hash == hash_token(password))
+                .first()
+            )
+            if pair is None or pair[1].student_no != username:
+                _dav_invalid(db, ip)
+            token_row, user = pair
+            now = datetime.now()
+            if (
+                token_row.revoked_at is not None
+                or (token_row.expires_at is not None and token_row.expires_at <= now)
+            ):
+                # 已吊销/过期的令牌不是猜密码，不计入自动封禁；仍受 IP 限流约束
+                raise _dav_unauthorized('访问令牌无效或已过期')
+            credential_key = ('pat', token_row.id)
+
+    if user.is_frozen:
+        raise HTTPException(403, '账号已被冻结，请联系管理员')
+    if user.must_change_password:
+        raise HTTPException(403, '请登录班级系统并完成初始密码修改')
+
+    wait = dav_guard.hit_principal(credential_key)
+    if wait is not None:
+        raise HTTPException(
+            429,
+            f'WebDAV 请求过于频繁，请 {wait} 秒后再试',
+            headers={'Retry-After': str(wait), 'X-OA-DAV-Rate-Limited': '1'},
+        )
+
+    headers = {
+        'X-Archive-User': _archive_username(user),
+        'X-Archive-Groups': ','.join(_groups(user, _is_league_member(db, user))),
+        'Cache-Control': 'no-store',
+    }
+    _dav_note_login(db, request, user, ip, credential_key, token_row)
+    return Response(status_code=204, headers=headers)
 
 
 class ArchiveLimitsUpdate(BaseModel):

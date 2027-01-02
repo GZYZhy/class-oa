@@ -20,7 +20,7 @@ from ..models import User
 from ..schemas.setup import SetupFinishRequest, SetupStateResponse
 from ..services import bootstrap_state, finish_bootstrap
 from .deps import get_current_user
-from .work_archive import reconcile_archive_accounts
+from .space import reconcile_archive_accounts
 
 router = APIRouter(prefix="/api/setup", tags=["初始化"])
 

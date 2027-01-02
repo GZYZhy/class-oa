@@ -37,8 +37,8 @@ services:
         condition: service_healthy
     environment:
       - TZ=Asia/Shanghai
-      - OA_WORK_ARCHIVE_GATEWAY=http://cloud-drive-gateway:8080
-      - OA_WORK_ARCHIVE_SYNC_SECRET_FILE=/app/data/cloud-drive-secrets/.sync_secret
+      - OA_SPACE_GATEWAY=http://cloud-drive-gateway:8080
+      - OA_SPACE_SYNC_SECRET_FILE=/app/data/cloud-drive-secrets/.sync_secret
       # 会话签名密钥：留空会自动生成并保存到 data/.session_secret（推荐留空）
       # 如需手动指定，取消下面一行的注释并改成长随机字符串
       # - SESSION_SECRET_KEY=请改成随机字符串
@@ -132,7 +132,7 @@ services:
     volumes:
       - ./data/backend/cloud-drive:/state
       - ./data/backend/cloud-drive-secrets:/secrets
-      - ./integrations/work-archive/init-secret.sh:/init-secret.sh:ro
+      - ./integrations/space/init-secret.sh:/init-secret.sh:ro
     command:
       - sh
       - -c
@@ -154,11 +154,11 @@ services:
       FILEBROWSER_CONFIG: /config/quantum.yml
       FILEBROWSER_DATABASE_PATH: /state/quantum.sqlite
     volumes:
-      - ./integrations/work-archive/quantum.yml:/config/quantum.yml:ro
+      - ./integrations/space/quantum.yml:/config/quantum.yml:ro
       - ./data/backend/cloud-drive:/state
       - ./data/backend/cloud-drive/projects:/projects
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/work-files/health"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/space/health"]
       interval: 10s
       timeout: 3s
       retries: 5
@@ -175,8 +175,8 @@ services:
       ARCHIVE_OA_PORT: "8000"
       ARCHIVE_QUANTUM_HOST: cloud-drive
     volumes:
-      - ./integrations/work-archive/gateway.conf.template:/etc/nginx/templates/default.conf.template:ro
-      - ./integrations/work-archive/load-sync-secret.envsh:/docker-entrypoint.d/05-load-sync-secret.envsh:ro
+      - ./integrations/space/gateway.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./integrations/space/load-sync-secret.envsh:/docker-entrypoint.d/05-load-sync-secret.envsh:ro
       - ./data/backend/cloud-drive-secrets:/secrets:ro
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/healthz"]

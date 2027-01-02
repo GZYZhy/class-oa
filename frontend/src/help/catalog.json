@@ -172,10 +172,10 @@
     "tabs": []
   },
   {
-    "id": "work-archive",
+    "id": "space",
     "group": "班级事务",
     "title": "班级云盘",
-    "route": "/work-archive",
+    "route": "/space",
     "tabs": []
   },
   {
@@ -817,7 +817,7 @@
     "generated": "api"
   },
   {
-    "id": "api-work-archive-22c267",
+    "id": "api-space-22c267",
     "group": "API 参考",
     "title": "班级云盘",
     "route": "/dashboard",

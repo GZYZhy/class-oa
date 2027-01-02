@@ -23,7 +23,7 @@ try {
   assert.equal(helpTopic("/certificate", ["我的申请"]), "certificate-records");
   assert.equal(helpTopic("/share/checkin/demo"), "attendance");
   assert.equal(helpTopic("/checklists"), "checklists");
-  assert.equal(helpTopic("/work-archive"), "work-archive");
+  assert.equal(helpTopic("/space"), "space");
   for (const value of [
     "//evil.example",
     "https://evil.example",

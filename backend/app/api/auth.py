@@ -222,7 +222,7 @@ def build_user_info(db: Session, user: User, student: Student | None) -> UserInf
     # 默认开关关闭，不访问 QQ 镜像；只有开启且已经拉到并缓存过头像时，顶栏才用 QQ 头像
     qq = qq_avatar_service.normalize_qq(student.qq) if student and not user.is_external else None
     qq_version = qq_avatar_service.version(qq) if (qq and user.qq_avatar_enabled) else None
-    from .work_archive import archive_enabled as drive_enabled
+    from .space import archive_enabled as drive_enabled
     return UserInfoResponse(
         student_no=user.student_no,
         name=account_name(db, user),

@@ -8,12 +8,12 @@
 - Quantum、身份网关和初始化容器随主 Compose 启动；数据保存在
   `data/backend/cloud-drive/`，应和 `data/backend/` 一起备份。
 - 功能默认开启。管理员可在「运行维护 → 全局配置 → 班级云盘」关闭功能或调整各空间限额；
-  关闭后菜单和 `/work-files/` 直链都不能访问，已有文件不会删除。
+  关闭后菜单和 `/space/` 直链都不能访问，已有文件不会删除。
 - 内部同步密钥由初始化容器首次启动时随机生成到
   `data/backend/cloud-drive-secrets/.sync_secret`，只提供给 OA 后端和云盘网关，不挂载给
   Quantum，也不需要写入 `.env`。默认 UID/GID 均为 1000，可用 `CLOUD_DRIVE_UID`、
   `CLOUD_DRIVE_GID` 调整。
-- OA 管理员默认也是班级云盘管理员。旧环境变量 `OA_WORK_ARCHIVE_ADMIN_IDS` 仍可收窄允许
+- OA 管理员默认也是班级云盘管理员。环境变量 `OA_SPACE_ADMIN_IDS` 仍可收窄允许
   管理 Quantum 的 OA 用户表 ID；除此之外没有部署时必须填写的云盘开关。
 
 Quantum 账号和空间授权由 OA 自动同步：每人有个人空间（普通账号 200 MB，班委及以上
@@ -38,11 +38,11 @@ Quantum 用户表、角色组和空间作用域。同步失败不会阻塞 OA �
 ARCHIVE_STATE="$PWD/data/backend/cloud-drive" \
   ARCHIVE_SECRET_DIR="$PWD/data/backend/cloud-drive-secrets" \
   ARCHIVE_UID="$(id -u)" ARCHIVE_GID="$(id -g)" \
-  docker compose -f integrations/work-archive/compose.yml up -d
+  docker compose -f integrations/space/compose.yml up -d
 ```
 
 密钥会生成到 `ARCHIVE_SECRET_DIR/.sync_secret`。宿主后端需设置
-`OA_WORK_ARCHIVE_SYNC_SECRET_FILE` 指向该文件，并让 `OA_WORK_ARCHIVE_GATEWAY` 指向网关
+`OA_SPACE_SYNC_SECRET_FILE` 指向该文件，并让 `OA_SPACE_GATEWAY` 指向网关
 （默认 `http://127.0.0.1:5188`）。
 单独运行模式只把网关绑定到 `127.0.0.1:5188`；主 Compose 不向宿主机发布任何云盘端口。
 

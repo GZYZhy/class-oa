@@ -5,7 +5,7 @@
 ## 读取班级云盘开关与空间限额（仅管理员）
 
 ```http
-GET /api/work-archive/limits
+GET /api/space/limits
 ```
 
 **访问条件：** 管理员
@@ -25,7 +25,7 @@ GET /api/work-archive/limits
 ## 修改班级云盘开关与空间限额（仅管理员）
 
 ```http
-PUT /api/work-archive/limits
+PUT /api/space/limits
 ```
 
 **访问条件：** 管理员
@@ -62,7 +62,7 @@ PUT /api/work-archive/limits
 ## Prepare Archive
 
 ```http
-POST /api/work-archive/prepare
+POST /api/space/prepare
 ```
 
 **访问条件：** 需登录

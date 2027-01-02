@@ -49,7 +49,7 @@ class Field:
     max: int | None = None
 
 
-GROUPS = ("站点与链接", "页脚统计", "首页模块", "邮件通知（SMTP）", "人机验证", "登录安全", "办件文档", "文件维护")
+GROUPS = ("站点与链接", "页脚统计", "首页模块", "邮件通知（SMTP）", "人机验证", "登录安全", "班级云盘 WebDAV", "办件文档", "文件维护")
 
 FIELDS: tuple[Field, ...] = (
     Field("footer_uptime_enabled", "显示运行时长", "页脚统计", kind="bool",
@@ -147,6 +147,23 @@ FIELDS: tuple[Field, ...] = (
     Field(
         "pat_ip_rate_limit", "同 IP 令牌调用每分钟上限", "登录安全", kind="int", min=0, max=6000,
         help="同一个来源 IP 每分钟令牌接口调用上限，包含无效令牌和各种响应状态；0 = 不限",
+    ),
+    # ---------- 班级云盘 WebDAV ----------
+    Field(
+        "dav_enabled", "启用 WebDAV", "班级云盘 WebDAV", kind="bool",
+        help="开启后可用 WebDAV 挂载云盘；关闭只拒绝 DAV 请求，不影响网页端与已有文件",
+    ),
+    Field(
+        "dav_rate_limit_enabled", "启用 WebDAV 限流", "班级云盘 WebDAV", kind="bool",
+        help="关闭后不再按令牌/账号和 IP 限制 DAV 请求频率；全局 IP 封禁仍然生效",
+    ),
+    Field(
+        "dav_rate_limit", "每令牌或账号每分钟上限", "班级云盘 WebDAV", kind="int", min=0, max=6000,
+        help="WebDAV 每把访问令牌（通开密码按账号）每分钟最多请求数；0 = 不限",
+    ),
+    Field(
+        "dav_ip_rate_limit", "同 IP 每分钟上限", "班级云盘 WebDAV", kind="int", min=0, max=60000,
+        help="同一个来源 IP 每分钟 WebDAV 请求总数，包含失败与所有响应状态；0 = 不限",
     ),
     Field(
         "password_help_markdown", "忘记密码补充说明", "登录安全", kind="markdown",

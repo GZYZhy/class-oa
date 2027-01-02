@@ -29,7 +29,7 @@ class AccountEvent(Base):
     student_no = Column(String(20), nullable=False, index=True, comment="账号（学号 / 域外账号登录名）")
     # 事件名全是英文、最长 20 字符（recovery_regenerate 已经 19 个）
     event = Column(String(20), nullable=False,
-                   comment="login|change_password|token_create|token_revoke|"
+                   comment="login|dav_login|change_password|token_create|token_revoke|"
                            "passkey_add|passkey_delete|two_factor_enable|"
                            "two_factor_disable|recovery_regenerate")
     ip = Column(String(45), nullable=True, comment="事件发生时的客户端 IP")

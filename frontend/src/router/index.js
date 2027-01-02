@@ -42,7 +42,7 @@ const routes = [
     component: () => import('@/views/Statistics.vue'),
     meta: { title: '分类统计', role: 'committee' }
   },
-  { path: '/work-archive', name: 'WorkArchive', component: () => import('@/views/WorkArchive.vue'), meta: { title: '班级云盘', archive: true } },
+  { path: '/space', name: 'Space', component: () => import('@/views/Space.vue'), meta: { title: '班级云盘', archive: true } },
   { path: '/checklists', name: 'Checklists', component: () => import('@/views/Checklists.vue'), meta: { title: '电子名单', role: 'committee' } },
   {
     path: '/attendance',

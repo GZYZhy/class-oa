@@ -152,8 +152,8 @@ export default defineConfig(({ mode }) => ({
   server: {
     port: 5173,
     proxy: {
-      '/work-files': {
-        target: process.env.OA_WORK_ARCHIVE_GATEWAY || 'http://127.0.0.1:5188'
+      '/space': {
+        target: process.env.OA_SPACE_GATEWAY || 'http://127.0.0.1:5188'
       },
       // 所有后端接口（含照片、资料、公告文件）统一走 /api
       '/api': {

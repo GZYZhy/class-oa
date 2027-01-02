@@ -89,22 +89,26 @@ if [ -n "$NGINX_SSL_CERT" ] && [ -n "$NGINX_SSL_KEY" ]; then
 
     # ==================== 班级云盘 ====================
     # 完整说明见 nginx.conf.template 里的同名注释。
-    location ^~ /work-files/_sync/ { return 404; }
-    location ^~ /work-files/_bootstrap/ { return 404; }
-    location ^~ /work-files/_user/ { return 404; }
-    location = /work-files { return 302 /work-files/; }
-    location ^~ /work-files/ {
-        proxy_pass http://cloud-drive-gateway:8080;
+    location ^~ /space/_sync/ { return 404; }
+    location ^~ /space/_bootstrap/ { return 404; }
+    location ^~ /space/_user/ { return 404; }
+    location = /space { return 302 /space/; }
+    location ^~ /space/ {
+        proxy_pass http://cloud_drive_gateway;
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Connection \"\";
         proxy_http_version 1.1;
+        client_max_body_size 0;
         proxy_request_buffering off;
         proxy_buffering off;
         proxy_connect_timeout 60s;
-        proxy_read_timeout 300s;
-        proxy_send_timeout 300s;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        client_body_timeout 3600s;
+        send_timeout 3600s;
         add_header Content-Security-Policy \"frame-ancestors 'self'\" always;
         add_header X-Frame-Options \"SAMEORIGIN\" always;
         add_header X-Content-Type-Options \"nosniff\" always;

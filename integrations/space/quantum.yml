@@ -1,7 +1,7 @@
 http:
   port: 8080
-  disableWebDAV: true
-  baseURL: /work-files
+  disableWebDAV: false
+  baseURL: /space
   trustProxyHeaders: true
   trustedProxies:
     - 172.16.0.0/12
@@ -18,7 +18,7 @@ auth:
       groupsClaim: X-Archive-Groups
       adminGroup: archive-admin
       userGroups: [oa-member]
-      logoutRedirectUrl: /#/work-archive
+      logoutRedirectUrl: /#/space
 server:
   cacheDir: /state/cache
   sources:

@@ -24,7 +24,7 @@ services:
       - ${ARCHIVE_STATE:?请指定独立的存档目录}:/state
       - ${ARCHIVE_STATE}/projects:/projects
     healthcheck:
-      test: [CMD, curl, -fsS, http://127.0.0.1:8080/work-files/health]
+      test: [CMD, curl, -fsS, http://127.0.0.1:8080/space/health]
       interval: 10s
       timeout: 3s
       retries: 5

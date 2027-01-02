@@ -33,14 +33,14 @@ ghcr.io/gzyzhy/class-oa-frontend:latest
 class-oa/
 ├── docker-compose.yml
 ├── integrations/        # 云盘初始化脚本、配置模板与网关脚本，随同版本 Compose 一起取
-│   └── work-archive/
+│   └── space/
 ├── .env                 # 配置与机密，不提交、不进镜像
 └── data/
     ├── backend/         # 数据库、照片、资料、附件、密钥
     └── frontend/        # 可选的自定义 nginx 配置
 ```
 
-`docker-compose.yml` 会直接挂载 `integrations/work-archive/` 下的文件，缺少该目录时班级云盘服务无法启动。
+`docker-compose.yml` 会直接挂载 `integrations/space/` 下的文件，缺少该目录时班级云盘服务无法启动。
 
 `data/` 是默认数据卷位置，重建容器时保留。完整备份还必须包含 `.env`、实际使用的 Compose 文件、`integrations/` 及自定义配置；使用外部 MySQL 时另备数据库。不要把包含机密的备份提交到 Git。
 
@@ -58,7 +58,7 @@ mv class-oa-$VERSION class-oa
 cd class-oa
 ```
 
-也可以克隆仓库（`git clone https://github.com/GZYZhy/class-oa.git`）。如果只取所需文件，必须同时带上同版本的 `docker-compose.yml`、`.env.example` 和整个 `integrations/work-archive/` 目录：5.0 起 Compose 直接挂载该目录，只下载前两个文件会导致云盘服务启动失败。
+也可以克隆仓库（`git clone https://github.com/GZYZhy/class-oa.git`）。如果只取所需文件，必须同时带上同版本的 `docker-compose.yml`、`.env.example` 和整个 `integrations/space/` 目录：5.0 起 Compose 直接挂载该目录，只下载前两个文件会导致云盘服务启动失败。
 
 ### 3.2 写配置
 
@@ -142,8 +142,29 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_read_timeout 300s;   # 大附件与导出文件
     }
+
+    # 班级云盘（含 WebDAV）：不要限制方法、不要清空 Authorization、不要做响应缓存
+    location /space/ {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Authorization $http_authorization;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        client_max_body_size 0;   # WebDAV 单文件上传不在此层限死，由云盘空间配额约束
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        client_body_timeout 3600s;
+        send_timeout 3600s;
+    }
 }
 ```
+
+> WebDAV 客户端会使用 `OPTIONS`、`PROPFIND`、`PUT`、`DELETE`、`MKCOL`、`COPY`、`MOVE` 等方法，请确认宿主机 nginx、宝塔/1Panel 的 WAF、CDN 没有拦截这些方法或改写请求头。若只想要较小的上传上限，可在 `/space/` 里把 `client_max_body_size 0` 改成明确数值；超过上限的 WebDAV 单文件 PUT 会被 413 拒绝。Basic / Bearer 认证都必须经过 HTTPS。
 
 > 宿主机 nginx 因环境而异（宝塔、1Panel、手写配置），这里只是一份通用示例。
 
@@ -169,6 +190,7 @@ server {
 - 帮助图片位于 `/help-media/`，使用压缩 WebP 与懒加载，允许缓存但每次复用前验证更新；不要给这些固定文件名设置一年不可变缓存。
 - `/sw.js`、`/index.html`、`/site-config.js`、`/manifest.webmanifest` 必须 `no-cache`。
   镜像内置的 nginx 配置已经处理，若在宿主机再加一层缓存，请同样排除这几个路径。
+- `/space/`（网页端云盘和 WebDAV）也不能被共享缓存或面板缓存；`/api/` 与 `/space/` 的响应包含登录态或私有文件。
 
 ## 5. 环境变量
 
@@ -213,9 +235,13 @@ PWA 图标先用 `python3 scripts/make_pwa_icons.py <新校徽.png> data/fronten
 
 考勤范围升级会在补列后一次性保存历史标记：旧导入与升级时班级人数比较，旧签到按升级时名单判定，后续启动不重算。升级前请先核对学生名单，并备份数据库；新记录在发起时即保存标记。
 
+### 5.1.x 升级到 5.2.x
+
+5.2 起云盘访问前缀由 `/work-files` 改为 `/space`，同时集成目录由 `integrations/work-archive/` 改名为 `integrations/space/`。升级时清掉服务器上旧的 `integrations/work-archive/` 目录，放入新版本整个 `integrations/space/` 目录并替换 `docker-compose.yml`，再执行 `docker compose pull && docker compose up -d`；浏览器收藏的旧页面地址请改从系统菜单进入。
+
 ### 4.x 升级到 5.x
 
-5.0 起完整 Compose 默认增加「班级云盘」，除了 `docker-compose.yml`，还需要同版本的 `integrations/work-archive/` 目录。升级前先备份数据（`data/`）和配置（`.env`、`docker-compose.yml`、`integrations/`），再下载新版本源码包，合并新的 `docker-compose.yml` 和整个 `integrations/` 目录，最后执行 `docker compose pull && docker compose up -d`。只拉镜像不会加上云盘服务；缺少 `integrations/work-archive/` 时 Compose 会启动失败。不想启用云盘可在启动后于「运行维护 → 全局配置 → 班级云盘」关闭功能。
+5.0 起完整 Compose 默认增加「班级云盘」，除了 `docker-compose.yml`，还需要同版本的 `integrations/space/` 目录。升级前先备份数据（`data/`）和配置（`.env`、`docker-compose.yml`、`integrations/`），再下载新版本源码包，合并新的 `docker-compose.yml` 和整个 `integrations/` 目录，最后执行 `docker compose pull && docker compose up -d`。只拉镜像不会加上云盘服务；缺少 `integrations/space/` 时 Compose 会启动失败。不想启用云盘可在启动后于「运行维护 → 全局配置 → 班级云盘」关闭功能。
 
 ### 4.3.0 升级提示
 
@@ -386,8 +412,7 @@ for i in 1 2 3 4 5; do docker compose pull && break; sleep 5; done
 应当返回 401；如果返回 200，说明响应被缓存了。
 
 **上传大附件失败**
-宿主机 nginx 与容器内的 `client_max_body_size` 都要够大（默认 520M）。
-超时类错误同时检查 `proxy_read_timeout`。
+宿主机 nginx 与容器内的 `client_max_body_size` 都要够大（默认 520M）。班级云盘 `/space/` 已在容器内单独放宽；宿主机反向代理若仍沿用 520M，WebDAV 单文件 PUT 超过该值时也会 413，请按上面 `/space/` 示例设置或改用支持分块上传的客户端。超时类错误同时检查 `proxy_read_timeout`。
 
 **时间不对**
 容器已固定 `TZ=Asia/Shanghai`；宿主机与反向代理也应是同一时区。
@@ -458,7 +483,7 @@ FOOTER_VISITS_ENABLED=true
 
 ## 18. 班级云盘
 
-完整 Compose 默认包含三个班级云盘服务：上游 FileBrowser Quantum、身份网关和初始化容器。云盘界面只通过本站 `/work-files/` 提供，不向宿主机发布独立端口；分享、公开访问、WebDAV 和云盘 API 令牌路径默认拒绝。
+完整 Compose 默认包含三个班级云盘服务：上游 FileBrowser Quantum、身份网关和初始化容器。云盘界面和 WebDAV 只通过本站 `/space/` 提供，不向宿主机发布独立端口；分享、公开访问和云盘 API 令牌路径仍由网关拒绝，WebDAV 需通过账号 + 访问令牌（Basic 密码或 Bearer）或通开密码认证。
 
 ### 数据与密钥
 

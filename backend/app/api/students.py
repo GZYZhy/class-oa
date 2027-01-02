@@ -68,7 +68,7 @@ from ..services.student_import_service import (
     import_students,
     cleanup_expired_previews,
 )
-from .work_archive import reconcile_archive_accounts
+from .space import reconcile_archive_accounts
 # 照片领域的规则（后缀白名单 / 大小上限 / 类型→列名 / 落盘与取回）只在
 # student_photo_service 里定义一份，单张上传、批量导入、修改申请三处共用
 from ..services.student_photo_service import (

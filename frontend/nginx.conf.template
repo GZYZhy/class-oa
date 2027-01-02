@@ -13,6 +13,12 @@
 #   NGINX_SSL_KEY           SSL 私钥在容器内的路径，留空=不开启 HTTPS
 #   NGINX_CLIENT_MAX_BODY   上传文件大小限制，默认 520M
 
+# 与云盘网关复用长连接，WebDAV 同步时少建 TCP 连接。
+upstream cloud_drive_gateway {
+    server cloud-drive-gateway:8080;
+    keepalive 32;
+}
+
 server {
     listen       80;
     server_name  ${NGINX_SERVER_NAME};
@@ -87,24 +93,29 @@ server {
 
     # ==================== 班级云盘 ====================
     # Quantum 只通过本站同源路径提供。内部账号同步入口绝不对外开放。
-    location ^~ /work-files/_sync/ { return 404; }
-    location ^~ /work-files/_bootstrap/ { return 404; }
-    location ^~ /work-files/_user/ { return 404; }
+    location ^~ /space/_sync/ { return 404; }
+    location ^~ /space/_bootstrap/ { return 404; }
+    location ^~ /space/_user/ { return 404; }
 
-    location = /work-files { return 302 /work-files/; }
+    location = /space { return 302 /space/; }
 
-    location ^~ /work-files/ {
-        proxy_pass http://cloud-drive-gateway:8080;
+    location ^~ /space/ {
+        proxy_pass http://cloud_drive_gateway;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection "";
         proxy_http_version 1.1;
+        # WebDAV 单文件 PUT 可能很大：这一层不设上限，由 Quantum 的空间配额约束。
+        client_max_body_size 0;
         proxy_request_buffering off;
         proxy_buffering off;
         proxy_connect_timeout 60s;
-        proxy_read_timeout 300s;
-        proxy_send_timeout 300s;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        client_body_timeout 3600s;
+        send_timeout 3600s;
 
         # 只允许同源界面嵌入。这里不能直接 include 全站安全头：
         # 其中的 frame-ancestors 'none' / X-Frame-Options DENY 会把 iframe 自己挡掉。
@@ -175,7 +186,7 @@ server {
     }
 
     # 应用是 hash 路由（#/xxx），服务器端真实存在的文档路径只有根目录 /；
-    # /share/、/work-files/、/api/ 和各类静态资源各有独立 location。
+    # /share/、/space/、/api/ 和各类静态资源各有独立 location。
     # 其余不存在的真实路径返回 404 和静态 404 页，不再一律回退成 200 的 index.html。
     location / {
         try_files $uri $uri/ =404;

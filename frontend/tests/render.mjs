@@ -3302,9 +3302,9 @@ console.log('\n▶ 班级云盘')
   const { canSee } = await server.ssrLoadModule('/src/utils/roles.js')
   const disabled = { isLogin: true, info: { role: 'student', archive_enabled: false } }
   const enabled = { isLogin: true, info: { role: 'student', archive_enabled: true } }
-  check(!canSee({ path: '/work-archive', archive: true }, disabled),
+  check(!canSee({ path: '/space', archive: true }, disabled),
     '运行维护关闭云盘后，侧栏不再显示入口')
-  check(canSee({ path: '/work-archive', archive: true }, enabled),
+  check(canSee({ path: '/space', archive: true }, enabled),
     '云盘开启时普通学生也能看到入口')
 
   const routerSrc = readFileSync(`${ROOT}/src/router/index.js`, 'utf8')
@@ -3312,20 +3312,20 @@ console.log('\n▶ 班级云盘')
     /to\.meta\.archive && !userStore\.info\?\.archive_enabled/.test(routerSrc),
   '直链同样受云盘开关保护')
   const layout = readFileSync(`${ROOT}/src/components/AppLayout.vue`, 'utf8')
-  check(layout.includes("{ path: '/work-archive', title: '班级云盘'") &&
+  check(layout.includes("{ path: '/space', title: '班级云盘'") &&
     layout.includes('archive: true'), '班级事务菜单使用新名称和开关标记')
 
-  const ready = await renderPatched('/src/views/WorkArchive.vue', 'onMounted(prepare)', 'ready.value = true')
-  check(ready.html.includes('src="/work-files/"') && ready.html.includes('title="班级云盘"'),
+  const ready = await renderPatched('/src/views/Space.vue', 'onMounted(prepare)', 'ready.value = true')
+  check(ready.html.includes('src="/space/"') && ready.html.includes('title="班级云盘"'),
     '准备完成后用同源 iframe 嵌入班级云盘')
   const failed = await renderPatched(
-    '/src/views/WorkArchive.vue',
+    '/src/views/Space.vue',
     'onMounted(prepare)',
     "error.value = '班级云盘账号权限尚未完成同步'",
   )
   check(failed.html.includes('班级云盘账号权限尚未完成同步') &&
     !failed.html.includes('<iframe'), '同步失败时显示说明，不进入文件界面')
-  const archiveSrc = readFileSync(`${ROOT}/src/views/WorkArchive.vue`, 'utf8')
+  const archiveSrc = readFileSync(`${ROOT}/src/views/Space.vue`, 'utf8')
   check(archiveSrc.includes('#users-sidebar') &&
     archiveSrc.includes('#systemAdmin-sidebar') &&
     archiveSrc.includes('#shares-sidebar') &&
@@ -3334,6 +3334,24 @@ console.log('\n▶ 班级云盘')
     archiveSrc.includes('button.logout-button') &&
     archiveSrc.includes('stopImmediatePropagation'),
   '嵌入界面隐藏并拦截 Quantum 设置、用户、系统、API、分享和注销入口')
+
+  const runtimePy = readFileSync(`${ROOT}/../backend/app/services/runtime_config.py`, 'utf8')
+  check(runtimePy.includes('"dav_enabled"') &&
+    runtimePy.includes('"dav_rate_limit_enabled"') &&
+    runtimePy.includes('"dav_rate_limit"') &&
+    runtimePy.includes('"dav_ip_rate_limit"'),
+  '运维页可单独开关 WebDAV 并配置其限流')
+  for (const file of ['nginx.conf', 'nginx.conf.template', 'docker-entrypoint.sh']) {
+    const conf = readFileSync(`${ROOT}/${file}`, 'utf8')
+    check(conf.includes('proxy_pass http://cloud_drive_gateway;') &&
+      conf.includes('client_max_body_size 0;') &&
+      conf.includes('proxy_read_timeout 3600s;'),
+    `${file}: 云盘代理支持 WebDAV 长连接、大请求与长超时`)
+  }
+  for (const file of ['nginx.conf', 'nginx.conf.template']) {
+    check(readFileSync(`${ROOT}/${file}`, 'utf8').includes('upstream cloud_drive_gateway'),
+      `${file}: 到云盘网关配置了长连接 upstream`)
+  }
 }
 
 console.log('\n▶ 首页事务空状态与统一快捷入口')
@@ -6010,6 +6028,7 @@ console.log('\n▶ 登录与账号操作：事件都映射成中文')
   // 我的日志与管理员「按账号查日志」共用这一份映射，两边不再各写一长串 v-if
   const labels = {
     login: '登录',
+    dav_login: 'DAV 登录',
     change_password: '修改密码',
     token_create: '创建令牌',
     token_revoke: '吊销令牌',
