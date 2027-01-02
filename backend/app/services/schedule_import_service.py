@@ -219,18 +219,22 @@ def _parse_monday_from_header(ws, warnings: list[str], sheet_name: str) -> Optio
         if not match:
             return None
         month, day = int(match.group(1)), int(match.group(2))
-        # 年份：课表都是秋季学期（9 月开学），先按今年算；比今天早半年以上，
-        # 说明表里写的是跨学年的「明年」那个日期
+        # 表头不带年份：在去年/今年/明年里选离今天最近的那一年。
+        # 不能简单先按今年算 —— 跨年后的 1 月导入秋季课表（表头 10/12），
+        # 应落回去年而不是明年；2/29 这类只存在于部分年份的日期直接跳过。
         today = date.today()
-        try:
-            d = date(today.year, month, day)
-        except ValueError:
-            return None
-        if (today - d).days > 180:
+        candidates = []
+        for year in (today.year - 1, today.year, today.year + 1):
             try:
-                d = date(today.year + 1, month, day)
+                candidates.append(date(year, month, day))
             except ValueError:
-                pass  # 2/29：明年没有这一天，按今年的算，别为一天崩掉整张表
+                continue
+        if not candidates:
+            return None
+        d = min(
+            candidates,
+            key=lambda cand: (abs((cand - today).days), cand < today),
+        )
 
     # 表头未必正好落在周一（转手来的表常这样），按它所在周的周一算
     if d.weekday() != 0:
