@@ -401,3 +401,20 @@ export function getUserTokens(studentNo) {
 export function revokeUserToken(studentNo, tokenId) {
   return request({ url: `/admin/users/${studentNo}/tokens/${tokenId}`, method: 'delete' })
 }
+
+/** 向个人空间下发单个文件（管理员）：FormData 含 file / targets / target_dir / notify */
+export function pushPersonalFile(formData, onProgress) {
+  return request({
+    url: '/space/pushes',
+    method: 'post',
+    data: formData,
+    headers: { 'Content-Type': 'multipart/form-data' },
+    onUploadProgress: progressHandler(onProgress)
+  })
+}
+
+/** 个人空间下发留样列表（管理员） */
+export function listPersonalPushes() {
+  return request({ url: '/space/pushes', method: 'get' })
+}
+

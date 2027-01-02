@@ -263,6 +263,145 @@
           </div>
         </div>
       </el-tab-pane>
+      <!-- ============ 个人空间下发 ============ -->
+      <el-tab-pane v-if="archiveEnabled" label="个人空间下发" name="personalPush">
+        <div class="push-panel">
+          <div class="tip push-intro">
+            向所选账号的个人空间单次下发一个文件，默认放到「个人空间/下发文件」；同名文件会被覆盖。
+            单次只允许一个文件，大小不超过 50MB。
+          </div>
+
+          <el-form label-width="90px" class="push-form">
+            <el-form-item label="下发文件">
+              <input
+                ref="pushFileInputRef"
+                type="file"
+                style="display: none"
+                @change="handlePushFileSelected"
+              />
+              <div class="push-file-row">
+                <el-button @click="choosePushFile">选择文件</el-button>
+                <span v-if="pushFile" class="push-file-name">
+                  {{ pushFile.name }}（{{ formatPushSize(pushFile.size) }}）
+                </span>
+                <span v-else class="tip">未选择文件</span>
+              </div>
+            </el-form-item>
+
+            <el-form-item label="下发对象">
+              <div class="push-target-wrap">
+                <el-select
+                  v-model="pushTargets"
+                  multiple
+                  filterable
+                  collapse-tags
+                  collapse-tags-tooltip
+                  placeholder="选择要下发到的账号"
+                  style="width: 100%"
+                >
+                  <el-option
+                    v-for="u in pushableUsers"
+                    :key="u.student_no"
+                    :label="`${u.name}（${u.student_no}）${u.is_frozen ? ' [已冻结]' : ''}`"
+                    :value="u.student_no"
+                    :disabled="u.is_frozen"
+                  />
+                </el-select>
+                <div class="push-target-tools">
+                  <el-button link type="primary" size="small" @click="selectAllPushTargets">
+                    全选可用账号
+                  </el-button>
+                  <el-button link size="small" @click="pushTargets = []">清空</el-button>
+                  <span class="tip">已选 {{ pushTargets.length }} 个账号</span>
+                </div>
+              </div>
+            </el-form-item>
+
+            <el-form-item label="目标目录">
+              <el-input v-model="pushTargetDir" placeholder="下发文件">
+                <template #prepend>/个人空间/</template>
+              </el-input>
+              <div class="tip">留空则使用默认目录「下发文件」。</div>
+            </el-form-item>
+
+            <el-form-item label="通知">
+              <el-checkbox v-model="pushNotify">下发后发送通知</el-checkbox>
+              <div class="tip">
+                勾选后给成功收到文件的账号发站内信，并按对方设置发送已启用的其他推送渠道。
+              </div>
+            </el-form-item>
+
+            <el-form-item>
+              <el-button
+                type="primary"
+                :loading="pushing"
+                :disabled="!pushFile || !pushTargets.length"
+                @click="submitPersonalPush"
+              >
+                下发文件{{ pushing && pushProgress ? ` ${pushProgress}%` : '' }}
+              </el-button>
+            </el-form-item>
+          </el-form>
+
+          <el-alert
+            v-if="pushResult"
+            :type="pushResult.failure_count ? 'warning' : 'success'"
+            :closable="false"
+            show-icon
+            class="push-result"
+          >
+            <template #title>
+              {{ pushResult.failure_count ? '部分账号下发失败' : '下发完成' }}：
+              成功 {{ pushResult.success_count }} 人，失败 {{ pushResult.failure_count }} 人
+            </template>
+            <div v-if="pushResult.failure_count" class="push-failures">
+              <div v-for="item in pushResult.results.filter((r) => !r.success)" :key="item.student_no">
+                {{ item.name || item.student_no }}（{{ item.student_no }}）：{{ item.error }}
+              </div>
+            </div>
+          </el-alert>
+
+          <div class="push-history-head">
+            <span>下发留样</span>
+            <span class="group-count">{{ personalPushes.length }} 条</span>
+            <el-button size="small" class="push-refresh" :loading="loadingPushes" @click="fetchPersonalPushes">
+              <el-icon><Refresh /></el-icon>
+            </el-button>
+          </div>
+          <el-table
+            v-loading="loadingPushes"
+            :data="personalPushes"
+            stripe
+            border
+            style="width: 100%"
+            empty-text="还没有下发记录"
+          >
+            <el-table-column prop="filename" label="留样文件" min-width="180" show-overflow-tooltip align="left" />
+            <el-table-column label="目标目录" width="150" align="center">
+              <template #default="{ row }">/个人空间/{{ row.target_dir }}</template>
+            </el-table-column>
+            <el-table-column label="下发时间" width="160" align="center">
+              <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
+            </el-table-column>
+            <el-table-column label="操作人" width="110" align="center">
+              <template #default="{ row }">{{ row.created_by_name || row.created_by_no }}</template>
+            </el-table-column>
+            <el-table-column label="结果" width="130" align="center">
+              <template #default="{ row }">
+                成功 {{ row.success_count }} / 失败 {{ row.failure_count }}
+              </template>
+            </el-table-column>
+            <el-table-column label="通知" width="80" align="center">
+              <template #default="{ row }">{{ row.notified ? '已发' : '未发' }}</template>
+            </el-table-column>
+            <el-table-column label="操作" width="100" align="center">
+              <template #default="{ row }">
+                <el-button size="small" @click="downloadPushSample(row)">下载留样</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+      </el-tab-pane>
       <!-- ============ 生日关怀 ============ -->
       <el-tab-pane label="生日关怀" name="birthday">
         <div v-loading="loadingBirthday" class="birthday-form">
@@ -854,6 +993,8 @@ import {
   deleteResource,
   listResourceShares,
   revokeResourceShare,
+  listPersonalPushes,
+  pushPersonalFile,
   getAboutConfig,
   saveAboutConfig,
   getWeatherBanner,
@@ -871,11 +1012,15 @@ import WeatherRuleForm from '@/components/WeatherRuleForm.vue'
 import MapPicker from '@/components/MapPicker.vue'
 import AccountEventTag from '@/components/AccountEventTag.vue'
 import { hasAmap } from '@/utils/amap'
+import { downloadFile, blobErrorDetail } from '@/utils/download'
+import { useUserStore } from '@/store/user'
 
 // 手机上操作列只直显这一个按钮，其余收进「更多」下拉。想换直显项改这里一个词
 const MOBILE_PRIMARY = '重置密码'
 
+const userStore = useUserStore()
 const activeTab = ref('users')
+const archiveEnabled = computed(() => userStore.info?.archive_enabled !== false)
 const isMobile = useIsMobile()
 const compactOps = useIsMobile(1100)
 
@@ -1408,6 +1553,19 @@ const loadingResources = ref(false)
 // 资料分享外链：创建在「资料下载」页，这里只管看和吊销
 const resourceShares = ref([])
 const loadingResourceShares = ref(false)
+
+// 个人空间下发：单个文件发给若干账号，留样保留可下载
+const pushFileInputRef = ref(null)
+const pushFile = ref(null)
+const pushTargets = ref([])
+const pushTargetDir = ref('下发文件')
+const pushNotify = ref(true)
+const pushing = ref(false)
+const pushProgress = ref(0)
+const pushResult = ref(null)
+const personalPushes = ref([])
+const loadingPushes = ref(false)
+const pushableUsers = computed(() => users.value.filter((u) => !u.is_bootstrap))
 const uploading = ref(false)
 // 上传进度百分比（算不出总大小时为 0，就不显示数字）
 const uploadProgress = ref(0)
@@ -1912,11 +2070,99 @@ async function handleTestBirthday() {
   }
 }
 
+// ---------- 个人空间下发 ----------
+function formatPushSize(bytes) {
+  if (!bytes && bytes !== 0) return ''
+  if (bytes < 1024) return `${bytes} B`
+  const kb = bytes / 1024
+  if (kb < 1024) return `${kb.toFixed(1)} KB`
+  return `${(kb / 1024).toFixed(1)} MB`
+}
+
+function choosePushFile() {
+  pushFileInputRef.value?.click()
+}
+
+function handlePushFileSelected(event) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (!file) return
+  if (file.size > 50 * 1024 * 1024) {
+    ElMessage.error('文件不能超过 50MB')
+    return
+  }
+  pushFile.value = file
+  pushResult.value = null
+}
+
+function selectAllPushTargets() {
+  pushTargets.value = pushableUsers.value
+    .filter((u) => !u.is_frozen)
+    .map((u) => u.student_no)
+}
+
+async function submitPersonalPush() {
+  if (!pushFile.value) {
+    ElMessage.warning('请选择要下发的文件')
+    return
+  }
+  if (!pushTargets.value.length) {
+    ElMessage.warning('请选择至少一个下发对象')
+    return
+  }
+  const dir = pushTargetDir.value.trim().replace(/^\/+|\/+$/g, '') || '下发文件'
+  const formData = new FormData()
+  formData.append('file', pushFile.value)
+  formData.append('targets', JSON.stringify(pushTargets.value))
+  formData.append('target_dir', dir)
+  formData.append('notify', pushNotify.value ? 'true' : 'false')
+  pushing.value = true
+  pushProgress.value = 0
+  pushResult.value = null
+  try {
+    pushResult.value = await pushPersonalFile(formData, (loaded, total) => {
+      pushProgress.value = total ? Math.round((loaded / total) * 100) : 0
+    })
+    const { success_count: ok, failure_count: bad } = pushResult.value
+    if (bad) {
+      ElMessage.warning(`下发完成：成功 ${ok} 人，失败 ${bad} 人`)
+    } else {
+      ElMessage.success(`已下发到 ${ok} 个账号`)
+    }
+    pushFile.value = null
+    await fetchPersonalPushes()
+  } catch (e) {
+    ElMessage.error(e?.response?.data?.detail || '下发失败')
+  } finally {
+    pushing.value = false
+  }
+}
+
+async function fetchPersonalPushes() {
+  loadingPushes.value = true
+  try {
+    personalPushes.value = await listPersonalPushes()
+  } catch (e) {
+    ElMessage.error(e?.response?.data?.detail || '下发留样加载失败')
+  } finally {
+    loadingPushes.value = false
+  }
+}
+
+async function downloadPushSample(row) {
+  try {
+    await downloadFile(row.download_url, row.filename)
+  } catch (e) {
+    ElMessage.error(await blobErrorDetail(e, '下载留样失败'))
+  }
+}
+
 /** 切到某个 tab 才拉它的数据（各 tab 懒加载，进页面只取最常用的两路） */
 function handleTabChange(name) {
   if (name === 'birthday' && !birthdayLoaded.value) fetchBirthdaySettings()
   if (name === 'about' && !aboutLoaded.value) fetchAboutConfig()
   if (name === 'weather' && !weatherBannerLoaded.value) fetchWeatherBanner()
+  if (name === 'personalPush' && archiveEnabled.value && !loadingPushes.value) fetchPersonalPushes()
 }
 
 onMounted(() => {
@@ -2158,5 +2404,71 @@ onMounted(() => {
   margin-top: 24px;
   padding-top: 18px;
   border-top: 1px solid var(--el-border-color-lighter);
+}
+
+/* ---------- 个人空间下发 ---------- */
+.push-intro {
+  margin: 0 0 16px;
+  line-height: 1.7;
+}
+
+.push-form .tip {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--el-text-color-secondary);
+}
+
+.push-file-row,
+.push-target-wrap {
+  width: 100%;
+}
+
+.push-file-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.push-file-name {
+  font-size: 13px;
+  color: var(--el-text-color-primary);
+  word-break: break-all;
+}
+
+.push-target-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.push-target-tools .tip {
+  margin: 0;
+}
+
+.push-result {
+  margin: 4px 0 18px;
+}
+
+.push-failures {
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.push-history-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 18px 0 10px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+.push-refresh {
+  margin-left: auto;
 }
 </style>

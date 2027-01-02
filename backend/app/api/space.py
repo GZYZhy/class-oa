@@ -6,18 +6,29 @@ import json
 import os
 import threading
 import time
+import uuid
 from datetime import datetime
-from urllib.error import HTTPError
+from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Response, UploadFile
 from fastapi import Request as ApiRequest
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from ..config import login_ban_values, master_password_allowed_from, settings
+from ..config import BASE_DIR, login_ban_values, master_password_allowed_from, settings
 from ..database import SessionLocal, get_db
-from ..models import AccessToken, AccountEvent, RuntimeSetting, Student, User
+from ..models import (
+    AccessToken,
+    AccountEvent,
+    PersonalPushBatch,
+    RuntimeSetting,
+    Student,
+    User,
+)
+from ..schemas import PersonalPushCreated, PersonalPushRecord
 from ..services import (
     ban_ip,
     clear_failures,
@@ -27,7 +38,10 @@ from ..services import (
     record_failure,
     runtime_config,
 )
-from ..services.log_service import log_operation
+from ..services.log_service import display_name, log_operation
+from ..services.notify_service import notify, recipients
+from ..utils.attachments import MAX_ATTACHMENT_BYTES
+from ..utils.media_type import guess_media_type
 from ..utils.security import hash_token, verify_master_password
 from .deps import (
     admin_required,
@@ -864,3 +878,313 @@ def prepare_archive(
             body={'which': ['scopes'], 'data': {'scopes': scopes}},
         )
     return {'archive_admin': True}
+
+# ---------- 管理员向个人空间单次下发文件 ----------
+
+PUSH_DIR = Path(os.environ.get('PUSH_DIR') or (BASE_DIR / 'data' / 'personal_push'))
+PUSH_DIR.mkdir(parents=True, exist_ok=True)
+PUSH_TIMEOUT_SECONDS = 120
+
+
+def _sanitize_push_filename(raw: str | None) -> str:
+    name = os.path.basename((raw or '').replace('\\', '/')).strip()
+    if not name or name in ('.', '..') or '\x00' in name:
+        raise HTTPException(400, '文件名无效')
+    if len(name.encode('utf-8')) > 220:
+        raise HTTPException(400, '文件名过长')
+    return name
+
+
+def _sanitize_push_target_dir(raw: str | None) -> str:
+    value = (raw or '').strip().strip('/')
+    if not value:
+        return '下发文件'
+    parts = [part.strip() for part in value.split('/') if part.strip()]
+    if not parts or any(part in ('.', '..') or '\\' in part or '\x00' in part for part in parts):
+        raise HTTPException(400, '目标目录无效')
+    result = '/'.join(parts)
+    if len(result.encode('utf-8')) > 200:
+        raise HTTPException(400, '目标目录过长')
+    return result
+
+
+def _push_user_request(
+    username: str,
+    groups: list[str],
+    path: str,
+    *,
+    method: str = 'GET',
+    body=None,
+    content: bytes | None = None,
+    extra_headers: dict | None = None,
+):
+    """以目标账号身份调用 Quantum 内部接口；失败抛带 HTTP 状态的 RuntimeError。
+
+    与 `_user_call` 的区别是给大文件上传留更长超时，并允许带 X-File-Total-Size，
+    让 Quantum 走「先写临时文件再原子替换」的分支（同名覆盖时更安全）。
+    """
+    secret = _sync_secret()
+    if not secret:
+        raise RuntimeError('未配置班级云盘同步密钥')
+    base = os.getenv('OA_SPACE_GATEWAY', 'http://127.0.0.1:5188').rstrip('/')
+    data = content if content is not None else (
+        None if body is None else json.dumps(body).encode()
+    )
+    headers = {
+        'X-OA-Archive-Sync': secret,
+        'X-OA-Archive-User': username,
+        'X-OA-Archive-Groups': ','.join(groups),
+    }
+    if content is not None:
+        headers['Content-Type'] = 'application/octet-stream'
+    if extra_headers:
+        headers.update(extra_headers)
+    request = Request(base + '/space/_user' + path, data=data, method=method, headers=headers)
+    try:
+        with urlopen(request, timeout=PUSH_TIMEOUT_SECONDS) as response:
+            raw = response.read()
+            return json.loads(raw) if raw else None
+    except HTTPError as exc:
+        detail = ''
+        try:
+            detail = exc.read().decode('utf-8', 'ignore')[:160]
+        except Exception:
+            pass
+        raise RuntimeError(f'HTTP {exc.code}：{detail}' if detail else f'HTTP {exc.code}') from exc
+    except URLError as exc:
+        if isinstance(exc.reason, TimeoutError) or 'timed out' in str(exc.reason).lower():
+            raise RuntimeError('写入超时') from exc
+        raise RuntimeError(f'连接云盘失败：{exc.reason}') from exc
+    except TimeoutError as exc:
+        raise RuntimeError('写入超时') from exc
+
+
+def _push_error_text(exc: Exception) -> str:
+    msg = str(exc)
+    if 'HTTP 507' in msg:
+        return '个人空间配额不足'
+    if 'HTTP 413' in msg:
+        return '文件超过云盘允许的大小'
+    if 'HTTP 403' in msg:
+        return '云盘权限不足或账号不可用'
+    if 'HTTP 409' in msg:
+        return '目标路径冲突'
+    if 'HTTP 404' in msg:
+        return '个人空间目录不存在，请稍后重试'
+    if '超时' in msg:
+        return '写入超时'
+    return f'写入失败（{msg[:120]}）'
+
+
+def _push_file_to_personal_space(
+    user: User, groups: list[str], *, content: bytes, filename: str, target_dir: str,
+) -> None:
+    username = _archive_username(user)
+    dir_path = '/' + target_dir
+    file_path = f'{dir_path}/{filename}'
+    dir_query = urlencode({
+        'source': '个人空间', 'path': dir_path, 'isDir': 'true', 'override': 'true',
+    })
+    _push_user_request(username, groups, '/api/resources?' + dir_query, method='POST', content=b'')
+    file_query = urlencode({
+        'source': '个人空间', 'path': file_path, 'override': 'true',
+    })
+    _push_user_request(
+        username, groups, '/api/resources?' + file_query, method='POST',
+        content=content, extra_headers={'X-File-Total-Size': str(len(content))},
+    )
+
+
+def _personal_push_record(batch: PersonalPushBatch) -> dict:
+    return {
+        'id': batch.id,
+        'filename': batch.original_name,
+        'size': batch.size or 0,
+        'target_dir': batch.target_dir,
+        'created_by_no': batch.created_by_no,
+        'created_by_name': batch.created_by_name or '',
+        'notified': bool(batch.notified),
+        'success_count': batch.success_count or 0,
+        'failure_count': batch.failure_count or 0,
+        'created_at': batch.created_at,
+        'download_url': f'/api/space/pushes/{batch.id}/download',
+    }
+
+
+@router.get('/pushes', response_model=list[PersonalPushRecord], summary='个人空间下发留样列表（仅管理员）')
+def list_personal_pushes(
+    _: User = Depends(admin_required),
+    db=Depends(get_db),
+):
+    rows = (
+        db.query(PersonalPushBatch)
+        .order_by(PersonalPushBatch.created_at.desc(), PersonalPushBatch.id.desc())
+        .all()
+    )
+    return [_personal_push_record(row) for row in rows]
+
+
+@router.get('/pushes/{batch_id}/download', summary='下载个人空间下发留样文件（仅管理员）')
+def download_personal_push_sample(
+    batch_id: int,
+    _: User = Depends(admin_required),
+    db=Depends(get_db),
+):
+    batch = db.get(PersonalPushBatch, batch_id)
+    if batch is None:
+        raise HTTPException(404, '下发记录不存在')
+    file_path = PUSH_DIR / os.path.basename(batch.file_name)
+    if not file_path.exists():
+        raise HTTPException(404, '留样文件不存在')
+    return FileResponse(
+        str(file_path),
+        media_type=guess_media_type(batch.file_name, batch.original_name),
+        filename=batch.original_name,
+        content_disposition_type='attachment',
+    )
+
+
+@router.post('/pushes', response_model=PersonalPushCreated, summary='向个人空间下发单个文件（仅管理员）')
+async def create_personal_push(
+    background: BackgroundTasks,
+    file: UploadFile = File(...),
+    targets: str = Form(...),
+    target_dir: str = Form('下发文件'),
+    notify_users: bool = Form(True, alias='notify'),
+    user: User = Depends(admin_required),
+    db=Depends(get_db),
+    ip: str = Depends(get_client_ip),
+):
+    """把一个文件复制到所选账号的个人空间，单次只接受一个文件
+
+    目标目录默认「下发文件」，同名文件覆盖；每个目标账号写成功/失败分别记录。
+    文件会先存一份留样到 PUSH_DIR，之后管理员可在「个人空间下发」里下载原件。
+    """
+    if not archive_enabled(db):
+        raise HTTPException(403, '班级云盘已关闭')
+
+    filename = _sanitize_push_filename(file.filename)
+    target_dir = _sanitize_push_target_dir(target_dir)
+
+    try:
+        raw_targets = json.loads(targets)
+    except (TypeError, ValueError):
+        raise HTTPException(400, '下发对象格式无效')
+    if not isinstance(raw_targets, list):
+        raise HTTPException(400, '下发对象格式无效')
+    target_nos = list(dict.fromkeys(
+        str(item).strip() for item in raw_targets if str(item).strip()
+    ))
+    if not target_nos:
+        raise HTTPException(400, '请至少选择一个下发对象')
+
+    content = await file.read(MAX_ATTACHMENT_BYTES + 1)
+    if len(content) > MAX_ATTACHMENT_BYTES:
+        raise HTTPException(400, '文件不能超过 50MB')
+
+    users_by_no = {
+        row.student_no: row
+        for row in db.query(User).filter(User.student_no.in_(target_nos)).all()
+    }
+    political = dict(
+        db.query(Student.student_no, Student.political_status)
+        .filter(Student.student_no.in_(target_nos))
+        .all()
+    )
+
+    results: list[dict] = []
+    for student_no in target_nos:
+        target = users_by_no.get(student_no)
+        if target is None or getattr(target, 'is_bootstrap', False):
+            results.append({
+                'student_no': student_no, 'name': '', 'success': False, 'error': '账号不存在',
+            })
+            continue
+        name = display_name(db, target)
+        if target.is_frozen:
+            results.append({
+                'student_no': student_no, 'name': name, 'success': False, 'error': '账号已冻结',
+            })
+            continue
+        league_member = (
+            not target.is_external and political.get(student_no) == LEAGUE_STATUS
+        )
+        groups = _groups(target, league_member)
+        try:
+            _push_file_to_personal_space(
+                target, groups, content=content, filename=filename, target_dir=target_dir,
+            )
+        except Exception as exc:
+            results.append({
+                'student_no': student_no, 'name': name, 'success': False,
+                'error': _push_error_text(exc),
+            })
+        else:
+            results.append({
+                'student_no': student_no, 'name': name, 'success': True, 'error': '',
+            })
+
+    success_count = sum(1 for item in results if item['success'])
+    failure_count = len(results) - success_count
+    stored_name = f'{uuid.uuid4().hex}{Path(filename).suffix}'
+    PUSH_DIR.mkdir(parents=True, exist_ok=True)
+    sample_path = PUSH_DIR / stored_name
+    sample_path.write_bytes(content)
+
+    now = datetime.now()
+    batch = PersonalPushBatch(
+        file_name=stored_name,
+        original_name=filename,
+        size=len(content),
+        target_dir=target_dir,
+        created_by_no=user.student_no,
+        created_by_name=display_name(db, user),
+        notified=bool(notify_users),
+        success_count=success_count,
+        failure_count=failure_count,
+        results=results,
+        created_at=now,
+    )
+    db.add(batch)
+    db.flush()
+    batch_id = batch.id
+    failed_note = ''
+    failures = [item for item in results if not item['success']]
+    if failures:
+        failed_note = '；失败：' + '，'.join(
+            f"{item['student_no']}({item['error']})" for item in failures
+        )
+    try:
+        log_operation(
+            db, user, '下发文件到个人空间',
+            target=f'个人空间/{target_dir}/{filename}',
+            detail=(
+                f"成功 {success_count} 人，失败 {failure_count} 人；"
+                f"{'发送通知' if notify_users else '不发送通知'}{failed_note}"
+            ),
+            ip=ip,
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        sample_path.unlink(missing_ok=True)
+        raise
+
+    if notify_users:
+        page = '/space?path=' + quote(f'个人空间/{target_dir}/{filename}', safe='')
+        body = f'管理员已将「{filename}」下发到你的个人空间「{target_dir}」，可在班级云盘查看。'
+        for item in results:
+            if not item['success']:
+                continue
+            try:
+                notify(
+                    db, background, recipients(db, only_no=item['student_no']),
+                    f'收到新文件：{filename}', body, level='active', page=page,
+                )
+            except Exception as exc:
+                print(f"[个人空间下发] 发送通知失败 {item['student_no']}: {exc!r}", flush=True)
+
+    record = _personal_push_record(batch)
+    record['results'] = results
+    return record
+

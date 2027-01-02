@@ -257,6 +257,7 @@ from .grade import (
 )
 
 from .resource import ResourceShareCreate, ResourceShareCreated, ResourceShareInfo, ResourceShareMineItem
+from .personal_push import PersonalPushRecord, PersonalPushCreated, PersonalPushResultItem
 from .ops import (
     OpsConfigField,
     OpsConfigResponse,
@@ -482,6 +483,9 @@ __all__ = [
     "ResourceShareCreated",
     "ResourceShareInfo",
     "ResourceShareMineItem",
+    "PersonalPushRecord",
+    "PersonalPushCreated",
+    "PersonalPushResultItem",
     "OpsConfigField",
     "OpsConfigResponse",
     "OpsConfigSaved",

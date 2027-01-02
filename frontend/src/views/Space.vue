@@ -22,7 +22,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import request, { errText } from '@/utils/request'
 import { copyText } from '@/utils/clipboard'
-import { buildSpaceDeepLink, pathnameToSpacePath, spaceFilesUrl } from '@/utils/spaceLink'
+import { buildSpaceDeepLink, normalizeSpacePath, pathnameToSpacePath, spaceFilesUrl } from '@/utils/spaceLink'
 
 const route = useRoute()
 const preparing = ref(false)
@@ -33,6 +33,8 @@ const spaceUrl = computed(() => spaceFilesUrl(route.query.path))
 let observer = null
 let menuDocument = null
 let clickGuard = null
+let contextMenuGuard = null
+let contextMenuFolderName = ''
 
 /**
  * 云盘仍使用 Quantum 的管理员权限，但 OA 不需要在嵌入界面暴露另一套
@@ -51,6 +53,49 @@ function hideNativeMenus() {
     'button.logout-button, [aria-label="logout-button"] { display: none !important; }',
   ].join('\n')
   doc.head.appendChild(style)
+
+  const openFolderLink = (folderName) => {
+    let current = ''
+    try {
+      current = pathnameToSpacePath(frame.value?.contentWindow?.location?.pathname || '')
+    } catch {
+      current = ''
+    }
+    const raw = normalizeSpacePath([current, folderName].filter(Boolean).join('/'))
+    copyText(buildSpaceDeepLink(raw, window.location))
+  }
+
+  // Quantum 的右键菜单由 Vue 渲染在 #context-menu 里；同源 iframe 下插一个原生按钮，
+  // 点击时复制所点目录（或当前目录）的 OA 深链。只挂在文件列表视图，预览页不插。
+  const injectCopyDirAction = () => {
+    const menu = doc.querySelector('#context-menu')
+    if (!menu || menu.querySelector('.oa-copy-dir-link') || !menu.querySelector('.action')) return
+    if (!doc.querySelector('.listing-view-root')) return
+
+    const action = doc.createElement('button')
+    action.type = 'button'
+    action.className = 'action no-select oa-copy-dir-link'
+    action.setAttribute('aria-label', '复制本目录链接')
+    action.setAttribute('title', '复制本目录链接')
+    const icon = doc.createElement('i')
+    icon.className = 'material-symbols'
+    icon.textContent = 'link'
+    const label = doc.createElement('span')
+    label.textContent = '复制本目录链接'
+    action.append(icon, label)
+    action.addEventListener('click', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      const folder = contextMenuFolderName
+      contextMenuFolderName = ''
+      openFolderLink(folder)
+      const win = doc.defaultView
+      if (win) {
+        win.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      }
+    })
+    menu.appendChild(action)
+  }
 
   const hideForbiddenControls = () => {
     for (const link of doc.querySelectorAll('a.person-button[href*="/settings"], a[href*="/settings"]')) {
@@ -71,9 +116,16 @@ function hideNativeMenus() {
         action.style.display = 'none'
       }
     }
+    injectCopyDirAction()
   }
   hideForbiddenControls()
+  contextMenuGuard = (event) => {
+    const item = event.target?.closest?.('.listing-item')
+    contextMenuFolderName = item?.dataset?.dir === 'true' ? (item.dataset.name || '') : ''
+  }
+  doc.addEventListener('contextmenu', contextMenuGuard, true)
   clickGuard = (event) => {
+    if (!event.target.closest?.('#context-menu')) contextMenuFolderName = ''
     const settings = event.target.closest?.('a.person-button[href*="/settings"], a[href*="/settings"]')
     const logout = event.target.closest?.('button.logout-button, [aria-label="logout-button"]')
     const action = event.target.closest?.('#context-menu .action')
@@ -119,6 +171,9 @@ onMounted(prepare)
 onBeforeUnmount(() => {
   observer?.disconnect()
   if (menuDocument && clickGuard) menuDocument.removeEventListener('click', clickGuard, true)
+  if (menuDocument && contextMenuGuard) {
+    menuDocument.removeEventListener('contextmenu', contextMenuGuard, true)
+  }
   frame.value?.contentDocument?.querySelector('style[data-oa-archive-menus]')?.remove()
 })
 </script>

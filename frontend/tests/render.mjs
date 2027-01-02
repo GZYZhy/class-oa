@@ -3348,6 +3348,12 @@ console.log('\n▶ 班级云盘')
     archiveSrc.includes('copyDirectoryLink') &&
     archiveSrc.includes('contentWindow?.location?.pathname'),
   '云盘页用 ?path= 作为 iframe 目录并能读取当前目录生成链接')
+  check(archiveSrc.includes('oa-copy-dir-link') && archiveSrc.includes('injectCopyDirAction') &&
+    archiveSrc.includes("querySelector('.listing-view-root')") &&
+    archiveSrc.includes("addEventListener('contextmenu'") &&
+    archiveSrc.includes("item?.dataset?.dir === 'true'") &&
+    archiveSrc.includes('复制本目录链接'),
+  'Quantum 文件列表右键菜单里注入「复制本目录链接」')
   check(archiveSrc.includes('#users-sidebar') &&
     archiveSrc.includes('#systemAdmin-sidebar') &&
     archiveSrc.includes('#shares-sidebar') &&
@@ -8180,6 +8186,60 @@ console.log('\n▶ 资料分享外链：任何人可下载，管理员可吊销'
     '管理列表展示创建人、有效期、下载次数、最近下载时间')
   check(adminSrc.includes(":disabled=\"row.status !== 'valid'\""),
     '已失效的链接不再给吊销按钮')
+}
+
+console.log('\n▶ 个人空间下发：系统管理 tab、留样与通知配置')
+{
+  const adminSrc = readFileSync(`${ROOT}src/views/Admin.vue`, 'utf8')
+  const pushAt = adminSrc.indexOf('个人空间下发')
+  const pushBlock = pushAt >= 0 ? adminSrc.slice(pushAt - 120, adminSrc.indexOf('<!-- ============ 生日关怀'))
+    : ''
+  check(adminSrc.includes('v-if="archiveEnabled" label="个人空间下发" name="personalPush"') &&
+    adminSrc.includes("const archiveEnabled = computed(() => userStore.info?.archive_enabled !== false)"),
+  '系统管理新增个人空间下发 tab，且跟随云盘总开关显示/隐藏')
+  check(pushBlock.includes('pushFileInputRef') && pushBlock.includes('type="file"') &&
+    !/type="file"[^>]*\bmultiple\b/.test(pushBlock),
+  '下发文件只允许选择单个文件')
+  check(pushBlock.includes('pushTargets') && pushBlock.includes('multiple') &&
+    pushBlock.includes('全选可用账号'),
+  '可选择多个下发对象')
+  check(adminSrc.includes("const pushTargetDir = ref('下发文件')") &&
+    pushBlock.includes('/个人空间/'),
+  '目标目录默认 /个人空间/下发文件')
+  check(pushBlock.includes('pushNotify') && pushBlock.includes('下发后发送通知'),
+  '通知是否发送允许管理员勾选')
+  check(adminSrc.includes('50 * 1024 * 1024') && pushBlock.includes('50MB'),
+  '前后端都按 50MB 附件上限校验')
+  check(pushBlock.includes('pushResult.failure_count') &&
+    pushBlock.includes('pushResult.results.filter((r) => !r.success)') &&
+    pushBlock.includes('item.error'),
+  '下发失败时逐个列出账号与原因')
+  check(pushBlock.includes('下发留样') && pushBlock.includes('downloadPushSample') &&
+    pushBlock.includes('下载留样') && adminSrc.includes('notified'),
+  '下发记录提供留样列表与下载入口')
+  const adminApiSrc = readFileSync(`${ROOT}src/api/admin.js`, 'utf8')
+  check(adminApiSrc.includes("url: '/space/pushes'") && adminApiSrc.includes('pushPersonalFile') &&
+    adminApiSrc.includes('listPersonalPushes'),
+  '前端接入下发与留样接口')
+
+  const USERSTORE = 'const userStore = useUserStore()'
+  const visible = await renderPatched('/src/views/Admin.vue', USERSTORE,
+    `${USERSTORE}\n  userStore.info = { role: 'admin', archive_enabled: true }`)
+  check(stripComments(visible.html).includes('个人空间下发'),
+    '云盘开启时管理员能看到个人空间下发 tab')
+  const hidden = await renderPatched('/src/views/Admin.vue', USERSTORE,
+    `${USERSTORE}\n  userStore.info = { role: 'admin', archive_enabled: false }`)
+  check(!stripComments(hidden.html).includes('个人空间下发'),
+    '云盘关闭时个人空间下发 tab 隐藏')
+
+  const active = await renderPatchedMany('/src/views/Admin.vue', [
+    [USERSTORE, `${USERSTORE}\n  userStore.info = { role: 'admin', archive_enabled: true }`],
+    ["const activeTab = ref('users')", "const activeTab = ref('personalPush')"],
+  ])
+  const activeText = stripComments(active.html)
+  check(activeText.includes('下发后发送通知') && activeText.includes('下发留样') &&
+    activeText.includes('目标目录') && activeText.includes('全选可用账号'),
+  '切到个人空间下发 tab 能看到完整表单与留样区')
 }
 
 console.log('\n▶ 人机验证：字符图 / 拼图 / Turnstile 三选一')

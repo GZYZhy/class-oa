@@ -180,6 +180,8 @@ def backend(tmp_path):
                 "FEEDBACK_DIR": str(tmp_path / "feedbacks"),
                 "REMARK_ATTACH_DIR": str(tmp_path / "remark_attachments"),
                 "EXPORT_DIR": str(tmp_path / "exports"),
+                # 个人空间下发留样：不隔离会写进真实 data/personal_push
+                "PUSH_DIR": str(tmp_path / "personal_push"),
                 # 计票报告：生成一次就落盘存档，不隔离同样会写进真实 data 目录
                 "TALLY_REPORT_DIR": str(tmp_path / "tally_reports"),
                 # 签到照片同理：学生一签到就写进 CHECKIN_DIR，测试必须另起目录
