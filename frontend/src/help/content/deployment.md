@@ -164,7 +164,7 @@ server {
 }
 ```
 
-> WebDAV 客户端会使用 `OPTIONS`、`PROPFIND`、`PUT`、`DELETE`、`MKCOL`、`COPY`、`MOVE` 等方法，请确认宿主机 nginx、宝塔/1Panel 的 WAF、CDN 没有拦截这些方法或改写请求头。若只想要较小的上传上限，可在 `/space/` 里把 `client_max_body_size 0` 改成明确数值；超过上限的 WebDAV 单文件 PUT 会被 413 拒绝。Basic / Bearer 认证都必须经过 HTTPS。
+> WebDAV 客户端会使用 `OPTIONS`、`PROPFIND`、`PUT`、`DELETE`、`MKCOL`、`COPY`、`MOVE`、`LOCK`、`UNLOCK`、`PROPPATCH` 等方法，请确认宿主机 nginx、宝塔/1Panel 的 WAF、CDN 没有拦截这些方法或改写请求头。若只想要较小的上传上限，可在 `/space/` 里把 `client_max_body_size 0` 改成明确数值；超过上限的 WebDAV 单文件 PUT 会被 413 拒绝。Basic / Bearer 认证都必须经过 HTTPS。
 
 > 宿主机 nginx 因环境而异（宝塔、1Panel、手写配置），这里只是一份通用示例。
 
