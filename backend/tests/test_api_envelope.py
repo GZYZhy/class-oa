@@ -40,11 +40,14 @@ def _raw(b):
 def _assert_meta(data, status_code, status_ok=True):
     assert data["statusOK"] is status_ok
     assert data["httpCode"] == status_code
-    assert data["serverInfo"]["siteName"] == "测试站点"
-    assert data["serverInfo"]["serverVersion"]
-    assert data["serverInfo"]["serverStatus"] == "OK"
     assert isinstance(data["respondTimestamp"], int)
     assert abs(data["respondTimestamp"] - int(__import__("time").time())) <= 10
+    if status_ok:
+        assert data["serverInfo"]["siteName"] == "测试站点"
+        assert data["serverInfo"]["serverVersion"]
+        assert data["serverInfo"]["serverStatus"] == "OK"
+    else:
+        assert "serverInfo" not in data, "非 2xx 响应不应携带 serverInfo"
 
 
 def test_object_response_gets_metadata_merged_at_top_level(b):

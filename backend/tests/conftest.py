@@ -90,7 +90,9 @@ _ENVELOPE_KEYS = {"statusOK", "httpCode", "serverInfo", "respondTimestamp"}
 
 
 def _strip_api_envelope(data):
-    if not isinstance(data, dict) or not _ENVELOPE_KEYS.issubset(data.keys()):
+    # 非 2xx 响应本来就不带 serverInfo，所以只要求总有这三个字段
+    always_keys = {"statusOK", "httpCode", "respondTimestamp"}
+    if not isinstance(data, dict) or not always_keys.issubset(data.keys()):
         return data
     if set(data.keys()) == _ENVELOPE_KEYS | {"data"}:
         return data["data"]

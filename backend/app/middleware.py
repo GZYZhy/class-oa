@@ -176,10 +176,11 @@ class ApiEnvelopeMiddleware(BaseHTTPMiddleware):
     """给 /api 下的 JSON 响应统一带上服务元数据
 
     约定：
-      · 对象响应：在业务字段外侧加上 statusOK / httpCode / serverInfo / respondTimestamp，
-        原业务字段仍在顶层；
+      · 对象响应：在业务字段外侧加上 statusOK / httpCode / respondTimestamp，
+        2xx 时再带 serverInfo，原业务字段仍在顶层；
       · 数组或标量响应：无法直接在 JSON 上挂字段，包成 {元数据, "data": 原值}；
-      · 错误响应（4xx/5xx 的 JSON）：同样带元数据，statusOK=false，保留 detail 等原字段；
+      · 错误响应（非 2xx 的 JSON）：带 statusOK=false / httpCode / respondTimestamp，
+        **不返回 serverInfo**（减少版本/站点信息的指纹暴露），保留 detail 等原字段；
       · 文件下载、图片、HTML、XML/iCal、重定向、204/304/HEAD 等非 JSON 响应原样放行。
 
     只处理 /api，避免影响静态资源或非 API 路径。业务代码不需要逐接口改动。
@@ -236,17 +237,20 @@ class ApiEnvelopeMiddleware(BaseHTTPMiddleware):
 
         from .config import settings
 
+        ok = 200 <= response.status_code < 300
         meta = {
-            "statusOK": 200 <= response.status_code < 300,
+            "statusOK": ok,
             "httpCode": response.status_code,
-            "serverInfo": {
-                "siteName": settings.site_name.strip() or settings.app_name,
-                "serverVersion": settings.app_version,
-                "serverStatus": current_server_status(),
-            },
             # 响应生成的 Unix 秒级时间戳
             "respondTimestamp": int(time.time()),
         }
+        # serverInfo 只在 2xx 携带，错误/未授权响应整段不返回，避免统一暴露版本指纹
+        if ok:
+            meta["serverInfo"] = {
+                "siteName": settings.site_name.strip() or settings.app_name,
+                "serverVersion": settings.app_version,
+                "serverStatus": current_server_status(),
+            }
         if isinstance(payload, dict):
             wrapped = dict(meta)
             for key, value in payload.items():
