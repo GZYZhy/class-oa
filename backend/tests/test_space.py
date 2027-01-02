@@ -431,6 +431,9 @@ def test_quantum_defaults_enable_clear_completed_queue():
     assert gateway.index("proxy_pass http://archive_oa/api/space/dav-identity;") > gateway.index("upstream archive_oa")
     assert 'if ($uri ~ "/\\._[^/]+$") { return 404; }' in gateway
     assert "ql_disable" in gateway
+    assert "archive_dav_depth_blocked" in gateway
+    assert r"~*^PROPFIND:(?:0|1)$ 0;" in gateway
+    assert "if ($archive_dav_depth_blocked) { return 403; }" in gateway
     assert "proxy_buffering on;" in gateway and "proxy_buffers 8 64k;" in gateway
     assert gateway.count("gzip_proxied any;") == 1
     assert gateway.index("gzip_proxied any;") > gateway.index("location ^~ /space/dav/")

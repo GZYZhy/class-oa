@@ -18,6 +18,13 @@ map "$uri:$upstream_http_content_type" $archive_preview_csp {
     default "";
     ~*^/space/(?:api|dav)/.*:(?:text/html|application/xhtml\+xml|image/svg\+xml|text/xml|application/xml) "sandbox; default-src 'none'";
 }
+# WebDAV 的 PROPFIND 只允许 Depth: 0 / 1；不写 Depth 按 RFC 默认 infinity，也一并拒绝。
+# COPY / MOVE 不受影响：整个文件夹移动/复制可能需要 Depth: infinity。
+map "$request_method:$http_depth" $archive_dav_depth_blocked {
+    default 0;
+    ~*^PROPFIND:(?:0|1)$ 0;
+    ~*^PROPFIND:.*$ 1;
+}
 # 云盘只允许由 OA 页面内的同源 iframe 打开；复制地址到新标签页时拒绝顶层文档。
 map "$uri:$http_sec_fetch_dest" $archive_top_level_document {
     default 0;
@@ -94,6 +101,7 @@ server {
         # Finder 会自动探测 AppleDouble 和 QuickLook 标记文件；直接 404，省掉认证和 Quantum 一跳。
         if ($uri ~ "/\._[^/]+$") { return 404; }
         if ($uri ~ "/\.ql_disable(?:thumbnails|cache)$") { return 404; }
+        if ($archive_dav_depth_blocked) { return 403; }
         if ($archive_unsafe_args) { return 400; }
         if ($archive_cross_origin_site) { return 403; }
         auth_request /_archive_dav_identity;
