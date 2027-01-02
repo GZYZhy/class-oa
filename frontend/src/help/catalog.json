@@ -434,6 +434,15 @@
     ]
   },
   {
+    "id": "admin-personal-push",
+    "group": "系统管理",
+    "title": "个人空间下发",
+    "route": "/admin",
+    "tabs": [
+      "个人空间下发"
+    ]
+  },
+  {
     "id": "admin-birthday",
     "group": "系统管理",
     "title": "生日关怀",

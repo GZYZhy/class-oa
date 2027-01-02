@@ -18,6 +18,7 @@ try {
     "profile-apply",
   );
   assert.equal(helpTopic("/admin", ["天气"]), "admin-weather");
+  assert.equal(helpTopic("/admin", ["个人空间下发"]), "admin-personal-push");
   assert.equal(helpTopic("/review", ["证明开具"]), "review-certificate");
   assert.equal(helpTopic("/vote", ["收集"]), "collect");
   assert.equal(helpTopic("/certificate", ["我的申请"]), "certificate-records");
