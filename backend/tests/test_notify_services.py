@@ -161,7 +161,9 @@ def test_webhook_success_requires_http_200(monkeypatch):
     assert webhook_service.push([target], "标题", "正文") is True
 
 
-def test_default_global_template_renders_all_profile_fields():
+def test_default_global_template_renders_all_profile_fields(monkeypatch):
+    # 显式钉住站点地址：CI 环境没有本地 .env，否则 page 占位符会是空串
+    monkeypatch.setattr(settings, "public_base_url", "https://oa.example.com")
     ctx = webhook_service._context(
         "通知", "正文", "/page",
         webhook_service.profile_context(
