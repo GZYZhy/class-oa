@@ -42,7 +42,7 @@
 
 使用 Basic 认证时，用户名为 OA 账号（学号或域外账号登录名），密码为在「我的信息 → 账户设置 → 账号安全」创建的任意有效访问令牌。支持自定义请求头的客户端（如 rclone、curl）也可以使用 `Authorization: Bearer <访问令牌>`，此时无需填写用户名；Bearer 只接受访问令牌，不接受通开密码。令牌吊销或过期后立即失效。WebDAV 权限按账号实际的云盘权限执行，不会因为令牌 scope 较低而降级。应急情况下通开密码也可以作为 Basic 密码登录任意账号，但同样受通开密码 IP 白名单限制。
 
-WebDAV 支持 `OPTIONS`、`PROPFIND`、`GET`、`HEAD`、`PUT`、`DELETE`、`MKCOL`、`COPY`、`MOVE` 等常用方法，不支持 `LOCK` / `UNLOCK` / `PROPPATCH`。单文件大小由空间配额控制；经过外层反向代理时，需按 [部署与运维](deployment) 的推荐配置放行大请求和 WebDAV 方法。Basic 认证请始终使用 HTTPS，不要把访问令牌拼在 URL 里。
+WebDAV 支持 `OPTIONS`、`PROPFIND`、`GET`、`HEAD`、`PUT`、`DELETE`、`MKCOL`、`COPY`、`MOVE` 等常用方法，不支持 `LOCK` / `UNLOCK` / `PROPPATCH`；`PROPFIND` 只允许 `Depth: 0` 或 `Depth: 1`，不支持递归的 `Depth: infinity`。单文件大小由空间配额控制；经过外层反向代理时，需按 [部署与运维](deployment) 的推荐配置放行大请求和 WebDAV 方法。Basic 认证请始终使用 HTTPS，不要把访问令牌拼在 URL 里。
 
 每把访问令牌（通开密码按账号）和每个来源 IP 都有独立的 WebDAV 限流，可在运维配置中单独开关和调整。关闭 WebDAV 限流不会绕过全局 IP 黑名单、手动封禁和临时封禁；账号冻结、初始密码未修改或云盘同步失败时也会拒绝 DAV 请求。
 
