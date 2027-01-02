@@ -3318,6 +3318,24 @@ console.log('\n▶ 班级云盘')
   const ready = await renderPatched('/src/views/Space.vue', 'onMounted(prepare)', 'ready.value = true')
   check(ready.html.includes('src="/space/"') && ready.html.includes('title="班级云盘"'),
     '准备完成后用同源 iframe 嵌入班级云盘')
+  check(ready.html.includes('复制本目录链接'), '云盘页提供复制当前目录链接按钮')
+  const deepReady = await renderPatchedMany('/src/views/Space.vue', [
+    ['onMounted(prepare)', 'ready.value = true'],
+    ['const route = useRoute()', "const route = { query: { path: '公共空间/公告' } }"],
+  ])
+  const deepUrl = `/space/files/${encodeURIComponent('公共空间')}/${encodeURIComponent('公告')}`
+  check(deepReady.html.includes(`src="${deepUrl}"`), '?path= 深链会打开对应云盘目录')
+  const spaceLink = await server.ssrLoadModule('/src/utils/spaceLink.js')
+  check(spaceLink.spaceFilesUrl('公共空间/公告') === deepUrl &&
+    spaceLink.spaceFilesUrl('') === '/space/' &&
+    spaceLink.spaceFilesUrl('../秘密') === '/space/',
+  '云盘深链会编码目录并拦截 .. 越界路径')
+  check(spaceLink.pathnameToSpacePath(deepUrl) === '公共空间/公告' &&
+    spaceLink.pathnameToSpacePath('/space/') === '',
+  '能从 iframe 当前地址还原目录路径')
+  check(spaceLink.buildSpaceDeepLink('公共空间/公告', { origin: 'https://oa.example.com', pathname: '/' })
+    === `https://oa.example.com/#/space?path=${encodeURIComponent('公共空间/公告')}`,
+  '复制出的目录链接指向 OA 的 /space 路由')
   const failed = await renderPatched(
     '/src/views/Space.vue',
     'onMounted(prepare)',
@@ -3326,6 +3344,10 @@ console.log('\n▶ 班级云盘')
   check(failed.html.includes('班级云盘账号权限尚未完成同步') &&
     !failed.html.includes('<iframe'), '同步失败时显示说明，不进入文件界面')
   const archiveSrc = readFileSync(`${ROOT}/src/views/Space.vue`, 'utf8')
+  check(archiveSrc.includes('useRoute()') && archiveSrc.includes('route.query.path') &&
+    archiveSrc.includes('copyDirectoryLink') &&
+    archiveSrc.includes('contentWindow?.location?.pathname'),
+  '云盘页用 ?path= 作为 iframe 目录并能读取当前目录生成链接')
   check(archiveSrc.includes('#users-sidebar') &&
     archiveSrc.includes('#systemAdmin-sidebar') &&
     archiveSrc.includes('#shares-sidebar') &&
