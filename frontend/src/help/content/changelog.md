@@ -9,6 +9,7 @@
 
 ## 5.2.3（2027-01-02）
 
+- 修复 macOS 访达（Finder）通过 WebDAV 上传文件报错（错误代码 -36）的问题：网关把 Finder 分块上传携带的 `X-Expected-Entity-Length` 转成云盘需要的 `X-File-Total-Size`，并放行 Finder 的 `._*` 元数据文件读写。
 - 修复文件名包含 `&` 等特殊字符时，macOS 访达（Finder）通过 WebDAV 保存可能失败的问题：伪锁响应的 `lockroot` 改用经过百分号编码的原始请求路径。
 
 ## 5.2.2（2027-01-02）
