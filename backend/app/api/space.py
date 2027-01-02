@@ -1,9 +1,11 @@
 """班级云盘的 OA 身份桥接。"""
 import base64
 import binascii
+import hashlib
 import json
 import os
 import threading
+import time
 from datetime import datetime
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
@@ -94,6 +96,22 @@ def archive_sync_ok(db) -> bool:
     """最近一次完整账号同步是否成功；失败时拒绝云盘授权，直到重新同步成功。"""
     row = db.get(RuntimeSetting, SYNC_OK_KEY)
     return row is not None and row.value == '1'
+
+
+def _archive_flags(db) -> tuple[bool, bool]:
+    """一次查出云盘总开关和同步状态，给高频的 DAV 身份校验少跑一条查询。"""
+    rows = {
+        row.key: row.value or ''
+        for row in db.query(RuntimeSetting).filter(
+            RuntimeSetting.key.in_((ENABLED_KEY, SYNC_OK_KEY))
+        ).all()
+    }
+    raw_enabled = rows.get(ENABLED_KEY)
+    enabled = (
+        True if raw_enabled is None
+        else raw_enabled.strip().lower() not in ('0', 'false', 'off', 'no')
+    )
+    return enabled, rows.get(SYNC_OK_KEY) == '1'
 
 
 def _save_sync_state(db, ok: bool) -> None:
@@ -449,9 +467,10 @@ def reconcile_archive_accounts() -> bool:
 def archive_identity(
     user: User = Depends(get_current_user), db=Depends(get_db),
 ):
-    if not archive_enabled(db):
+    enabled, synced = _archive_flags(db)
+    if not enabled:
         raise HTTPException(403, '班级云盘已关闭')
-    if not archive_sync_ok(db):
+    if not synced:
         raise HTTPException(403, '班级云盘账号权限尚未完成同步')
     if getattr(user, 'via_pat', False) or user.must_change_password:
         raise HTTPException(403, '请登录班级系统并完成初始密码修改')
@@ -471,6 +490,37 @@ _DAV_BEARER_CHALLENGE = 'Bearer realm="class-oa WebDAV"'
 _dav_seen_clients: set[tuple] = set()
 _dav_seen_lock = threading.Lock()
 _DAV_USED_REFRESH_SECONDS = 3600
+# 成功认证的短期缓存（5 秒）：Finder 大量并发 PROPFIND 时少跑几条数据库查询。
+# IP 封禁和云盘开关不在这里缓存（每次请求仍检查）；令牌吊销/冻结最多延迟 5 秒生效。
+_DAV_AUTH_CACHE_TTL = 5.0
+_dav_auth_cache: dict[tuple[str, str], tuple[float, dict[str, str], tuple]] = {}
+_dav_auth_cache_lock = threading.Lock()
+
+
+def _dav_cache_lookup(key: tuple[str, str], now: float):
+    with _dav_auth_cache_lock:
+        entry = _dav_auth_cache.get(key)
+        if entry is None:
+            return None
+        if entry[0] <= now:
+            _dav_auth_cache.pop(key, None)
+            return None
+        return entry[1], entry[2]
+
+
+def _dav_cache_store(key: tuple[str, str], headers: dict[str, str], credential_key: tuple) -> None:
+    now = time.monotonic()
+    with _dav_auth_cache_lock:
+        if len(_dav_auth_cache) > 512:
+            for old_key in [k for k, v in _dav_auth_cache.items() if v[0] <= now]:
+                _dav_auth_cache.pop(old_key, None)
+        _dav_auth_cache[key] = (now + _DAV_AUTH_CACHE_TTL, dict(headers), credential_key)
+
+
+def clear_dav_auth_cache() -> None:
+    """吊销令牌后清掉成功认证缓存，避免已吊销令牌在缓存窗口内继续放行。"""
+    with _dav_auth_cache_lock:
+        _dav_auth_cache.clear()
 
 
 def _dav_unauthorized(detail: str = 'WebDAV 用户名或密码错误', *, bearer: bool = False):
@@ -596,9 +646,10 @@ def dav_identity(
         raise HTTPException(403, _dav_ban_detail(ban, ip))
     if not runtime_config.get('dav_enabled'):
         raise HTTPException(403, '班级云盘 WebDAV 已关闭')
-    if not archive_enabled(db):
+    enabled, synced = _archive_flags(db)
+    if not enabled:
         raise HTTPException(403, '班级云盘已关闭')
-    if not archive_sync_ok(db):
+    if not synced:
         raise HTTPException(403, '班级云盘账号权限尚未完成同步')
 
     wait = dav_guard.hit_ip(ip)
@@ -610,20 +661,36 @@ def dav_identity(
         )
 
     auth_header = (request.headers.get('authorization') or '').strip()
+    cache_key = None
+    if auth_header:
+        cache_key = (hashlib.sha256(auth_header.encode('utf-8')).hexdigest(), ip)
+        cached = _dav_cache_lookup(cache_key, time.monotonic())
+        if cached is not None:
+            cached_headers, cached_credential = cached
+            wait = dav_guard.hit_principal(cached_credential)
+            if wait is not None:
+                raise HTTPException(
+                    429,
+                    f'WebDAV 请求过于频繁，请 {wait} 秒后再试',
+                    headers={'Retry-After': str(wait), 'X-OA-DAV-Rate-Limited': '1'},
+                )
+            return Response(status_code=204, headers=cached_headers)
+
     token_row = None
     if auth_header.lower().startswith('bearer '):
         raw_token = auth_header[7:].strip()
         if not raw_token:
             raise _dav_unauthorized('需要访问令牌', bearer=True)
         pair = (
-            db.query(AccessToken, User)
+            db.query(AccessToken, User, Student.political_status)
             .join(User, AccessToken.user_id == User.id)
+            .outerjoin(Student, Student.student_no == User.student_no)
             .filter(AccessToken.token_hash == hash_token(raw_token))
             .first()
         )
         if pair is None:
             _dav_invalid(db, ip, bearer=True)
-        token_row, user = pair
+        token_row, user, political_status = pair
         now = datetime.now()
         if (
             token_row.revoked_at is not None
@@ -642,20 +709,27 @@ def dav_identity(
             and verify_master_password(password, settings.master_password)
         )
         if master_ok:
-            user = db.query(User).filter(User.student_no == username).first()
-            if user is None:
+            found = (
+                db.query(User, Student.political_status)
+                .outerjoin(Student, Student.student_no == User.student_no)
+                .filter(User.student_no == username)
+                .first()
+            )
+            if found is None:
                 _dav_invalid(db, ip)
+            user, political_status = found
             credential_key = ('master', user.id)
         else:
             pair = (
-                db.query(AccessToken, User)
+                db.query(AccessToken, User, Student.political_status)
                 .join(User, AccessToken.user_id == User.id)
+                .outerjoin(Student, Student.student_no == User.student_no)
                 .filter(AccessToken.token_hash == hash_token(password))
                 .first()
             )
             if pair is None or pair[1].student_no != username:
                 _dav_invalid(db, ip)
-            token_row, user = pair
+            token_row, user, political_status = pair
             now = datetime.now()
             if (
                 token_row.revoked_at is not None
@@ -678,12 +752,15 @@ def dav_identity(
             headers={'Retry-After': str(wait), 'X-OA-DAV-Rate-Limited': '1'},
         )
 
+    league_member = not user.is_external and political_status == LEAGUE_STATUS
     headers = {
         'X-Archive-User': _archive_username(user),
-        'X-Archive-Groups': ','.join(_groups(user, _is_league_member(db, user))),
+        'X-Archive-Groups': ','.join(_groups(user, league_member)),
         'Cache-Control': 'no-store',
     }
     _dav_note_login(db, user, ip, credential_key, token_row)
+    if cache_key is not None:
+        _dav_cache_store(cache_key, headers, credential_key)
     return Response(status_code=204, headers=headers)
 
 

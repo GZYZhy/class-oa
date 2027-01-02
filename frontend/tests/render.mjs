@@ -3347,6 +3347,14 @@ console.log('\n▶ 班级云盘')
       conf.includes('client_max_body_size 0;') &&
       conf.includes('proxy_read_timeout 3600s;'),
     `${file}: 云盘代理支持 WebDAV 长连接、大请求与长超时`)
+    const davStart = conf.indexOf('location ^~ /space/dav/')
+    const davBlock = davStart >= 0 ? conf.slice(davStart, conf.indexOf('\n    }', davStart)) : ''
+    check(davBlock.includes('proxy_buffering on;') &&
+      davBlock.includes('proxy_buffers 8 64k;') &&
+      davBlock.includes('proxy_request_buffering off;'),
+    `${file}: WebDAV 响应启用缓冲、上传仍流式转发`)
+    check(!conf.includes('gzip_proxied'),
+      `${file}: 不给 Quantum 页面响应开 gzip_proxied，避免影响页面注入/修改`)
   }
   for (const file of ['nginx.conf', 'nginx.conf.template']) {
     check(readFileSync(`${ROOT}/${file}`, 'utf8').includes('upstream cloud_drive_gateway'),

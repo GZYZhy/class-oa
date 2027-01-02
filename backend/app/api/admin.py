@@ -280,11 +280,14 @@ def _revoke_all_tokens(db: Session, target: User) -> int:
     用 update 而不是逐行赋值的两行理由：一次 SQL 就够，且 synchronize_session=False
     —— 这些对象本次请求用不到，没必要让 session 挨个同步。
     """
-    return (
+    count = (
         db.query(AccessToken)
         .filter(AccessToken.user_id == target.id, AccessToken.revoked_at.is_(None))
         .update({AccessToken.revoked_at: datetime.now()}, synchronize_session=False)
     )
+    from .space import clear_dav_auth_cache
+    clear_dav_auth_cache()
+    return count
 
 
 @router.get("/users", response_model=list[AdminUserResponse], summary="账号列表")

@@ -425,6 +425,17 @@ def test_quantum_defaults_enable_clear_completed_queue():
     assert "archive_top_level_document" in gateway
     assert "upstream archive_quantum" in gateway and "keepalive 32;" in gateway
     assert "proxy_pass http://archive_quantum;" in gateway
+    assert "upstream archive_oa" in gateway and "keepalive 16;" in gateway
+    assert "server ${ARCHIVE_OA_HOST}:${ARCHIVE_OA_PORT} resolve;" in gateway
+    assert "proxy_pass http://archive_oa/api/space/dav-identity;" in gateway
+    assert gateway.index("proxy_pass http://archive_oa/api/space/dav-identity;") > gateway.index("upstream archive_oa")
+    assert 'if ($uri ~ "/\\._[^/]+$") { return 404; }' in gateway
+    assert "ql_disable" in gateway
+    assert "proxy_buffering on;" in gateway and "proxy_buffers 8 64k;" in gateway
+    assert gateway.count("gzip_proxied any;") == 1
+    assert gateway.index("gzip_proxied any;") > gateway.index("location ^~ /space/dav/")
+    assert gateway.index("gzip_proxied any;") < gateway.index("location /space/_sync/")
+    assert "gzip_types application/xml text/xml;" in gateway
     assert config["http"]["disableWebDAV"] is False
     assert config["http"]["baseURL"] == "/space"
     assert "/work-files" not in gateway
@@ -697,3 +708,28 @@ def test_dav_accepts_bearer_pat(drive):
     expired = _dav_bearer(drive, pat["token"], ip=DAV_ALLOWED_IP)
     assert expired.status_code == 401
     assert expired.headers.get("www-authenticate", "").startswith("Bearer")
+
+
+def test_dav_auth_cache_is_short_and_keyed_by_ip(drive):
+    """5 秒成功认证缓存：同 IP 复用，换 IP 不复用；令牌吊销立即清缓存"""
+    pat = _pat(drive.student, TAILS[STUDENT])
+    first = _dav_get(drive, STUDENT, pat["token"], ip="203.0.113.40", ua="Finder/1")
+    assert first.status_code == 204, first.text
+    # 模拟第二次请求前账号状态变了：同 IP 命中 5 秒缓存仍放行
+    drive.b.run("UPDATE users SET must_change_password = 1 WHERE student_no = ?", STUDENT)
+    cached = _dav_get(drive, STUDENT, pat["token"], ip="203.0.113.40", ua="Finder/2")
+    assert cached.status_code == 204
+    # 换 IP 未命中缓存，读取到新的账号状态
+    other_ip = _dav_get(drive, STUDENT, pat["token"], ip="203.0.113.41")
+    assert other_ip.status_code == 403
+
+
+def test_dav_auth_cache_expires():
+    import time
+    from app.api import space as space_api
+
+    key = ("unit-test", "192.0.2.1")
+    space_api._dav_cache_store(key, {"X-Archive-User": "u"}, ("pat", 99))
+    assert space_api._dav_cache_lookup(key, time.monotonic()) is not None
+    assert space_api._dav_cache_lookup(key, time.monotonic() + 6) is None
+    space_api._dav_auth_cache.pop(key, None)

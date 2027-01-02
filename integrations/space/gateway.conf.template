@@ -34,10 +34,17 @@ map "$request_method:$request_uri" $archive_blocked_api {
     ~^[^:]+:/space/api/(?:access|quotas)(?:[/?]|$) 1;
     ~^[^:]+:/space/api/settings(?:[/?]|$)(?!sources(?:[/?]|$)) 1;
 }
-# 网关到 Quantum 复用长连接，减少 WebDAV 大量小请求的建连开销。
+# 认证子请求与回源都复用长连接，减少 WebDAV 大量小请求的建连开销。
+resolver 127.0.0.11 valid=10s ipv6=off;
 upstream archive_quantum {
     server ${ARCHIVE_QUANTUM_HOST}:8080;
     keepalive 32;
+}
+# 网关会先于后端启动：用 resolve 延迟解析 backend 主机名，不阻塞启动。
+upstream archive_oa {
+    zone archive_oa 64k;
+    server ${ARCHIVE_OA_HOST}:${ARCHIVE_OA_PORT} resolve;
+    keepalive 16;
 }
 
 server {
@@ -50,14 +57,11 @@ server {
     set_real_ip_from 172.16.0.0/12;
     real_ip_header X-Forwarded-For;
     real_ip_recursive on;
-    # 网关会先于后端启动。变量形式配合 Docker 内置 DNS，避免启动时强制解析
-    # backend 主机名；真正的身份校验仍由后端逐请求完成。
-    resolver 127.0.0.11 valid=10s ipv6=off;
-    set $archive_oa http://${ARCHIVE_OA_HOST}:${ARCHIVE_OA_PORT};
-
     location = /_archive_identity {
         internal;
-        proxy_pass $archive_oa/api/space/identity;
+        proxy_pass http://archive_oa/api/space/identity;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
         proxy_pass_request_body off;
         proxy_set_header Content-Length "";
         proxy_set_header Authorization "";
@@ -66,7 +70,9 @@ server {
     # WebDAV 专用身份校验：把客户端 Basic 头交给后端验证 PAT / 通开密码。
     location = /_archive_dav_identity {
         internal;
-        proxy_pass $archive_oa/api/space/dav-identity;
+        proxy_pass http://archive_oa/api/space/dav-identity;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
         proxy_pass_request_body off;
         proxy_set_header Content-Length "";
         proxy_set_header Host $http_host;
@@ -85,6 +91,9 @@ server {
     location ~ ^/space/api/(public|shares?|auth/(?:token|signup|webauthn|logout))(/|$) { return 404; }
     # WebDAV：认证后给 Quantum 一个非空占位 Basic 头（它只检查存在），真实身份靠代理头。
     location ^~ /space/dav/ {
+        # Finder 会自动探测 AppleDouble 和 QuickLook 标记文件；直接 404，省掉认证和 Quantum 一跳。
+        if ($uri ~ "/\._[^/]+$") { return 404; }
+        if ($uri ~ "/\.ql_disable(?:thumbnails|cache)$") { return 404; }
         if ($archive_unsafe_args) { return 400; }
         if ($archive_cross_origin_site) { return 403; }
         auth_request /_archive_dav_identity;
@@ -108,12 +117,22 @@ server {
         proxy_set_header Cookie "";
         proxy_hide_header Set-Cookie;
         proxy_request_buffering off;
-        proxy_buffering off;
+        # 文件下载响应启用缓冲，避免两层代理每次只转发很小的块拉低吞吐；上传仍流式转发。
+        proxy_buffering on;
+        proxy_buffer_size 64k;
+        proxy_buffers 8 64k;
+        proxy_busy_buffers_size 128k;
         proxy_connect_timeout 60s;
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;
         client_body_timeout 3600s;
         send_timeout 3600s;
+        # 只压缩 DAV 自己的 XML 响应；不碰 Quantum 网页 HTML/JS/CSS（隐藏菜单等页面改动不受影响）
+        gzip on;
+        gzip_types application/xml text/xml;
+        gzip_min_length 1024;
+        gzip_proxied any;
+        gzip_vary on;
         add_header Content-Security-Policy $archive_preview_csp always;
         add_header X-Content-Type-Options nosniff always;
         add_header Cache-Control "no-store" always;

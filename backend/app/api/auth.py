@@ -844,6 +844,8 @@ def revoke_access_token(
         row.revoked_at = datetime.now()
         _record_event(db, user.student_no, "token_revoke", ip)
         db.commit()
+        from .space import clear_dav_auth_cache
+        clear_dav_auth_cache()
     return {"message": "已吊销"}
 
 
