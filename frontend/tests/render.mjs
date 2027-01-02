@@ -8112,6 +8112,8 @@ console.log('\n▶ 资料分享外链：任何人可下载，管理员可吊销'
   const downloadsSrc = readFileSync(`${ROOT}src/views/Downloads.vue`, 'utf8')
   check(downloadsSrc.includes('openShare(item)') && downloadsSrc.includes('<ResourceShareDialog'),
     '资料卡片有「分享」入口，弹窗按当前资料建外链')
+  check(downloadsSrc.includes('我的分享') && downloadsSrc.includes('<MyResourceSharesDialog'),
+    '资料下载页有「我的分享」入口')
 
   const dialogSrc = readFileSync(`${ROOT}src/components/ResourceShareDialog.vue`, 'utf8')
   for (const label of ['1 天', '7 天', '30 天', '永久']) {
@@ -8120,6 +8122,54 @@ console.log('\n▶ 资料分享外链：任何人可下载，管理员可吊销'
   check(dialogSrc.includes('createResourceShare') && dialogSrc.includes('makeQrDataUrl'),
     '创建成功后给链接 + 二维码')
   check(dialogSrc.includes('expires_at'), '结果里写清到期时间')
+  check(dialogSrc.includes('listMyResourceShares') && dialogSrc.includes('revokeMyResourceShare') &&
+    dialogSrc.includes('已创建的外链') && dialogSrc.includes('新建一条链接'),
+  '分享弹窗先展示已有外链，可复用、吊销，也可主动新建')
+
+  const existingShare = {
+    id: 11, resource_id: 7, resource_name: '分享用材料', token: 'abc123',
+    path: '/share/resource/abc123', url: 'https://oa.example.com/share/resource/abc123',
+    status: 'valid', status_label: '有效', expires_at: null, revoked_at: null,
+    download_count: 3, last_download_at: null, created_at: '2026-10-27T12:00:00'
+  }
+  const dialogExisting = await renderPatchedMany('/src/components/ResourceShareDialog.vue', [
+    ['const myShares = ref([])', `const myShares = ref([${JSON.stringify(existingShare)}])`],
+    ['const qrLinkId = ref(null)', 'const qrLinkId = ref(11)'],
+    ["const qrDataUrl = ref('')", "const qrDataUrl = ref('data:image/png;base64,QR')"]
+  ], { ElDialog: ElDialogStub }, {
+    modelValue: true, resource: { id: 7, name: '分享用材料' }
+  })
+  const existingText = stripComments(dialogExisting.html)
+  check(existingText.includes('已创建的外链') && dialogSrc.includes(':model-value="link.url"') &&
+    existingText.includes('永久有效') && existingText.includes('下载 3 次'),
+  '打开分享弹窗就能看到并复用已有外链')
+  check(existingText.includes('新建一条链接') && existingText.includes('吊销') &&
+    existingText.includes('data:image/png;base64,QR'),
+  '已有外链支持二维码/吊销，并保留主动新建入口')
+
+  const mySharesSrc = readFileSync(`${ROOT}src/components/MyResourceSharesDialog.vue`, 'utf8')
+  check(mySharesSrc.includes('listMyResourceShares') && mySharesSrc.includes('revokeMyResourceShare') &&
+    mySharesSrc.includes('copyText(share.url)') && mySharesSrc.includes('openShareInNewTab'),
+  '我的分享可集中查看、复制、打开和吊销')
+  const expiredShare = {
+    ...existingShare, id: 12, resource_name: '过期材料', token: 'old123',
+    status: 'expired', status_label: '已过期', expires_at: '2000-01-01T00:00:00',
+    created_at: '2025-01-01T00:00:00'
+  }
+  const mySharesRender = await renderPatchedMany('/src/components/MyResourceSharesDialog.vue', [
+    ['const shares = ref([])', `const shares = ref([${JSON.stringify(expiredShare)}, ${JSON.stringify(existingShare)}])`]
+  ], { ElDialog: ElDialogStub }, { modelValue: true })
+  const myText = stripComments(mySharesRender.html)
+  check(myText.includes('分享用材料') && myText.includes('过期材料') &&
+    myText.includes('有效') && myText.includes('已过期'),
+  '我的分享同时显示有效和已失效的历史外链')
+  check(myText.indexOf('分享用材料') < myText.indexOf('过期材料'),
+    '我的分享把有效外链排在过期记录前面')
+
+  const resourcesApiSrc = readFileSync(`${ROOT}src/api/resources.js`, 'utf8')
+  check(resourcesApiSrc.includes('/resources/shares/mine') &&
+    resourcesApiSrc.includes('/resources/shares/${linkId}/revoke'),
+  '前端接入我的外链列表和本人撤回接口')
 
   // 管理员那条线：看得到创建人/时间/有效期/次数/最近下载，能吊销
   const adminSrc = readFileSync(`${ROOT}src/views/Admin.vue`, 'utf8')

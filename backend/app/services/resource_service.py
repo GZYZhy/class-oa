@@ -306,6 +306,10 @@ def get_share_link(db: Session, token: str) -> ResourceShareLink | None:
     return db.query(ResourceShareLink).filter(ResourceShareLink.token == token).first()
 
 
+def get_share_link_by_id(db: Session, link_id: int) -> ResourceShareLink | None:
+    return db.query(ResourceShareLink).filter(ResourceShareLink.id == link_id).first()
+
+
 def share_link_status(link: ResourceShareLink | None, now: datetime | None = None) -> str:
     """一条外链现在是什么状态
 
@@ -331,16 +335,25 @@ def share_link_status_label(link: ResourceShareLink | None, now: datetime | None
     }.get(share_link_status(link, now), "有效")
 
 
-def list_share_links(db: Session) -> list[dict]:
-    """管理员看的全部外链，按创建时间倒序（新的在最上面）
+def list_share_links(
+    db: Session,
+    *,
+    created_by_no: str | None = None,
+    resource_id: int | None = None,
+) -> list[dict]:
+    """外链列表，按创建时间倒序（新的在最上面）
 
-    一次把资料表捞出来做映射，避免每行都去查一次资料名。
+    不传过滤条件时是管理员看到的全部外链；传 created_by_no 用于「我的分享」，
+    只返回该账号自己创建的链接。一次把资料表捞出来做映射，避免逐行查询资料名。
     """
-    rows = (
-        db.query(ResourceShareLink)
-        .order_by(ResourceShareLink.created_at.desc(), ResourceShareLink.id.desc())
-        .all()
-    )
+    query = db.query(ResourceShareLink)
+    if created_by_no is not None:
+        query = query.filter(ResourceShareLink.created_by_no == created_by_no)
+    if resource_id is not None:
+        query = query.filter(ResourceShareLink.resource_id == resource_id)
+    rows = query.order_by(
+        ResourceShareLink.created_at.desc(), ResourceShareLink.id.desc()
+    ).all()
     resources = {r.id: r for r in db.query(Resource).all()}
     now = datetime.now()
     result: list[dict] = []

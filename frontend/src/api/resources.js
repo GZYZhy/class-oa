@@ -2,7 +2,7 @@
  * 资料下载：清单与分享外链
  *
  * 清单接口一直是 Downloads.vue 里直接用 request 调的（返回格式从 v1 起没变），
- * 这里只放分享外链相关的两个调用 —— 一个要登录（创建），一个公开（落地页读取）。
+ * 这里放分享外链相关调用：登录后创建/查看/撤回自己的外链，以及公开的落地页读取。
  */
 import request from '@/utils/request'
 
@@ -17,6 +17,27 @@ export function createResourceShare(resourceId, days) {
     url: `/resources/${resourceId}/share`,
     method: 'post',
     data: { days }
+  })
+}
+
+/**
+ * 当前账号创建的资料外链（需登录）
+ *
+ * @param {number|null} resourceId 传了只看这份资料的外链，不传看全部
+ */
+export function listMyResourceShares(resourceId = null) {
+  return request({
+    url: '/resources/shares/mine',
+    method: 'get',
+    params: resourceId ? { resource_id: resourceId } : {}
+  })
+}
+
+/** 撤回自己创建的外链（需登录，只能撤自己的） */
+export function revokeMyResourceShare(linkId) {
+  return request({
+    url: `/resources/shares/${linkId}/revoke`,
+    method: 'post'
   })
 }
 

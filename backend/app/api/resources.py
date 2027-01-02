@@ -19,7 +19,13 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..models import User
-from ..schemas import FileHashResponse, ResourceShareCreate, ResourceShareCreated, ResourceShareInfo
+from ..schemas import (
+    FileHashResponse,
+    ResourceShareCreate,
+    ResourceShareCreated,
+    ResourceShareInfo,
+    ResourceShareMineItem,
+)
 from ..services import (
     SHARE_DAY_CHOICES,
     SHARE_DAY_LABELS,
@@ -30,9 +36,12 @@ from ..services import (
     download_name,
     get_by_file_name,
     get_share_link,
+    get_share_link_by_id,
     list_resources,
+    list_share_links,
     log_operation,
     record_share_download,
+    revoke_share_link,
     share_link_status,
 )
 from ..utils.links import full_url
@@ -183,6 +192,64 @@ def create_resource_share(
         expires_at=expires_at,
         created_at=created_at,
     )
+
+
+@router.get(
+    "/shares/mine",
+    response_model=list[ResourceShareMineItem],
+    summary="我的资料分享外链（需登录）",
+)
+def list_my_resource_shares(
+    request: Request,
+    resource_id: int | None = Query(None, gt=0, description="只查某份资料的外链"),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """当前账号创建的资料外链，按创建时间倒序
+
+    分享弹窗和「我的分享」都用它找回以前创建的链接，避免每次都重新生成。
+    只按 user.student_no 过滤本人；token 属于外链凭证，不能返回给其他账号。
+    """
+    rows = list_share_links(db, created_by_no=user.student_no, resource_id=resource_id)
+    result = []
+    for row in rows:
+        path = share_path("resource", row["token"])
+        result.append({**row, "path": path, "url": full_url(request, path)})
+    return result
+
+
+@router.post(
+    "/shares/{link_id}/revoke",
+    summary="撤回自己的资料外链（需登录）",
+)
+def revoke_my_resource_share(
+    link_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    ip: str = Depends(get_client_ip),
+):
+    """创建人撤回自己创建的外链；不是本人创建的统一返回 404
+
+    管理员仍可在系统管理里吊销任意外链；这里只负责分享人自己反悔的那一条。
+    重复撤回保持幂等，不重复写操作日志。
+    """
+    link = get_share_link_by_id(db, link_id)
+    if not link or link.created_by_no != user.student_no:
+        raise HTTPException(status_code=404, detail="外链不存在")
+    if link.revoked_at is not None:
+        return {"message": "已吊销"}
+
+    resource = get_resource(db, link.resource_id)
+    target = (
+        f"{resource.category}/{resource.name}" if resource else f"资料 id={link.resource_id}"
+    )
+    revoke_share_link(db, link_id)
+    log_operation(
+        db, user, "吊销资料外链", target=target,
+        detail="分享人自行撤回自己的外链", ip=ip,
+    )
+    db.commit()
+    return {"message": "已吊销"}
 
 
 @router.get(

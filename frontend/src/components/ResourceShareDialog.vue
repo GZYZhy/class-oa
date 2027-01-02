@@ -1,9 +1,9 @@
 <!--
-  资料分享弹窗：先选有效期，再给出链接 + 二维码
+  资料分享弹窗：先展示我在这份资料上创建过的有效外链，没有或主动新建时才生成新链接
 
   外链落地在 /share/resource/{token}（share/ShareResource.vue），拿到链接的人
-  不需要登录就能下载。有效期四档由分享人自己选；创建成功后管理员可以在
-  「资料下载管理 → 分享外链」里看到并吊销。
+  不需要登录就能下载。有效期四档由分享人自己选；创建人可以在弹窗里复制、打开、
+  查看二维码或吊销自己的外链。
 -->
 <template>
   <el-dialog
@@ -19,37 +19,57 @@
       <div class="rs-sub">拿到链接的人无需登录即可下载</div>
     </div>
 
-    <template v-if="!created">
-      <div class="rs-label">链接有效期</div>
-      <el-radio-group v-model="days" class="rs-days">
-        <el-radio-button v-for="opt in DAY_OPTIONS" :key="opt.value" :value="opt.value">
-          {{ opt.label }}
-        </el-radio-button>
-      </el-radio-group>
-      <p class="rs-tip">
-        到期后链接自动失效；管理员也可以随时在后台吊销，不用等到期。
-      </p>
-    </template>
+    <div v-loading="loadingShares" class="rs-body">
+      <template v-if="!loadingShares">
+        <template v-if="validLinks.length && !showCreate">
+          <div class="rs-existing-head">
+            <span>已创建的外链</span>
+            <span class="rs-existing-count">{{ validLinks.length }} 条有效</span>
+          </div>
+          <div v-for="link in validLinks" :key="link.id" class="rs-existing-item">
+            <div class="rs-link">
+              <el-input :model-value="link.url" readonly />
+              <el-button type="primary" @click="copyText(link.url)">复制</el-button>
+            </div>
+            <div class="rs-item-meta">
+              <span>{{ expiryText(link) }}</span>
+              <span>下载 {{ link.download_count || 0 }} 次</span>
+              <span class="rs-item-actions">
+                <el-button link type="primary" size="small" @click="selectQr(link)">二维码</el-button>
+                <el-button link type="primary" size="small" @click="openPage(link)">打开</el-button>
+                <el-button link type="danger" size="small" @click="revoke(link)">吊销</el-button>
+              </span>
+            </div>
+            <div v-if="qrLinkId === link.id && qrDataUrl" class="rs-qr-wrap">
+              <img :src="qrDataUrl" class="rs-qr" alt="分享二维码" />
+            </div>
+          </div>
+        </template>
 
-    <template v-else>
-      <div class="rs-link">
-        <el-input :model-value="created.url" readonly />
-        <el-button type="primary" @click="copyText(created.url)">复制</el-button>
-      </div>
-      <div class="rs-expiry">{{ expiryText }}</div>
-
-      <div v-if="qrDataUrl" class="rs-qr-wrap">
-        <img :src="qrDataUrl" class="rs-qr" alt="分享二维码" />
-      </div>
-    </template>
+        <template v-if="showCreate || !validLinks.length">
+          <div class="rs-label">{{ validLinks.length ? '新建一条链接' : '链接有效期' }}</div>
+          <el-radio-group v-model="days" class="rs-days">
+            <el-radio-button v-for="opt in DAY_OPTIONS" :key="opt.value" :value="opt.value">
+              {{ opt.label }}
+            </el-radio-button>
+          </el-radio-group>
+          <p class="rs-tip">
+            到期后链接自动失效；管理员也可以随时在后台吊销，不用等到期。
+          </p>
+        </template>
+      </template>
+    </div>
 
     <template #footer>
-      <template v-if="!created">
-        <el-button @click="visible = false">取消</el-button>
+      <template v-if="loadingShares">
+        <el-button @click="visible = false">关闭</el-button>
+      </template>
+      <template v-else-if="showCreate || !validLinks.length">
+        <el-button @click="cancelCreate">{{ validLinks.length ? '取消' : '关闭' }}</el-button>
         <el-button type="primary" :loading="creating" @click="submit">创建外链</el-button>
       </template>
       <template v-else>
-        <el-button @click="openPage">打开分享页</el-button>
+        <el-button @click="showCreate = true">新建一条链接</el-button>
         <el-button type="primary" @click="visible = false">完成</el-button>
       </template>
     </template>
@@ -57,9 +77,13 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
-import { ElMessage } from 'element-plus'
-import { createResourceShare } from '@/api/resources'
+import { computed, ref, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import {
+  createResourceShare,
+  listMyResourceShares,
+  revokeMyResourceShare
+} from '@/api/resources'
 import { useIsMobile } from '@/composables/useIsMobile'
 import { copyText } from '@/utils/clipboard'
 import { formatDateTime } from '@/utils/format'
@@ -90,32 +114,47 @@ const visible = computed({
 })
 
 const days = ref(7)
+const loadingShares = ref(false)
 const creating = ref(false)
-const created = ref(null)
+const showCreate = ref(false)
+const myShares = ref([])
+const qrLinkId = ref(null)
 const qrDataUrl = ref('')
 
-const expiryText = computed(() => {
-  if (!created.value) return ''
-  return created.value.expires_at
-    ? `有效期至 ${formatDateTime(created.value.expires_at)}`
-    : '永久有效'
-})
+const validLinks = computed(() => myShares.value.filter((link) => link.status === 'valid'))
 
-async function submit() {
+function expiryText(link) {
+  return link?.expires_at
+    ? `有效期至 ${formatDateTime(link.expires_at)}`
+    : '永久有效'
+}
+
+async function loadShares(preferToken = '') {
   if (!props.resource?.id) return
-  creating.value = true
+  loadingShares.value = true
   try {
-    created.value = await createResourceShare(props.resource.id, days.value)
-    makeQr(created.value.url)
+    const rows = await listMyResourceShares(props.resource.id)
+    myShares.value = rows || []
+    const valid = myShares.value.filter((link) => link.status === 'valid')
+    const target = valid.find((link) => link.token === preferToken)
+      || valid.find((link) => link.id === qrLinkId.value)
+      || valid[0]
+    qrLinkId.value = target?.id ?? null
+    if (target) {
+      await makeQr(target.url)
+    } else {
+      qrDataUrl.value = ''
+    }
   } catch (e) {
-    ElMessage.error(errText(e, '创建外链失败'))
+    ElMessage.error(errText(e, '外链加载失败'))
   } finally {
-    creating.value = false
+    loadingShares.value = false
   }
 }
 
 async function makeQr(url) {
   qrDataUrl.value = ''
+  if (!url) return
   try {
     qrDataUrl.value = await makeQrDataUrl(url, { logoUrl: SITE.logoUrl })
   } catch (e) {
@@ -124,17 +163,80 @@ async function makeQr(url) {
   }
 }
 
-function openPage() {
-  if (!created.value) return
-  openShareInNewTab('resource', created.value.token)
+async function selectQr(link) {
+  qrLinkId.value = link.id
+  await makeQr(link.url)
+}
+
+async function submit() {
+  if (!props.resource?.id) return
+  creating.value = true
+  try {
+    const created = await createResourceShare(props.resource.id, days.value)
+    showCreate.value = false
+    ElMessage.success('外链已创建')
+    await loadShares(created.token)
+  } catch (e) {
+    ElMessage.error(errText(e, '创建外链失败'))
+  } finally {
+    creating.value = false
+  }
+}
+
+function cancelCreate() {
+  if (validLinks.value.length) {
+    showCreate.value = false
+  } else {
+    visible.value = false
+  }
+}
+
+function openPage(link) {
+  if (!link?.token) return
+  openShareInNewTab('resource', link.token)
+}
+
+async function revoke(link) {
+  try {
+    await ElMessageBox.confirm(
+      `吊销后这条外链立即失效；已经下载过的文件收不回来。`,
+      '吊销外链',
+      { type: 'warning', confirmButtonText: '吊销', cancelButtonText: '取消' }
+    )
+  } catch (e) {
+    return // 用户取消
+  }
+  try {
+    await revokeMyResourceShare(link.id)
+    ElMessage.success('已吊销')
+    if (qrLinkId.value === link.id) qrLinkId.value = null
+    await loadShares()
+  } catch (e) {
+    ElMessage.error(errText(e, '吊销失败'))
+  }
 }
 
 function reset() {
   days.value = 7
+  loadingShares.value = false
   creating.value = false
-  created.value = null
+  showCreate.value = false
+  myShares.value = []
+  qrLinkId.value = null
   qrDataUrl.value = ''
 }
+
+watch(
+  () => props.modelValue,
+  (open) => {
+    if (!open) return
+    showCreate.value = false
+    days.value = 7
+    qrLinkId.value = null
+    qrDataUrl.value = ''
+    loadShares()
+  }
+)
 </script>
 
 <style scoped>
@@ -154,6 +256,52 @@ function reset() {
   margin-top: 6px;
   font-size: 13px;
   color: var(--el-text-color-secondary);
+}
+
+.rs-body {
+  min-height: 56px;
+}
+
+.rs-existing-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+  font-size: 14px;
+  color: var(--el-text-color-regular);
+}
+
+.rs-existing-count {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.rs-existing-item {
+  padding: 12px;
+  margin-bottom: 10px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 10px;
+  background: var(--el-fill-color-lighter);
+}
+
+.rs-existing-item:last-child {
+  margin-bottom: 0;
+}
+
+.rs-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.rs-item-actions {
+  display: inline-flex;
+  align-items: center;
+  margin-left: auto;
 }
 
 .rs-label {
@@ -178,20 +326,14 @@ function reset() {
   gap: 8px;
 }
 
-.rs-expiry {
-  margin-top: 10px;
-  font-size: 13px;
-  color: var(--el-text-color-secondary);
-}
-
 .rs-qr-wrap {
   display: flex;
   justify-content: center;
-  margin-top: 18px;
+  margin-top: 14px;
 }
 
 .rs-qr {
-  width: 200px;
-  height: 200px;
+  width: 180px;
+  height: 180px;
 }
 </style>

@@ -217,3 +217,73 @@ def test_deleting_resource_removes_its_links(b, resource):
 
     assert b.rows("SELECT COUNT(*) FROM resource_share_links WHERE token = ?", token)[0][0] == 0
     assert b.client.get(f"/api/resources/share/{token}/info").status_code == 404
+
+
+def test_creator_can_list_own_links_and_reuse_url(b, resource):
+    """创建后还能再次看到同一条链接，不必重新生成"""
+    first = _share(b, resource, days=7)
+    second = _share(b, resource, days=30)
+
+    r = b.client.get("/api/resources/shares/mine", params={"resource_id": resource})
+    assert r.status_code == 200, r.text
+    items = r.json()
+    assert [item["token"] for item in items] == [second["token"], first["token"]]
+    newest = items[0]
+    assert newest["resource_id"] == resource
+    assert newest["resource_name"] == "分享用材料"
+    assert newest["path"] == second["path"]
+    assert newest["url"] == second["url"]
+    assert newest["status"] == "valid" and newest["status_label"] == "有效"
+    assert newest["expires_at"] and newest["created_at"]
+
+    # 没有记录的资料返回空列表；不传 resource_id 返回我创建的全部外链
+    assert b.client.get(
+        "/api/resources/shares/mine", params={"resource_id": 999999}
+    ).json() == []
+    assert len(b.client.get("/api/resources/shares/mine").json()) == 2
+
+    # 创建人自己的未登录状态拿不到列表
+    b.logout()
+    assert b.client.get("/api/resources/shares/mine").status_code == 401
+
+
+def test_my_shares_only_visible_to_owner_and_owner_can_revoke(b, resource):
+    """别人看不到我的 token；本人能撤回自己的链接，但不能撤回别人的"""
+    admin_link = _share(b, resource, days=7)
+
+    r = b.client.post("/api/students", json={
+        "student_no": STUDENT_NO, "name": "张三",
+        "id_card": "110101200602020002",
+    })
+    assert r.status_code == 200, r.text
+    b.logout()
+    assert b.login(STUDENT_NO, "020002").status_code == 200
+
+    # 学生还没分享过，列表为空；看不到管理员那条
+    assert b.client.get("/api/resources/shares/mine").json() == []
+
+    body = _share(b, resource, days=1)
+    mine = b.client.get("/api/resources/shares/mine").json()
+    assert [item["token"] for item in mine] == [body["token"]]
+
+    admin_row = _link_row(b, admin_link["token"])
+    r = b.client.post(f"/api/resources/shares/{admin_row[0]}/revoke")
+    assert r.status_code == 404
+    assert _link_row(b, admin_link["token"])[5] is None, "不能撤回别人的链接"
+
+    own_row = _link_row(b, body["token"])
+    assert b.client.post(f"/api/resources/shares/{own_row[0]}/revoke").status_code == 200
+    assert _link_row(b, body["token"])[5] is not None
+    info = b.client.get(f"/api/resources/share/{body['token']}/info").json()
+    assert info["valid"] is False and info["reason"] == "revoked"
+    # 重复撤回幂等，不再多写日志
+    assert b.client.post(f"/api/resources/shares/{own_row[0]}/revoke").status_code == 200
+
+    logs = b.rows(
+        "SELECT action, detail FROM operation_logs WHERE action = ? ORDER BY id DESC LIMIT 1",
+        "吊销资料外链",
+    )
+    assert logs and "分享人自行撤回" in logs[0][1]
+    # 吊销后仍能在自己的列表里看到这条历史链接
+    mine = b.client.get("/api/resources/shares/mine").json()
+    assert mine[0]["status"] == "revoked" and mine[0]["status_label"] == "已吊销"

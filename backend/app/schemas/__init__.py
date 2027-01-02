@@ -256,7 +256,7 @@ from .grade import (
     MyGradeItem,
 )
 
-from .resource import ResourceShareCreate, ResourceShareCreated, ResourceShareInfo
+from .resource import ResourceShareCreate, ResourceShareCreated, ResourceShareInfo, ResourceShareMineItem
 from .ops import (
     OpsConfigField,
     OpsConfigResponse,
@@ -481,6 +481,7 @@ __all__ = [
     "ResourceShareCreate",
     "ResourceShareCreated",
     "ResourceShareInfo",
+    "ResourceShareMineItem",
     "OpsConfigField",
     "OpsConfigResponse",
     "OpsConfigSaved",

@@ -1,6 +1,6 @@
 # API · 资料下载
 
-[返回 API 总览](api) · 6 个接口。访问条件来自依赖声明，额外数据范围和状态限制见接口说明。
+[返回 API 总览](api) · 8 个接口。访问条件来自依赖声明，额外数据范围和状态限制见接口说明。
 
 ## 可下载资料清单（需登录）
 
@@ -135,6 +135,82 @@ POST /api/resources/{resource_id}/share
 | `url` | string | 是 | — |
 | `expires_at` | string (date-time) / null | 否 | — |
 | `created_at` | string (date-time) | 是 | — |
+
+[通用认证与错误处理](api)
+
+---
+
+## 我的资料分享外链（需登录）
+
+```http
+GET /api/resources/shares/mine
+```
+
+**访问条件：** 需登录
+
+当前账号创建的资料外链，按创建时间倒序
+
+分享弹窗和「我的分享」都用它找回以前创建的链接，避免每次都重新生成。
+只按 user.student_no 过滤本人；token 属于外链凭证，不能返回给其他账号。
+
+### 路径与查询参数
+
+| 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
+| --- | --- | --- | --- | --- |
+| `resource_id` | query | 否 | integer / null | 只查某份资料的外链 |
+
+### 响应
+
+**200 · 成功**
+
+媒体类型：`application/json`；模型：`ResourceShareMineItem[]`。
+
+| 字段路径 | 类型 | 必需 | 说明 / 约束 |
+| --- | --- | --- | --- |
+| `[].id` | integer | 是 | — |
+| `[].resource_id` | integer | 是 | — |
+| `[].resource_name` | string | 是 | — |
+| `[].token` | string | 是 | — |
+| `[].path` | string | 是 | — |
+| `[].url` | string | 是 | — |
+| `[].expires_at` | string (date-time) / null | 否 | — |
+| `[].revoked_at` | string (date-time) / null | 否 | — |
+| `[].status` | string | 是 | — |
+| `[].status_label` | string | 是 | — |
+| `[].download_count` | integer | 否 | 默认：`0` |
+| `[].last_download_at` | string (date-time) / null | 否 | — |
+| `[].created_at` | string (date-time) | 是 | — |
+
+[通用认证与错误处理](api)
+
+---
+
+## 撤回自己的资料外链（需登录）
+
+```http
+POST /api/resources/shares/{link_id}/revoke
+```
+
+**访问条件：** 需登录
+
+创建人撤回自己创建的外链；不是本人创建的统一返回 404
+
+管理员仍可在系统管理里吊销任意外链；这里只负责分享人自己反悔的那一条。
+重复撤回保持幂等，不重复写操作日志。
+
+### 路径与查询参数
+
+| 名称 | 位置 | 必填 | 类型 | 说明 / 约束 |
+| --- | --- | --- | --- | --- |
+| `link_id` | path | 是 | integer | — |
+
+### 响应
+
+**200 · 成功**
+
+媒体类型：`application/json`；模型：`未声明`。
+
+此响应未声明字段模型，请结合接口说明与实际响应使用；不能据此认定为空响应。
 
 [通用认证与错误处理](api)
 

@@ -26,6 +26,24 @@ class ResourceShareCreated(BaseModel):
     created_at: datetime
 
 
+class ResourceShareMineItem(BaseModel):
+    """「我的分享」里的一条外链（只返回给创建人本人）"""
+
+    id: int
+    resource_id: int
+    resource_name: str
+    token: str
+    path: str
+    url: str
+    expires_at: datetime | None = None
+    revoked_at: datetime | None = None
+    status: str
+    status_label: str
+    download_count: int = 0
+    last_download_at: datetime | None = None
+    created_at: datetime
+
+
 class ResourceShareInfo(BaseModel):
     """外链落地页要的数据
 

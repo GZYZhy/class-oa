@@ -1,7 +1,10 @@
 <template>
   <div>
     <div class="page-card" v-loading="loading">
-      <h3 class="page-title">资料下载</h3>
+      <div class="page-head">
+        <h3 class="page-title">资料下载</h3>
+        <el-button size="small" @click="mySharesVisible = true">我的分享</el-button>
+      </div>
 
       <!-- 按分类展示资料 -->
       <div v-for="group in groups" :key="group.category" class="resource-group">
@@ -47,6 +50,7 @@
     </div>
 
     <ResourceShareDialog v-model="shareVisible" :resource="shareTarget" />
+    <MyResourceSharesDialog v-model="mySharesVisible" />
   </div>
 </template>
 
@@ -54,6 +58,7 @@
 import { ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import ResourceShareDialog from '@/components/ResourceShareDialog.vue'
+import MyResourceSharesDialog from '@/components/MyResourceSharesDialog.vue'
 import request from '@/utils/request'
 import { downloadFile, blobErrorDetail } from '@/utils/download'
 
@@ -67,6 +72,7 @@ const progress = ref(0)
 // 分享弹窗：在哪条资料上点的「分享」，弹窗里就用它建外链
 const shareVisible = ref(false)
 const shareTarget = ref(null)
+const mySharesVisible = ref(false)
 
 function openShare(item) {
   shareTarget.value = item
@@ -137,6 +143,18 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.page-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.page-head .page-title {
+  margin: 0;
+}
+
 .resource-group {
   margin-bottom: 28px;
 }
