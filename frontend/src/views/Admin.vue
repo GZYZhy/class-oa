@@ -311,6 +311,12 @@
                   <el-button link type="primary" size="small" @click="selectAllPushTargets">
                     全选可用账号
                   </el-button>
+                  <el-button link type="primary" size="small" @click="selectPushTargetsByFilter('committee')">
+                    班委
+                  </el-button>
+                  <el-button link type="primary" size="small" @click="selectPushTargetsByFilter('league')">
+                    团员
+                  </el-button>
                   <el-button link size="small" @click="pushTargets = []">清空</el-button>
                   <span class="tip">已选 {{ pushTargets.length }} 个账号</span>
                 </div>
@@ -321,14 +327,13 @@
               <el-input v-model="pushTargetDir" placeholder="下发文件">
                 <template #prepend>/个人空间/</template>
               </el-input>
-              <div class="tip">留空则使用默认目录「下发文件」。</div>
+              <div class="tip">
+                支持 A/B 多层目录；不存在的目录会自动创建，已有目录不会被清空，只覆盖目标目录里的同名文件。
+              </div>
             </el-form-item>
 
             <el-form-item label="通知">
               <el-checkbox v-model="pushNotify">下发后发送通知</el-checkbox>
-              <div class="tip">
-                勾选后给成功收到文件的账号发站内信，并按对方设置发送已启用的其他推送渠道。
-              </div>
             </el-form-item>
 
             <el-form-item>
@@ -1005,7 +1010,7 @@ import {
   saveBirthdaySettings,
   testBirthdayNotify
 } from '@/api/birthday'
-import { ROLE_LABELS } from '@/utils/roles'
+import { ROLE_LABELS, rankOf } from '@/utils/roles'
 import { formatDate, formatDateTime } from '@/utils/format'
 import { useIsMobile } from '@/composables/useIsMobile'
 import WeatherRuleForm from '@/components/WeatherRuleForm.vue'
@@ -2099,6 +2104,17 @@ function selectAllPushTargets() {
   pushTargets.value = pushableUsers.value
     .filter((u) => !u.is_frozen)
     .map((u) => u.student_no)
+}
+
+function selectPushTargetsByFilter(kind) {
+  const available = pushableUsers.value.filter((u) => !u.is_frozen)
+  const matched = kind === 'committee'
+    ? available.filter((u) => rankOf(u.role) >= rankOf('committee'))
+    : available.filter((u) => u.is_league_member)
+  pushTargets.value = [...new Set([
+    ...pushTargets.value,
+    ...matched.map((u) => u.student_no),
+  ])]
 }
 
 async function submitPersonalPush() {

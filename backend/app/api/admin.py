@@ -313,6 +313,7 @@ def list_users(_: User = Depends(admin_required), db: Session = Depends(get_db))
             last_login_ip=user.last_login_ip,
             is_frozen=bool(user.is_frozen),
             two_factor_method=user.two_factor_method or "",
+            is_league_member=bool(student and (student.political_status or "") == "共青团员"),
         )
         for user, student in rows
     ]

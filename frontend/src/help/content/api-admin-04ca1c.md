@@ -30,6 +30,7 @@ GET /api/admin/users
 | `[].last_login_ip` | string / null | 否 | — |
 | `[].is_frozen` | boolean | 否 | 默认：`false` |
 | `[].two_factor_method` | string | 否 | 默认：`""` |
+| `[].is_league_member` | boolean | 否 | 默认：`false` |
 
 [通用认证与错误处理](api)
 

@@ -982,10 +982,16 @@ def _push_file_to_personal_space(
     username = _archive_username(user)
     dir_path = '/' + target_dir
     file_path = f'{dir_path}/{filename}'
+    # 目录创建不带 override：已存在的目录会返回 409，直接视为就绪继续传文件；
+    # 这样即使目标路径是个同名文件，也不会被 Quantum 的 override 删掉改成目录。
     dir_query = urlencode({
-        'source': '个人空间', 'path': dir_path, 'isDir': 'true', 'override': 'true',
+        'source': '个人空间', 'path': dir_path, 'isDir': 'true',
     })
-    _push_user_request(username, groups, '/api/resources?' + dir_query, method='POST', content=b'')
+    try:
+        _push_user_request(username, groups, '/api/resources?' + dir_query, method='POST', content=b'')
+    except RuntimeError as exc:
+        if 'HTTP 409' not in str(exc):
+            raise
     file_query = urlencode({
         'source': '个人空间', 'path': file_path, 'override': 'true',
     })

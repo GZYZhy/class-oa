@@ -73,12 +73,9 @@ function hideNativeMenus() {
     action.className = 'action no-select oa-copy-dir-link'
     action.setAttribute('aria-label', '复制本目录链接')
     action.setAttribute('title', '复制本目录链接')
-    const icon = doc.createElement('i')
-    icon.className = 'material-symbols'
-    icon.textContent = 'link'
     const label = doc.createElement('span')
     label.textContent = '复制本目录链接'
-    action.append(icon, label)
+    action.append(label)
     action.addEventListener('click', (event) => {
       event.preventDefault()
       event.stopPropagation()

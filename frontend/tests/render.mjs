@@ -3355,6 +3355,10 @@ console.log('\n▶ 班级云盘')
     archiveSrc.includes("item?.dataset?.dir === 'true'") &&
     archiveSrc.includes('复制本目录链接'),
   'Quantum 文件列表右键菜单里注入「复制本目录链接」')
+  const injectBlock = archiveSrc.slice(
+    archiveSrc.indexOf('const injectCopyDirAction'), archiveSrc.indexOf('const hideForbiddenControls'))
+  check(!injectBlock.includes('material-symbols') && !injectBlock.includes("createElement('i')"),
+    '右键菜单里的「复制本目录链接」只显示纯文字，不带图标')
   check(archiveSrc.includes('#users-sidebar') &&
     archiveSrc.includes('#systemAdmin-sidebar') &&
     archiveSrc.includes('#shares-sidebar') &&
@@ -8204,9 +8208,18 @@ console.log('\n▶ 个人空间下发：系统管理 tab、留样与通知配置
   check(pushBlock.includes('pushTargets') && pushBlock.includes('multiple') &&
     pushBlock.includes('全选可用账号'),
   '可选择多个下发对象')
+  check(pushBlock.includes("selectPushTargetsByFilter('committee')") &&
+    pushBlock.includes("selectPushTargetsByFilter('league')") &&
+    adminSrc.includes('u.is_league_member') &&
+    adminSrc.includes('rankOf(u.role)') &&
+    pushBlock.includes('班委') && pushBlock.includes('团员'),
+  '下发对象支持按班委、团员筛选添加')
+  check(!adminSrc.includes('勾选后给成功收到文件的账号发站内信') &&
+    !adminSrc.includes('其他推送渠道'),
+  '通知选项不再显示冗长的渠道说明文案')
   check(adminSrc.includes("const pushTargetDir = ref('下发文件')") &&
-    pushBlock.includes('/个人空间/'),
-  '目标目录默认 /个人空间/下发文件')
+    pushBlock.includes('/个人空间/') && pushBlock.includes('A/B 多层目录'),
+  '目标目录默认 /个人空间/下发文件，并说明支持多层目录')
   check(pushBlock.includes('pushNotify') && pushBlock.includes('下发后发送通知'),
   '通知是否发送允许管理员勾选')
   check(adminSrc.includes('50 * 1024 * 1024') && pushBlock.includes('50MB'),

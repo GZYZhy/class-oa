@@ -32,6 +32,8 @@ class AdminUserResponse(BaseModel):
     is_frozen: bool = False
     # 二次验证方式：空 = 没开；email / totp。管理员据此显示「已开启」并提供清除入口
     two_factor_method: str = ""
+    # 政治面貌是否为共青团员（供管理员筛选下发对象用；域外账号恒为 False）
+    is_league_member: bool = False
 
 
 class RoleUpdateRequest(BaseModel):

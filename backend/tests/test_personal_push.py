@@ -40,11 +40,16 @@ class _QuantumHandler(BaseHTTPRequestHandler):
         status = 200
         payload = b"{}"
         target_path = rec["query"].get("path", "")
-        for (user, needle), code in list(self.server.failures.items()):
-            if rec["headers"].get("x-oa-archive-user") == user and needle in target_path:
-                status = code
-                payload = b'{"message":"mock failure"}'
-                break
+        user = rec["headers"].get("x-oa-archive-user")
+        if rec["query"].get("isDir") == "true" and user in self.server.dir_conflicts:
+            status = 409
+            payload = b''
+        else:
+            for (fuser, needle), code in list(self.server.failures.items()):
+                if user == fuser and needle in target_path:
+                    status = code
+                    payload = b'{"message":"mock failure"}'
+                    break
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(payload)))
@@ -60,6 +65,7 @@ def quantum_mock():
     server = ThreadingHTTPServer(("127.0.0.1", 0), _QuantumHandler)
     server.records = []
     server.failures = {}
+    server.dir_conflicts = set()
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     yield server
@@ -135,7 +141,7 @@ def test_push_single_file_default_dir_and_overwrite(b, quantum_mock):
         dir_rec, file_rec = recs
         assert dir_rec["path"] == "/space/_user/api/resources"
         assert dir_rec["query"] == {
-            "source": "个人空间", "path": "/下发文件", "isDir": "true", "override": "true",
+            "source": "个人空间", "path": "/下发文件", "isDir": "true",
         }
         assert dir_rec["headers"]["x-oa-archive-sync"] == "test-sync-secret"
         assert "oa-member" in dir_rec["headers"]["x-oa-archive-groups"]
@@ -262,3 +268,28 @@ def test_archive_disabled_rejects_push(b, quantum_mock):
     r = _push(b)
     assert r.status_code == 403
     assert r.json()["detail"] == "班级云盘已关闭"
+
+
+def test_nested_target_dir_creates_and_existing_dir_conflict_continues(b, quantum_mock):
+    """目标目录支持 A/B 多层；已存在目录（409）不影响继续写文件"""
+    quantum_mock.dir_conflicts.add(STUDENT1)
+    r = _push(b, [STUDENT1], filename="深目录.pdf", content=b"nested", target_dir="A/B")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["success_count"] == 1 and body["failure_count"] == 0
+    assert body["target_dir"] == "A/B"
+    dir_rec, file_rec = _recs(quantum_mock, STUDENT1)
+    assert dir_rec["query"] == {"source": "个人空间", "path": "/A/B", "isDir": "true"}
+    assert file_rec["query"] == {
+        "source": "个人空间", "path": "/A/B/深目录.pdf", "override": "true",
+    }
+    assert file_rec["body"] == b"nested"
+
+
+def test_admin_users_exposes_league_member_for_target_filter(b, quantum_mock):
+    b.run("UPDATE students SET political_status = ? WHERE student_no = ?", "共青团员", STUDENT2)
+    users = b.client.get("/api/admin/users").json()
+    by_no = {row["student_no"]: row for row in users}
+    assert by_no[STUDENT2]["is_league_member"] is True
+    assert by_no[STUDENT1]["is_league_member"] is False
+    assert by_no[ADMIN_NO]["is_league_member"] is False
